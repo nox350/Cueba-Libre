@@ -1,1 +1,12 @@
+# cueba_add_test(<nom> <source> LIBS <cibles>...)
+function(cueba_add_test name source)
+    cmake_parse_arguments(ARG "" "" "LIBS" ${ARGN})
+    qt_add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE cueba_testsupport ${ARG_LIBS})
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endfunction()
+
+add_subdirectory(support)
+add_subdirectory(core)
 add_subdirectory(ui)
