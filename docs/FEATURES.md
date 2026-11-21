@@ -3,34 +3,39 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-21 (fin de la phase 0). **Aucune fonctionnalité applicative n'existe.** Le socle (fenêtre vide et un test) n'est pas une fonctionnalité.
+Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 6). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|
 | Socle | Fenêtre principale vide « Cueba - Libre » | 0 | Compilée et testée (`tst_mainwindow`, Linux Mint 22, offscreen) ; affichage X11 : procédure P0-1 à faire par l'utilisateur |
-| Projet | Nouveau, ouvrir, enregistrer, enregistrer sous, dupliquer | 1 | non commencé |
-| Projet | Format JSON v1 versionné, migrations | 1 | non commencé |
-| Projet | Écriture atomique, sauvegarde auto, récupération | 1 / 9 | non commencé |
-| Projet | Chemins relatifs, reliaison des médias manquants | 1 / 3 | non commencé |
+| Projet | Nouveau, ouvrir, enregistrer, enregistrer sous (logique) | 1 | logique implémentée et testée ; **menus non faits** (étape 9) |
+| Projet | Dupliquer un projet | 9 | non commencé |
+| Projet | Format JSON v1 versionné (refus des versions futures) | 1 | implémenté et testé (`tst_project`) ; migrations : aucune à écrire tant que seul le format 1 existe |
+| Projet | Écriture atomique | 1 | implémenté et testé sous Linux (`tst_project` C5, vérification strace) |
+| Projet | Sauvegarde auto, récupération, rotation des sauvegardes | 9 | non commencé |
+| Projet | Chemins de médias relatifs | 1 | implémenté et testé (`tst_project` C6) |
+| Projet | Reliaison des médias manquants | 3 | non commencé |
 | Projet | Paquet de projet (médias, miniatures, sauvegardes) | 9 | non commencé |
 | Projet | Import / export | 9 | non commencé |
 | Projet | Séparation configuration projet / machine | 1 / 3 | non commencé |
-| Cues | Modèle (UUID, numéro hiérarchique, nom, couleur, notes, pré/post-attente) | 1 | non commencé |
-| Cues | Registre de types extensible | 1 | non commencé |
-| Cues | Détection des références invalides et des cycles | 1 | non commencé |
-| Cues | Cues Memo, Wait, Start, Stop | 1 | non commencé |
+| Cues | Modèle (UUID, numéro alphanumérique à tri naturel, nom, couleur, notes, pré/post-attente) | 1 | implémenté et testé (`tst_core`, `tst_cuenumber`, `tst_model`) |
+| Cues | Registre de types extensible | 1 | implémenté et testé (type de test ajouté sans modifier le moteur) |
+| Cues | Détection des références invalides et des cycles | 1 | implémenté et testé (statique et à l'exécution) |
+| Cues | Cues Mémo, Attente, Démarrer, Arrêter | 1 | implémenté et testé (`tst_engine`) |
 | Cues | Cues Pause, Resume, Load, Reset, Fade, GoTo, Stop All, Panic | 7 (Panic : 3) | non commencé |
 | Cues | Cues Audio | 3 | non commencé |
 | Cues | Cues Vidéo, Image fixe, Texte/Sous-titre | 4 | non commencé |
 | Cues | Cues MIDI, OSC, Timecode | 6 | non commencé |
 | Cues | Cues Art-Net / éclairage | 5 | non commencé |
-| Groupes | Séquentiel, parallèle, imbriqués | 1 | non commencé |
-| Groupes | Manuel, boucles (1, n, infini) | 1 / 7 | non commencé |
+| Groupes | Séquentiel, parallèle, imbriqués | 1 | implémenté et testé (`tst_engine`) |
+| Groupes | Boucles (1, n, infini) | 1 | implémenté et testé (`tst_engine`) |
+| Groupes | Manuel | 7 | non commencé |
 | Groupes | Timeline | 7 | non commencé |
-| Commandes | Couche de commandes, annuler / rétablir | 1 | non commencé |
-| Exécution | GO, STOP, avancement de la sélection | 1 | non commencé |
+| Commandes | Couche de commandes, annuler / rétablir | 1 | implémenté et testé (`tst_commands`) ; menus Annuler/Rétablir non faits (étape 9) |
+| Exécution | GO, STOP, tête de lecture | 1 | moteur implémenté et testé (`tst_engine`) ; **pas encore hébergé dans un thread ni relié à l'interface** (étape 9) |
 | Exécution | Auto-continue, auto-follow | 7 | non commencé |
-| Modes | Mode Édition / Mode Spectacle (verrou logique) | 1 (garde) / 2 | non commencé |
+| Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
+| Modes | Interface des modes Édition / Spectacle | 2 | non commencé |
 | Modes | Mode Répétition | 8 | non commencé |
 | Interface | Liste des cues, inspecteur | 2 | non commencé |
 | Interface | Copier-coller, glisser-déposer (interne et fichiers) | 2 | non commencé |

@@ -1,0 +1,571 @@
+#include "engine/CueEngine.h"
+#include "support/ManualClock.h"
+#include "support/ModelHelpers.h"
+
+#include <QtTest>
+
+#include <thread>
+
+using namespace cueba;
+using namespace cueba::test;
+using namespace std::chrono_literals;
+
+namespace {
+
+QString typeName(EngineEvent::Type t)
+{
+    switch (t) {
+    case EngineEvent::Type::PreWaitStarted: return QStringLiteral("PreWait");
+    case EngineEvent::Type::Started: return QStringLiteral("Start");
+    case EngineEvent::Type::Finished: return QStringLiteral("End");
+    case EngineEvent::Type::Stopped: return QStringLiteral("Stop");
+    case EngineEvent::Type::Skipped: return QStringLiteral("Skip");
+    case EngineEvent::Type::Ignored: return QStringLiteral("Ignore");
+    case EngineEvent::Type::Warning: return QStringLiteral("Warn");
+    case EngineEvent::Type::Error: return QStringLiteral("Error");
+    }
+    return {};
+}
+
+// Banc d'essai : projet construit au fil de l'eau, horloge manuelle, trace des événements.
+struct Bench {
+    std::shared_ptr<CueTypeRegistry> types = createBuiltinCueTypeRegistry();
+    std::shared_ptr<ExecutorRegistry> executors = createBuiltinExecutorRegistry();
+    ProjectBuilder builder{ProjectId::generate(), QStringLiteral("Banc"), types};
+    CueListId list = CueListId::generate();
+    ManualClock clock;
+    std::unique_ptr<CueEngine> engine;
+    std::vector<EngineEvent> events;
+
+    Bench()
+    {
+        if (!builder.addCueList(list, QStringLiteral("L")).ok())
+            qFatal("liste");
+    }
+    ContainerRef root() const { return ContainerRef::list(list); }
+
+    CueId add(const CueTypeId& type, const QString& number, const ContainerRef& parent,
+              const std::function<void(Cue&)>& setup = {})
+    {
+        Cue cue = makeCue(*types, type, number);
+        if (setup)
+            setup(cue);
+        return addCue(builder, std::move(cue), parent);
+    }
+    CueId wait(const QString& number, Duration d, const ContainerRef& parent, Duration post = Duration(0))
+    {
+        return add(cuetype::Wait, number, parent, [&](Cue& c) {
+            c.paramsAs<WaitParams>()->duration = d;
+            c.postWait = post;
+        });
+    }
+    CueId group(const QString& number, GroupMode mode, const ContainerRef& parent, int loops = 1)
+    {
+        return add(cuetype::Group, number, parent, [&](Cue& c) {
+            c.paramsAs<GroupParams>()->mode = mode;
+            c.paramsAs<GroupParams>()->loop.count = loops;
+        });
+    }
+
+    std::shared_ptr<const Project> project;
+    void startEngine()
+    {
+        project = std::make_shared<const Project>(builder.project());
+        engine = std::make_unique<CueEngine>(clock, executors);
+        engine->setProject(project);
+        engine->setEventHandler([this](const EngineEvent& e) { events.push_back(e); });
+    }
+    void advance(Duration d)
+    {
+        clock.advance(d);
+        engine->tick();
+    }
+    QString label(CueId id) const
+    {
+        const Cue* c = project->findCue(id);
+        return c ? c->number.text() : QStringLiteral("?");
+    }
+    // Trace « Type:numéro@ms » des événements des types donnés.
+    QStringList trace(std::initializer_list<EngineEvent::Type> keep = {EngineEvent::Type::Started,
+                                                                       EngineEvent::Type::Finished}) const
+    {
+        QStringList out;
+        for (const auto& e : events)
+            if (std::find(keep.begin(), keep.end(), e.type) != keep.end())
+                out << QStringLiteral("%1:%2@%3")
+                           .arg(typeName(e.type), label(e.cue))
+                           .arg(std::chrono::duration_cast<std::chrono::milliseconds>(e.at.time_since_epoch()).count());
+        return out;
+    }
+    int count(EngineEvent::Type t, CueId cue) const
+    {
+        return static_cast<int>(std::count_if(events.begin(), events.end(),
+                                              [&](const EngineEvent& e) { return e.type == t && e.cue == cue; }));
+    }
+};
+
+// Type et exécuteur définis uniquement ici (A9) : le moteur n'est pas modifié pour les accueillir.
+struct CounterParams final : CueParamsBase<CounterParams> {
+    friend bool operator==(const CounterParams&, const CounterParams&) = default;
+};
+class CounterType final : public ICueType {
+public:
+    CueTypeId id() const override { return QStringLiteral("test.counter"); }
+    CueCategory category() const override { return CueCategory::Control; }
+    QString displayName() const override { return QStringLiteral("Compteur"); }
+    std::unique_ptr<CueParams> createParams() const override { return std::make_unique<CounterParams>(); }
+    Result<std::unique_ptr<CueParams>> readParams(const QJsonObject&) const override
+    {
+        return std::unique_ptr<CueParams>(std::make_unique<CounterParams>());
+    }
+    QJsonObject writeParams(const CueParams&) const override { return {}; }
+};
+int g_counter = 0;
+class CounterRun final : public ICueRun {
+public:
+    explicit CounterRun(RunContext& c) : m_c(c) {}
+    void start() override
+    {
+        ++g_counter;
+        m_c.finish();
+    }
+
+private:
+    RunContext& m_c;
+};
+class CounterExecutor final : public ICueExecutor {
+public:
+    std::unique_ptr<ICueRun> createRun(RunContext& c) const override { return std::make_unique<CounterRun>(c); }
+};
+
+} // namespace
+
+class TstEngine : public QObject {
+    Q_OBJECT
+private slots:
+    void goRunsPlayheadAndAdvances()
+    {
+        Bench b;
+        const CueId a = b.add(cuetype::Memo, "1", b.root());
+        const CueId w = b.wait("2", 1s, b.root());
+        const CueId c = b.add(cuetype::Memo, "3", b.root());
+        b.startEngine();
+        QCOMPARE(b.engine->go().error().code, ErrorCode::InvalidState); // pas de tête de lecture
+
+        b.engine->setPlayhead(a);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.engine->playhead(), w);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.engine->playhead(), c);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        QVERIFY(b.engine->go().ok());
+        QVERIFY(b.engine->playhead().isNull());
+        b.advance(1s);
+        QCOMPARE(b.trace(), (QStringList{"Start:1@0", "End:1@0", "Start:2@0", "Start:3@0", "End:3@0", "End:2@1000"}));
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void playheadInsideGroupAdvancesAmongSiblings()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        const CueId x = b.add(cuetype::Memo, "1.1", ContainerRef::group(g));
+        const CueId y = b.add(cuetype::Memo, "1.2", ContainerRef::group(g));
+        b.startEngine();
+        b.engine->setPlayhead(x);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.engine->playhead(), y);
+    }
+
+    void sequentialGroupTiming()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.wait("1.1", 1s, ContainerRef::group(g), 500ms); // post-attente 0,5 s avant le suivant
+        b.wait("1.2", 2s, ContainerRef::group(g));
+        b.add(cuetype::Memo, "1.3", ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        for (int i = 0; i < 50; ++i)
+            b.advance(100ms);
+        QCOMPARE(b.trace(), (QStringList{"Start:1@0", "Start:1.1@0", "End:1.1@1000", "Start:1.2@1500",
+                                         "End:1.2@3500", "Start:1.3@3500", "End:1.3@3500", "End:1@3500"}));
+    }
+
+    void timingIndependentOfTickGranularity()
+    {
+        // Les instants logiques ne dépendent pas de la fréquence des réveils : pas de dérive.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        for (int i = 1; i <= 20; ++i)
+            b.wait(QStringLiteral("1.%1").arg(i), 333ms, ContainerRef::group(g), 1ms);
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(7s); // un seul réveil tardif
+        const QStringList fine = b.trace();
+        Bench c;
+        const CueId g2 = c.group("1", GroupMode::Sequential, c.root());
+        for (int i = 1; i <= 20; ++i)
+            c.wait(QStringLiteral("1.%1").arg(i), 333ms, ContainerRef::group(g2), 1ms);
+        c.startEngine();
+        c.engine->start(g2);
+        for (int i = 0; i < 7000; ++i)
+            c.advance(1ms);
+        QCOMPARE(c.trace(), fine);
+        // 20 × 333 + 20 × 1 : la post-attente du dernier enfant fait partie de la séquence du groupe.
+        QCOMPARE(fine.last(), QStringLiteral("End:1@6680"));
+    }
+
+    void parallelGroupStartsTogether()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Parallel, b.root());
+        b.wait("1.1", 1s, ContainerRef::group(g));
+        b.wait("1.2", 2s, ContainerRef::group(g));
+        b.add(cuetype::Memo, "1.3", ContainerRef::group(g));
+        b.startEngine();
+        b.clock.advance(250ms);
+        b.engine->start(g);
+        b.advance(3s);
+        QCOMPARE(b.trace(), (QStringList{"Start:1@250", "Start:1.1@250", "Start:1.2@250", "Start:1.3@250",
+                                         "End:1.3@250", "End:1.1@1250", "End:1.2@2250", "End:1@2250"}));
+    }
+
+    void nestedGroups()
+    {
+        // 1 séquentiel [ 1.1 parallèle [ 1.1.1 séquentiel [W 1 s, W 1 s], W 1,5 s ], Mémo ]
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        const CueId p = b.group("1.1", GroupMode::Parallel, ContainerRef::group(g));
+        const CueId s = b.group("1.1.1", GroupMode::Sequential, ContainerRef::group(p));
+        b.wait("1.1.1.1", 1s, ContainerRef::group(s));
+        b.wait("1.1.1.2", 1s, ContainerRef::group(s));
+        b.wait("1.1.2", 1500ms, ContainerRef::group(p));
+        b.add(cuetype::Memo, "1.2", ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(5s);
+        QCOMPARE(b.trace(), (QStringList{
+            "Start:1@0", "Start:1.1@0", "Start:1.1.1@0", "Start:1.1.1.1@0", "Start:1.1.2@0",
+            "End:1.1.1.1@1000", "Start:1.1.1.2@1000", "End:1.1.2@1500", "End:1.1.1.2@2000",
+            "End:1.1.1@2000", "End:1.1@2000", "Start:1.2@2000", "End:1.2@2000", "End:1@2000"}));
+    }
+
+    void preWaitAndPostWait()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.add(cuetype::Memo, "1.1", ContainerRef::group(g), [](Cue& c) {
+            c.preWait = 300ms;
+            c.postWait = 200ms;
+        });
+        b.add(cuetype::Memo, "1.2", ContainerRef::group(g), [](Cue& c) { c.preWait = 100ms; });
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(150ms);
+        QCOMPARE(b.engine->state(b.project->cueLists().front().children.front()), CueRunState::Running);
+        b.advance(1s);
+        QCOMPARE(b.trace({EngineEvent::Type::PreWaitStarted, EngineEvent::Type::Started}),
+                 (QStringList{"Start:1@0", "PreWait:1.1@0", "Start:1.1@300", "PreWait:1.2@500", "Start:1.2@600"}));
+    }
+
+    void preWaitOnRealClock()
+    {
+        // Critère D5 : sur l'horloge réelle, écart < 5 ms sur 100 essais.
+        auto types = createBuiltinCueTypeRegistry();
+        ProjectBuilder builder(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(builder.addCueList(list, QStringLiteral("L")).ok());
+        Cue memo = makeCue(*types, cuetype::Memo, "1");
+        memo.preWait = 20ms;
+        const CueId id = addCue(builder, std::move(memo), ContainerRef::list(list));
+        auto project = std::make_shared<const Project>(std::move(builder).build());
+
+        SteadyClock clock;
+        CueEngine engine(clock, createBuiltinExecutorRegistry());
+        engine.setProject(project);
+        Duration worst{0};
+        ClockTime actual{};
+        engine.setEventHandler([&](const EngineEvent& e) {
+            if (e.type == EngineEvent::Type::Started)
+                actual = clock.now();
+        });
+        for (int trial = 0; trial < 100; ++trial) {
+            const ClockTime requested = clock.now();
+            engine.start(id);
+            while (engine.activeCount() > 0) {
+                if (auto next = engine.nextWakeup()) {
+                    const auto wait = *next - clock.now();
+                    if (wait > Duration(0))
+                        std::this_thread::sleep_for(wait);
+                }
+                engine.tick();
+            }
+            worst = std::max(worst, std::chrono::abs((actual - requested) - Duration(20ms)));
+        }
+        qInfo("Écart maximal mesuré sur 100 pré-attentes de 20 ms : %lld µs", static_cast<long long>(worst.count()));
+        QVERIFY2(worst < 5ms, qPrintable(QString::number(worst.count())));
+    }
+
+    void stopAllAndStopSubtree()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Parallel, b.root());
+        const CueId w11 = b.wait("1.1", 10s, ContainerRef::group(g));
+        const CueId w12 = b.wait("1.2", 10s, ContainerRef::group(g));
+        const CueId other = b.wait("2", 10s, b.root());
+        b.startEngine();
+        b.engine->start(g);
+        b.engine->start(other);
+        QCOMPARE(b.engine->activeCount(), size_t(4));
+
+        b.advance(1s);
+        b.engine->stop(g); // la cue et ses descendants seulement
+        QCOMPARE(b.engine->state(g), CueRunState::Idle);
+        QCOMPARE(b.engine->state(w11), CueRunState::Idle);
+        QCOMPARE(b.engine->state(w12), CueRunState::Idle);
+        QCOMPARE(b.engine->state(other), CueRunState::Running);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, w11), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, g), 0);
+
+        b.engine->start(g);
+        b.engine->stopAll();
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        b.advance(20s);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, w11), 0); // aucune tâche fantôme
+        QVERIFY(!b.engine->nextWakeup());
+    }
+
+    void stopCueStopsTargets()
+    {
+        Bench b;
+        const CueId w = b.wait("1", 10s, b.root());
+        const CueId s = b.add(cuetype::Stop, "2", b.root(), [&](Cue& c) { c.targets = {w}; });
+        b.startEngine();
+        b.engine->setPlayhead(w);
+        QVERIFY(b.engine->go().ok());
+        b.advance(1s);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.engine->state(w), CueRunState::Idle);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, w), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, s), 1);
+    }
+
+    void stopCueInsideOwnGroup()
+    {
+        // Une cue Arrêter qui arrête son propre groupe : aucun accès invalide, tout s'arrête.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Parallel, b.root());
+        b.wait("1.1", 10s, ContainerRef::group(g));
+        b.add(cuetype::Stop, "1.2", ContainerRef::group(g), [&](Cue& c) { c.targets = {g}; });
+        b.startEngine();
+        b.engine->start(g);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+    }
+
+    void retriggerIsIgnored()
+    {
+        Bench b;
+        const CueId w = b.wait("1", 2s, b.root());
+        b.startEngine();
+        b.engine->start(w);
+        b.advance(500ms);
+        b.engine->start(w);
+        b.engine->start(w);
+        b.advance(2s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Ignored, w), 2);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, w), 1);
+        b.engine->start(w); // terminée : peut être relancée
+        QCOMPARE(b.count(EngineEvent::Type::Started, w), 2);
+    }
+
+    void disabledCueSkipped()
+    {
+        // Dans un groupe : la cue désactivée n'est pas exécutée et la séquence continue.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.add(cuetype::Memo, "1.1", ContainerRef::group(g));
+        const CueId skipped = b.add(cuetype::Wait, "1.2", ContainerRef::group(g), [](Cue& x) {
+            x.enabled = false;
+            x.paramsAs<WaitParams>()->duration = 1s;
+        });
+        b.add(cuetype::Memo, "1.3", ContainerRef::group(g));
+        const CueId offRoot = b.add(cuetype::Memo, "2", b.root(), [](Cue& c) { c.enabled = false; });
+        const CueId last = b.add(cuetype::Memo, "3", b.root());
+        b.startEngine();
+        b.engine->start(g);
+        QCOMPARE(b.trace(), (QStringList{"Start:1@0", "Start:1.1@0", "End:1.1@0", "Start:1.3@0", "End:1.3@0", "End:1@0"}));
+        QCOMPARE(b.count(EngineEvent::Type::Skipped, skipped), 1);
+
+        // GO sur une cue désactivée : non exécutée, la tête de lecture avance.
+        b.engine->setPlayhead(offRoot);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.count(EngineEvent::Type::Skipped, offRoot), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Started, offRoot), 0);
+        QCOMPARE(b.engine->playhead(), last);
+    }
+
+    void groupLoops()
+    {
+        Bench b;
+        const CueId seq = b.group("1", GroupMode::Sequential, b.root(), 3);
+        const CueId w = b.wait("1.1", 1s, ContainerRef::group(seq));
+        const CueId par = b.group("2", GroupMode::Parallel, b.root(), 2);
+        const CueId pw = b.wait("2.1", 500ms, ContainerRef::group(par));
+        b.wait("2.2", 1s, ContainerRef::group(par));
+        b.startEngine();
+        b.engine->start(seq);
+        b.engine->start(par);
+        b.advance(10s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w), 3);
+        QCOMPARE(b.count(EngineEvent::Type::Started, pw), 2);
+        QStringList ends = b.trace({EngineEvent::Type::Finished});
+        QVERIFY(ends.contains(QStringLiteral("End:1@3000")));
+        QVERIFY(ends.contains(QStringLiteral("End:2@2000")));
+    }
+
+    void infiniteLoopRunsUntilStopped()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root(), 0);
+        const CueId w = b.wait("1.1", 100ms, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(1050ms);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w), 11);
+        b.engine->stop(g);
+        b.advance(1s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w), 11);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void zeroDurationLoopIsInterrupted()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root(), 0);
+        b.add(cuetype::Memo, "1.1", ContainerRef::group(g));
+        const CueId empty = b.group("2", GroupMode::Parallel, b.root(), 5);
+        b.startEngine();
+        b.engine->start(g);
+        b.engine->start(empty);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QCOMPARE(b.count(EngineEvent::Type::Warning, g), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, g), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Warning, empty), 1);
+    }
+
+    void invalidTargetNotExecuted()
+    {
+        Bench b;
+        const CueId s = b.add(cuetype::Stop, "1", b.root(), [](Cue& c) { c.targets = {CueId::generate()}; });
+        b.startEngine();
+        b.engine->start(s);
+        QCOMPARE(b.count(EngineEvent::Type::Error, s), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Started, s), 0);
+    }
+
+    void unknownTypeNotExecuted()
+    {
+        Bench b;
+        Cue alien(CueId::generate(), QStringLiteral("future.laser"), std::make_unique<UnknownParams>());
+        const CueId id = addCue(b.builder, std::move(alien), b.root());
+        b.startEngine();
+        b.engine->start(id);
+        QCOMPARE(b.count(EngineEvent::Type::Error, id), 1);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void startCycleTerminates()
+    {
+        Bench b;
+        Cue a = makeCue(*b.types, cuetype::Start, "1");
+        Cue c = makeCue(*b.types, cuetype::Start, "2");
+        a.targets = {c.id()};
+        c.targets = {a.id()};
+        const CueId aId = addCue(b.builder, std::move(a), b.root());
+        const CueId cId = addCue(b.builder, std::move(c), b.root());
+        b.startEngine();
+        b.engine->start(aId);
+        b.advance(1s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, aId), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Started, cId), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Ignored, aId), 1);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void longTriggerChainIsBounded()
+    {
+        Bench b;
+        std::vector<Cue> chain;
+        for (int i = 0; i < 100; ++i)
+            chain.push_back(makeCue(*b.types, cuetype::Start, QString::number(i + 1)));
+        for (int i = 0; i + 1 < 100; ++i)
+            chain[size_t(i)].targets = {chain[size_t(i + 1)].id()};
+        chain.back().targets = {};
+        const CueId first = chain.front().id();
+        for (Cue& c : chain)
+            addCue(b.builder, std::move(c), b.root());
+        b.startEngine();
+        b.engine->start(first);
+        QCOMPARE(static_cast<int>(std::count_if(b.events.begin(), b.events.end(),
+                                                [](const EngineEvent& e) { return e.type == EngineEvent::Type::Started; })),
+                 CueEngine::kMaxTriggerDepth);
+        QVERIFY(std::any_of(b.events.begin(), b.events.end(),
+                            [](const EngineEvent& e) { return e.type == EngineEvent::Type::Error; }));
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void startCueTriggersTargetIndependently()
+    {
+        Bench b;
+        const CueId w = b.wait("1", 2s, b.root());
+        const CueId s = b.add(cuetype::Start, "2", b.root(), [&](Cue& c) { c.targets = {w}; });
+        b.startEngine();
+        b.engine->start(s);
+        QCOMPARE(b.engine->state(s), CueRunState::Idle);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        b.advance(2s);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, w), 1);
+    }
+
+    void runningCuesKeepTheirSnapshot()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.wait("1.1", 1s, ContainerRef::group(g));
+        b.add(cuetype::Memo, "1.2", ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        // Nouveau projet vide pendant l'exécution : le groupe en cours termine son déroulement.
+        b.engine->setProject(std::make_shared<const Project>(ProjectBuilder::createEmpty("Vide", b.types)));
+        b.advance(2s);
+        QVERIFY(b.trace().contains(QStringLiteral("Start:1.2@1000")));
+        QVERIFY(b.trace().contains(QStringLiteral("End:1@1000")));
+    }
+
+    void customTypeRunsWithoutEngineChanges()
+    {
+        auto types = createBuiltinCueTypeRegistry();
+        QVERIFY(types->add(std::make_unique<CounterType>()).ok());
+        auto executors = createBuiltinExecutorRegistry();
+        QVERIFY(executors->add(QStringLiteral("test.counter"), std::make_unique<CounterExecutor>()));
+        ProjectBuilder builder(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(builder.addCueList(list, QStringLiteral("L")).ok());
+        const CueId g = addCue(builder, makeCue(*types, cuetype::Group, "1"), ContainerRef::list(list));
+        for (int i = 0; i < 3; ++i)
+            addCue(builder, makeCue(*types, QStringLiteral("test.counter")), ContainerRef::group(g));
+        ManualClock clock;
+        CueEngine engine(clock, executors);
+        engine.setProject(std::make_shared<const Project>(std::move(builder).build()));
+        g_counter = 0;
+        engine.start(g);
+        QCOMPARE(g_counter, 3);
+        QCOMPARE(engine.activeCount(), size_t(0));
+    }
+};
+
+QTEST_GUILESS_MAIN(TstEngine)
+#include "tst_engine.moc"

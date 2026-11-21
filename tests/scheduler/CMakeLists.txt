@@ -1,0 +1,1 @@
+cueba_add_test(tst_scheduler tst_scheduler.cpp LIBS cueba_scheduler)

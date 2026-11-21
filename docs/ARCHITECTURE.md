@@ -245,6 +245,20 @@ class Project { /* lecture seule */ };   // cues indexées par CueId, index des 
 
 ---
 
+### 4.5 Sémantique d'exécution (implémentée en phase 1, étape 6)
+- **Temps logique** : chaque enchaînement est calculé à partir de l'instant *prévu* de l'événement précédent, et non de l'instant où le moteur s'est réveillé. Les durées s'additionnent sans dérive, quelle que soit la fréquence des `tick()` (test `timingIndependentOfTickGranularity`).
+- **Cue** : pré-attente, puis action (`Started`), puis fin (`Finished`) ou arrêt (`Stopped`).
+- **Groupe séquentiel** : chaque enfant démarre quand le précédent est terminé, après la **post-attente de ce dernier**. La post-attente du dernier enfant retarde donc la fin du groupe. Un enfant arrêté de l'extérieur compte comme terminé : la séquence continue.
+- **Groupe parallèle** : tous les enfants démarrent au même instant logique ; le groupe se termine quand tous sont terminés.
+- **Boucles** : 1, n, ou infini (0). Un passage de **durée nulle** n'est pas répété : la boucle s'interrompt avec un avertissement, pour éviter un blocage.
+- **Arrêt** : STOP sur une cue arrête la cue et ses descendants seulement ; un parent en cours d'arrêt ne relance rien.
+- **Pas de double exécution** : une cue déjà en cours n'est pas relancée (événement `Ignored`). La politique est fixe en phase 1 : les variantes `Restart` et `Layer` sont pour plus tard.
+- **Cue désactivée** : non exécutée (`Skipped`) ; la séquence et la tête de lecture continuent.
+- **Cue invalide** (cible absente, type inconnu, paramètres invalides) : non exécutée (`Error`).
+- **Garde-fous** : profondeur maximale de déclenchements en chaîne synchrone (64) ; plafond de 100 000 tâches par réveil, au-delà duquel le moteur fait un arrêt général de sécurité.
+- **Robustesse** : les fins d'action et les arrêts demandés *par une cue* sont différés au même instant logique. Une cue ne peut ainsi jamais être détruite pendant sa propre exécution (exemple : une cue Arrêter qui arrête son propre groupe). Vérifié sous AddressSanitizer et UBSan.
+- **Copie figée** : une cue en cours garde la copie du projet avec laquelle elle a démarré. Une modification du projet n'affecte que les déclenchements suivants.
+
 ## 5. Format de projet JSON v1
 
 ### 5.1 Fichiers et emplacements
@@ -434,6 +448,8 @@ public:
 ---
 
 ## 7. Couche de commandes et verrouillage du Mode Spectacle
+
+> **Écart de la phase 1 par rapport à l'esquisse ci-dessous** : `ICommand` ne représente que les **modifications** du projet, et il n'y a pas de `CommandKind`. GO, STOP et les autres opérations d'exploitation sont appelés directement sur le moteur (`CueEngine`), qui ne modifie jamais le projet. Le verrou porte sur `CommandDispatcher::execute/undo/redo/replaceProject`. **Le Mode Répétition autorise l'édition** (hypothèse à valider). Implémentation : `src/commands/`.
 
 ```cpp
 enum class CommandKind {

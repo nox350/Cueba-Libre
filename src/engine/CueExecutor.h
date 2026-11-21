@@ -1,0 +1,64 @@
+#pragma once
+
+#include "core/Clock.h"
+#include "model/Project.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <unordered_map>
+
+namespace cueba {
+
+// Services offerts par le moteur à une cue en cours d'exécution. « now() » est le temps
+// logique : l'instant prévu de l'événement en cours, pour que les enchaînements ne dérivent pas.
+class RunContext {
+public:
+    using TaskId = std::uint64_t;
+    virtual ~RunContext() = default;
+    virtual const Cue& cue() const = 0;
+    virtual const Project& project() const = 0; // copie figée au déclenchement
+    virtual ClockTime now() const = 0;
+    // Tâche différée, annulée automatiquement si la cue s'arrête avant.
+    virtual TaskId schedule(Duration delay, std::function<void()> task) = 0;
+    virtual void cancel(TaskId id) = 0;
+    // L'action de la cue est terminée (traité de façon différée, au même instant logique).
+    virtual void finish() = 0;
+    // Démarre un enfant (groupes). Faux si l'enfant n'a pas démarré (désactivé, invalide,
+    // déjà en cours) ; ICueRun::onChildEnded est appelé à la fin de chaque enfant démarré.
+    virtual bool startChild(CueId child) = 0;
+    // Déclenche une cue indépendante (Démarrer), sans lien de parenté.
+    virtual void trigger(CueId target) = 0;
+    // Arrête une cue et ses descendants (Arrêter), de façon différée au même instant logique.
+    virtual void stop(CueId target) = 0;
+    virtual void warn(const QString& message) = 0;
+};
+
+// État d'exécution d'une cue, créé à chaque déclenchement.
+class ICueRun {
+public:
+    virtual ~ICueRun() = default;
+    virtual void start() = 0;
+    virtual void onChildEnded(CueId child) { (void)child; }
+};
+
+class ICueExecutor {
+public:
+    virtual ~ICueExecutor() = default;
+    virtual std::unique_ptr<ICueRun> createRun(RunContext& context) const = 0;
+};
+
+class ExecutorRegistry {
+public:
+    bool add(const CueTypeId& type, std::unique_ptr<ICueExecutor> executor);
+    const ICueExecutor* find(const CueTypeId& type) const;
+
+private:
+    std::unordered_map<QString, std::unique_ptr<ICueExecutor>> m_executors;
+};
+
+// Exécuteurs des types intégrés de la phase 1 (Mémo, Attente, Groupe, Démarrer, Arrêter).
+std::shared_ptr<ExecutorRegistry> createBuiltinExecutorRegistry();
+void registerBuiltinExecutors(ExecutorRegistry& registry);
+
+} // namespace cueba
