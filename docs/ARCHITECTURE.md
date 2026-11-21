@@ -1,0 +1,524 @@
+# Cueba - Libre — Architecture (phase 0)
+
+> Statut : **phase 0 terminée, décisions validées le 2026-11-21**. Aucun module applicatif n'est encore implémenté.
+> Les éléments marqués **[DÉCIDÉ]** ont été validés explicitement.
+> Les extraits C++ ci-dessous sont des **esquisses d'interfaces** destinées à la conception, pas du code compilé.
+
+---
+
+## 1. Environnement de référence (relevé du 2026-11-21)
+
+| Élément | Constat | État |
+|---|---|---|
+| Système | Linux Mint 22 « Wilma » (base Ubuntu 24.04), noyau 6.8.0-151, x86_64, 16 cœurs, 46 Go | OK |
+| Compilateur | g++ 13.3.0 (C++20 pris en charge) ; clang++ absent | OK (GCC seul) |
+| Outils | CMake 3.28.3, Git 2.43.0, pkg-config 1.8.1 ; **Ninja absent** | Ninja à installer |
+| Qt | **Qt 6.12.0** installée par l'installateur officiel dans `~/Qt/6.12.0/gcc_64` ; liaison dynamique vérifiée (`ldd`) | OK |
+| Paquets ajoutés | ninja-build 1.11.1, libgl-dev, libegl-dev, libasound2-dev, libpipewire-0.3-dev, libjack-jackd2-dev, libpulse-dev | OK |
+| FFmpeg | 6.1.1-3ubuntu5 (libavcodec-extra60, libavformat60, libavutil58, libswscale7, libswresample4) ; configuration **`--enable-gpl`** avec libx264, libx265, libxvid, librubberband, libvidstab, frei0r… ; aucun paquet `-dev` | **GPL : inutilisable tel quel pour une redistribution LGPL** |
+| Audio | PipeWire 1.0.5 actif (pipewire, wireplumber, pipewire-pulse) ; pipewire-alsa présent ; runtime libasound2 1.2.11, libpulse0 16.1, libjack-jackd2-0 1.9.21 ; **pipewire-jack absent** ; aucun en-tête de développement | En-têtes à installer |
+| Cartes son | NVIDIA HDA (4 sorties HDMI), Razer BlackShark V2 X (USB), HD-Audio Generic (AMD, 4 HDMI), ALC897 (analogique + numérique) | Détectées par ALSA |
+| OpenGL | 4.6.0, NVIDIA GeForce RTX 4070 SUPER, pilote propriétaire 580.178.04, rendu direct | OK |
+| Session | X11 | — |
+| Écrans | 3 × 1920×1080 @ 60 Hz : DP-2 (0,0), DP-4 principal (1920,0, jusqu'à 240 Hz), HDMI-0 (3840,0) | OK |
+
+---
+
+## 2. Évaluation des choix techniques
+
+Sources consultées le 2026-11-21 (dépôts et sites officiels) : github.com/mackron/miniaudio, github.com/thestk/rtaudio, github.com/thestk/rtmidi, github.com/mpv-player/mpv (fichiers `Copyright` et `include/mpv/render.h`), gstreamer.freedesktop.org (FAQ licences), ffmpeg.org/legal.html, qt.io (obligations LGPL, blogs de sortie 6.8 et 6.12), doc.qt.io/qt-6/qt-releases.html.
+
+### 2.1 Sortie audio : miniaudio ou RtAudio
+
+| Critère | miniaudio | RtAudio |
+|---|---|---|
+| Licence | Au choix : domaine public (Unlicense) ou MIT No Attribution | Type MIT ; demande non contraignante de renvoyer les modifications à l'auteur |
+| Dernière version | 0.11.26 (2026-10-31) | 6.0.1 (soversion 7) ; apt n'a que la 5.2.0 (ancienne API) |
+| Maintenance | Active | Active, rythme plus lent |
+| Backends Linux | ALSA, PulseAudio, JACK (OSS, sndio pour les BSD) | ALSA, PulseAudio, JACK, OSS |
+| PipeWire natif | **Absent du README de la version publiée** | **Absent** |
+| Distribution | Un seul en-tête, intégrable au dépôt avec une version figée | Bibliothèque C++ ; il faudrait l'intégrer (6.x) puisque apt n'a que la 5.2 |
+| Gestion d'erreurs | Codes de retour | 6.x : plus d'exceptions, API de sélection des périphériques modifiée |
+| Non vérifié | Ouverture simultanée de plusieurs périphériques, notifications de changement (absent du README, l'en-tête n'a pas pu être lu) | Comportement multi-périphériques sous PipeWire |
+
+**Constat commun** : ni l'une ni l'autre ne parle PipeWire directement. Sous Mint 22, le chemin le plus « professionnel » est le backend **JACK servi par PipeWire** (`pipewire-jack`, absent actuellement), qui expose les canaux de chaque interface comme des ports. Le backend ALSA passe soit par le greffon pipewire-alsa (partagé), soit par `hw:` en accès exclusif, ce qui entre en conflit avec PipeWire.
+
+**[DÉCIDÉ] miniaudio, provisoirement**, à confirmer par un **prototype de mesure au début de la phase 3** (pas avant), testé en particulier **sur plusieurs sorties simultanées et en multicanal** :
+- licence la plus simple possible, aucune obligation de redistribution ;
+- un seul en-tête versionné dans `third_party/`, donc aucune dérive due aux paquets système, ce qui est utile aussi pour Windows (WASAPI) et macOS (CoreAudio) ;
+- RtAudio 6 devrait lui aussi être intégré au dépôt, puisque apt n'a que la 5.2.
+
+Critères du prototype, qui décident du choix final :
+- énumération réelle de toutes les cartes listées en §1 ;
+- **multi-sorties** : au moins deux périphériques ouverts et jouant en même temps (par exemple ALC897 et Razer USB), chacun avec un flux indépendant ;
+- **multicanal** : un flux de 8 canaux via JACK/PipeWire, chaque canal identifiable sur son port de sortie ;
+- aucun xrun sur 30 min à 128 trames/48 kHz ;
+- détection d'un débranchement USB. Si miniaudio échoue sur l'un de ces points et que RtAudio le réussit, on bascule sur RtAudio. L'interface `IAudioBackend` (§6.2) rend ce changement local au module.
+
+### 2.2 Moteur vidéo : maison (FFmpeg + OpenGL), libmpv ou GStreamer
+
+| Critère | FFmpeg + OpenGL maison | libmpv | GStreamer |
+|---|---|---|---|
+| Licence | FFmpeg LGPL 2.1+ si compilé **sans** `--enable-gpl` ni `--enable-nonfree` | GPLv2+ par défaut ; LGPLv2.1+ seulement si compilé avec `-Dgpl=false`, ce qui retire entre autres la sortie X11 et le décodage matériel vdpau (nvdec « fonctionne généralement »). Une FFmpeg GPL rend l'ensemble GPL | Cœur LGPL ; plugins à brevets connus relégués dans « ugly » ; « bad » contient les plugins en maturation |
+| Synchronisation A/V | **Maîtrise totale** : horloge maîtresse = horloge du périphérique audio de la cue. C'est aussi le **risque principal** (dérive, VFR, PTS cassés, images perdues), entièrement à notre charge | mpv sort l'audio par son propre système de sortie. **Pas d'intégration dans notre matrice de routage ni nos cartes** : une cue audiovisuelle aurait deux moteurs audio. Risque **élevé** pour le routage multicarte | Horloges de pipeline robustes, mais l'audio sortirait aussi par les sinks GStreamer, sauf à tout récupérer par appsink, ce qui revient à refaire le travail |
+| Multi-flux | Un décodeur par instance ; composition libre dans notre moteur de rendu | Une instance mpv par flux ; un seul contexte de rendu par instance (`render.h`) ; rendu possible dans un FBO fourni par l'application | Un pipeline par flux ; composition par un compositeur GStreamer ou dans l'application |
+| Multi-écrans, surfaces, duplication | Natif à notre conception (§6.4) | Possible via FBO puis composition maison, donc la moitié du moteur reste à écrire | Possible ; intégration Qt 6 à évaluer, coûteuse |
+| Décodage matériel | À notre charge (hwcontext FFmpeg : VAAPI, NVDEC) ; interopérabilité GL sans copie complexe | Intégré | Intégré, selon les plugins de la plateforme |
+| Effort | **Le plus élevé** | Moyen, mais limité par l'audio | Élevé (déploiement multiplateforme des plugins) |
+
+**[DÉCIDÉ] Moteur maison FFmpeg (LGPL) + OpenGL, validé par un prototype limité dans le temps, avec libmpv en repli.**
+
+Prototype (début de la phase 4) : **budget de 10 jours de travail effectif**. Les seuils ci-dessous sont proposés et devront être confirmés avant le début de la phase 4. **Échec** si, à la fin du budget, l'un d'eux n'est pas atteint sur la machine de référence (§1) :
+- 3 sorties plein écran simultanées (DP-2, DP-4, HDMI-0), chacune lisant un fichier H.264 1080p60 différent : **≤ 1 image perdue par sortie en 10 min** (compteur d'images incrusté et vérifié) ;
+- décalage A/V d'une cue audiovisuelle (sortie audio réelle) : **|Δ| ≤ 20 ms**, et **dérive ≤ 5 ms sur 30 min** ;
+- 2 flux 1080p60 en fondu enchaîné sur une même surface : **aucune image perdue** pendant le fondu ;
+- délai GO → première image après Load : **≤ 50 ms** ;
+- fichier VFR de test : chaque image affichée à **± 1 période de rafraîchissement** de son PTS.
+
+En cas d'échec, on bascule sur **libmpv** (compilée en LGPL, `-Dgpl=false`) derrière la **même** interface `IVideoEngine` (§6.3), avec rendu dans nos FBO. Limite connue de ce repli : l'audio des cues audiovisuelles sortirait par mpv et non par notre routage. Ce point devra être traité à ce moment-là, et il est signalé dès maintenant. Les modules `engine`, `ui` et `display` ne dépendent que de `IVideoEngine`, donc la bascule reste locale à `cueba_video` et `cueba_render`.
+
+Justification du choix maison : c'est la seule option où l'audio d'une cue vidéo passe par **notre** moteur audio (routage, cartes multiples, fondus, Panic), et où les surfaces et sorties restent sous notre contrôle. C'est aussi ce que prévoit le cahier (§3). Le risque est réel : il est réduit par une séparation stricte décodage / horloge / rendu (§8) et par des tests automatisés de dérive sur des fichiers générés (§9).
+
+### 2.3 Framework de tests — **décidé : Qt Test**
+Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la boucle d'événements et de `QSignalSpy`. GoogleTest (BSD-3) et Catch2 (BSL-1.0) n'apportaient rien d'indispensable.
+
+### 2.4 Licences pour la redistribution
+
+**Qt 6** (qt.io, « open source LGPL obligations ») :
+- licence open source principale : LGPLv3. Certaines parties de Qt sont **seulement GPL**. Vérifié dans le SBOM de l'installation (`~/Qt/6.12.0/gcc_64/sbom/qtbase-6.12.0.spdx`) : Core, Gui, Widgets, OpenGL, OpenGLWidgets, Test et DBus sont déclarés `LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`. Les outils de build (moc, rcc, uic, qmake…) sont sous `GPL-3.0-only WITH Qt-GPL-exception-1.0` et ne sont pas redistribués ;
+- **édition de liens dynamique** (une édition statique exposerait l'application à la LGPL) ;
+- l'utilisateur doit pouvoir modifier Qt, refaire l'édition de liens **et exécuter** le binaire obtenu (LGPLv3, « installation information », pas de tivoïsation) ;
+- fournir le code source complet de Qt utilisé, ou une offre écrite, même sans modification ;
+- en cas de non-conformité, la distribution est interdite.
+
+**Version de Qt** — **décidé : 6.12 LTS** (sortie le 30/09/2026, maintenance sur 5 ans). Qt 6.8 a été écartée parce que ses correctifs récents (6.8.8) sont réservés aux clients commerciaux (doc.qt.io/qt-6/qt-releases.html). Attention : pour toute LTS, l'accès immédiat aux correctifs tardifs est réservé aux clients commerciaux, donc la même question se posera pour 6.12 avec le temps.
+
+**FFmpeg** (ffmpeg.org/legal.html) :
+- LGPL 2.1+ seulement si compilé **sans** `--enable-gpl` et **sans** `--enable-nonfree`, avec édition de liens dynamique, fourniture du code source de FFmpeg (même sans modification) et aucune bibliothèque GPL liée ;
+- **la FFmpeg système de cette machine est GPL** (`--enable-gpl`, x264, x265, xvid…). On peut s'en servir pour développer en local, mais **tout binaire redistribué devra utiliser une FFmpeg compilée par nos soins** en configuration LGPL, avec uniquement des bibliothèques externes compatibles ;
+- brevets : FFmpeg déclare ne pas savoir si ses algorithmes sont brevetés. H.264, HEVC, AAC, etc. peuvent être soumis à des licences de brevets **selon le pays et l'usage**. Une évaluation juridique sera nécessaire avant toute distribution publique (je ne peux pas la fournir) ;
+- garde-fou prévu (phase 4) : vérification au démarrage de `avcodec_license()` / `avutil_license()`, avec avertissement en développement et refus dans une version distribuée si la chaîne indique GPL.
+
+**[DÉCIDÉ] FFmpeg compilée par nos soins en LGPL** dès la phase 3 (décodage audio), dans un préfixe local, avec une version figée. Les paquets FFmpeg d'apt (GPL) ne sont jamais utilisés pour compiler Cueba - Libre. La version de FFmpeg et les options de configuration exactes seront soumises à validation au début de la phase 3.
+
+---
+
+## 3. Modules et frontières
+
+### 3.1 Règle de dépendance à Qt
+**[DÉCIDÉ]** Les modules non graphiques (modèle, commandes, moteur de cues, planificateur, projet, moteurs média) peuvent dépendre de **Qt Core** uniquement (QUuid, QJsonDocument, QString, conteneurs). Ils ne dépendent **jamais** de Qt Widgets. Les modules vidéo et écrans dépendent en plus de **Qt Gui** (QWindow, QScreen, QOpenGLContext), jamais de Widgets. Le code exécuté dans le callback audio temps réel n'utilise **aucune** API Qt.
+
+### 3.2 Liste des modules (cibles CMake prévues)
+
+| Cible | Rôle | Dépend de |
+|---|---|---|
+| `cueba_core` | Types de base : `CueId`, `Result<T>`, `Duration`, `IClock`, journal (interface) | Qt Core |
+| `cueba_model` | Modèle de données : projet, listes de cues, cues, registre de types | core |
+| `cueba_commands` | Couche de commandes, pile annuler/rétablir, garde de mode | model |
+| `cueba_project` | Lecture/écriture JSON, migrations, écriture atomique, sauvegarde auto, reliaison des médias | model |
+| `cueba_settings` | Préférences utilisateur, configuration machine (correspondance des périphériques logiques et physiques) | core |
+| `cueba_media_api` | **Interfaces abstraites** : `IAudioEngine`, `IVideoEngine`, `IDisplayManager`, `IPlaybackInstance`, événements | core |
+| `cueba_scheduler` | Horloge monotone, file d'événements temporisés, pré-attente/post-attente | core |
+| `cueba_engine` | Exécution des cues : GO/STOP, groupes, auto-continue/auto-follow, exécuteurs par type | model, scheduler, media_api |
+| `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
+| `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
+| `cueba_render` | Rendu OpenGL des surfaces, fenêtres de sortie | video, media_api, Qt Gui |
+| `cueba_display` | Gestionnaire d'écrans et de surfaces, mapping, prévisualisation | media_api, Qt Gui |
+| `cueba_medialib` | Bibliothèque de médias, sondage (durée réelle), miniatures | core, (FFmpeg) |
+| `cueba_timeline` | Modèle et logique de timeline (phase 7) | model, scheduler |
+| `cueba_control` | MIDI (RtMidi), OSC, Art-Net, sACN, timecode ; porte de sortie qui coupe les sorties en Répétition | core, engine (via interfaces) |
+| `cueba_hardware` | Registre des périphériques (audio, écrans, MIDI, réseau), état de connexion, diagnostics | media_api, settings |
+| `cueba_log` | Journal asynchrone, journal de récupération | core |
+| `cueba_ui` | Interface Qt Widgets (liste des cues, inspecteur, transport déporté…) | commands, model (lecture seule), engine (façade), media_api (types) |
+| `cueba-libre` | Exécutable, **racine de composition** : seul endroit qui instancie les implémentations concrètes | tout |
+
+### 3.3 Schéma des dépendances
+
+```
+                         ┌───────────────────────┐
+                         │   cueba-libre (app)    │  racine de composition
+                         └───────────┬───────────┘
+        ┌───────────────┬────────────┼──────────────┬───────────────┐
+        ▼               ▼            ▼              ▼               ▼
+   ┌─────────┐    ┌──────────┐  ┌─────────┐  ┌────────────┐  ┌───────────┐
+   │   ui    │    │ project  │  │ control │  │  hardware  │  │ settings  │
+   └────┬────┘    └────┬─────┘  └────┬────┘  └─────┬──────┘  └───────────┘
+        │              │             │             │
+        ├──► commands ─┤             │             │
+        │       │      │             │             │
+        │       ▼      ▼             │             │
+        ├──►  model ◄──────────── engine ◄─────────┘ (via interfaces)
+        │       ▲          ┌────────┘ │
+        │       │          ▼          ▼
+        │    timeline   scheduler  media_api  ◄─────────────────────┐
+        │                              ▲  (interfaces abstraites)   │
+        └──────── types seulement ─────┘                            │
+                                                                    │
+     Implémentations (connues seulement de l'app) :                 │
+     audio ──┐  video ──► render   display   medialib ──────────────┘
+             └──────────── implémentent media_api
+                                    ▼
+                                  core
+```
+
+Règles vérifiables, contrôlées en CMake par les `target_link_libraries` et par une revue des `#include` :
+1. `ui` ne lie **aucune** cible d'implémentation média (`audio`, `video`, `render`, `display`, `medialib`). Elle ne voit que `media_api` (types, handles) et la façade du moteur.
+2. `audio`, `video`, `render`, `display` ne lient **ni** `ui` **ni** Qt Widgets.
+3. `engine` ne lie que `media_api`, jamais une implémentation : il pilote un `IAudioEngine` abstrait, donc les tests du moteur sont possibles sans carte son.
+4. `model` ne connaît ni `engine` ni `ui`.
+
+---
+
+## 4. Modèle de données des cues
+
+### 4.1 Cue
+```cpp
+using CueId = QUuid;            // UUID v4 généré à la création, immuable, jamais réutilisé
+
+struct Cue {
+    const CueId    id;           // identité interne, stable au déplacement et à la renumérotation
+    CueNumber      number;       // libellé modifiable, hiérarchique, peut être vide
+    QString        name;
+    CueTypeId      type;         // ex. "audio", "video", "group", "stop"… (chaîne, extensible)
+    CueColor       color;        // palette nommée (none, red, orange…)
+    QString        description;
+    QString        notes;        // notes opérateur
+    bool           enabled = true;
+    std::optional<MediaRef>  media;      // référence de média facultative
+    std::vector<CueId>       targets;    // cibles facultatives (Stop, Fade, GoTo…)
+    Duration       preWait{0};
+    Duration       postWait{0};
+    ContinueMode   continueMode = ContinueMode::DoNotContinue; // AutoContinue, AutoFollow
+    TriggerConfig  triggers;     // raccourci clavier, MIDI, OSC, timecode (à remplir phases 6-7)
+    std::optional<FadeConfig>     fade;
+    std::optional<PlaybackConfig> playback;  // in/out, boucles, vitesse
+    std::unique_ptr<CueParams>    params;    // paramètres propres au type
+};
+```
+L'**état d'exécution** (inactif, pré-attente, en cours, en pause, fondu, erreur) **n'est pas stocké dans la cue**. Il appartient au moteur (`CueRuntimeState`, indexé par `CueId`), ce qui garde le modèle sérialisable et évite qu'un état d'exécution soit enregistré dans le projet.
+
+### 4.2 Numérotation hiérarchique
+- **[DÉCIDÉ]** `CueNumber` est un **texte alphanumérique dès la v1** : vide, ou segments séparés par `.`, chaque segment composé de lettres et de chiffres (`1`, `1.1`, `1.2.1`, `1a`, `A.3`, `12b.4`). Espaces de début et de fin retirés. Interdits : segment vide (`1.`, `.1`, `1..2`), espaces internes, ponctuation autre que `.`.
+- **Tri naturel** : comparaison segment par segment. Dans un segment, les suites de chiffres sont comparées numériquement et les suites de lettres sans tenir compte de la casse (`1 < 1.1 < 1.2 < 1.10 < 1a < 2 < 10 < A < a.2 < B`). Une égalité sans tenir compte de la casse est départagée par le texte exact, pour un ordre total et déterministe.
+- **Unicité** : sans tenir compte de la casse (`1A` et `1a` sont considérés identiques et refusés ensemble), pour éviter toute ambiguïté au déclenchement par OSC.
+- L'unicité porte sur l'ensemble du projet, cue carts compris. Un numéro en double est refusé par la commande.
+- La hiérarchie des numéros est une **notation**, indépendante de l'arbre des groupes : une cue `3.1` peut être hors du groupe `3`. La renumérotation automatique (commande dédiée) propose `n.1, n.2…` pour les enfants d'un groupe numéroté `n`.
+- Un numéro n'est **jamais** une clé : les cibles, groupes et déclencheurs référencent des `CueId`.
+
+### 4.3 Types extensibles
+```cpp
+class ICueType {                       // un descripteur par type, enregistré au démarrage
+public:
+    virtual CueTypeId id() const = 0;  // "audio"
+    virtual CueCategory category() const = 0; // Media, Control, Group, External
+    virtual QString displayName() const = 0;  // « Audio » (fr)
+    virtual std::unique_ptr<CueParams> createParams() const = 0;
+    virtual Result<std::unique_ptr<CueParams>> readParams(const QJsonObject&, int formatVersion) const = 0;
+    virtual QJsonObject writeParams(const CueParams&) const = 0;
+    virtual std::vector<ValidationIssue> validate(const Cue&, const Project&) const = 0;
+};
+class ICueExecutor {                   // côté moteur, un par type exécutable
+public:
+    virtual Result<void> start(CueRunContext&) = 0;
+    virtual void stop(CueRunContext&, StopMode) = 0;
+    virtual void pause(CueRunContext&) = 0;
+    virtual void resume(CueRunContext&) = 0;
+    virtual void load(CueRunContext&) = 0;   // préchargement
+};
+```
+`CueTypeRegistry` (modèle) et `ExecutorRegistry` (moteur) associent un `CueTypeId` à un descripteur et à un exécuteur. **Ajouter un type = enregistrer deux objets**, sans toucher au cœur du moteur. Un type **inconnu** à la lecture (version plus récente, module absent) est conservé tel quel (JSON brut), affiché « type inconnu », non exécutable, et réécrit à l'identique à l'enregistrement. Aucune perte silencieuse.
+
+### 4.4 Groupes et listes
+```cpp
+enum class GroupMode { Sequential, Parallel, Timeline, Manual };
+struct LoopConfig { int count = 1; };          // 1 = une fois, n > 1, 0 = infini
+struct GroupParams : CueParams {
+    GroupMode mode;
+    LoopConfig loop;
+    std::vector<CueId> children;               // ordre = ordre d'affichage et d'exécution séquentielle
+};
+struct CueList { QUuid id; QString name; std::vector<CueId> rootChildren; };
+struct Project { /* … */ std::unordered_map<CueId, Cue> cues; std::vector<CueList> lists; };
+```
+- **Arbre strict** : chaque cue a exactement un parent (une liste ou un groupe). Un index `parentOf` est reconstruit après chaque commande. Déplacer un groupe dans un de ses descendants est refusé par la commande (cycle de contenance impossible).
+- **Références invalides** : une cible absente donne un `ValidationIssue` (affiché, cue marquée en erreur, non exécutée) à la lecture comme après une suppression. Supprimer une cue ciblée propose de nettoyer ou de conserver la référence cassée et le signale ; rien n'est fait en silence.
+- **Séquences circulaires** (GoTo/Start qui se déclenchent mutuellement) : détectées statiquement par un parcours de graphe (avertissement à l'édition) et à l'exécution par un garde de réentrance par chaîne de déclenchement (ensemble des `CueId` déjà déclenchés dans la même chaîne synchrone, avec une profondeur maximale).
+- **Pas de double exécution accidentelle** : relancer une cue déjà en cours suit une politique explicite par type (`Ignore` par défaut, `Restart`, `Layer`). La décision est journalisée.
+
+---
+
+## 5. Format de projet JSON v1
+
+### 5.1 Fichiers et emplacements
+- **[DÉCIDÉ]** Extension `.cueba` (JSON UTF-8). Paquet de projet facultatif : dossier `NomDuSpectacle.cuebapkg/` contenant `project.cueba`, `media/`, `thumbnails/`, `backups/`.
+- Configuration **machine** (jamais dans le projet) : `$XDG_CONFIG_HOME/cueba-libre/machine.json` (Linux), avec ses équivalents Windows/macOS via `QStandardPaths`. Elle contient la correspondance des périphériques logiques vers les périphériques physiques, par projet (clé = `projectId`).
+- Préférences utilisateur : `$XDG_CONFIG_HOME/cueba-libre/preferences.json`.
+
+### 5.2 Exemple commenté
+Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict, sans commentaires.
+```jsonc
+{
+  "format": "cueba-libre-project",        // identifiant de format, refus si absent
+  "formatVersion": 1,                      // entier ; lecteur v1 : refuse > 1 avec un message clair
+  "application": { "name": "Cueba - Libre", "version": "0.1.0" }, // informatif
+  "projectId": "6f1c2a8e-3b0d-4c4e-9a51-0d7f6c2e8b11",
+  "name": "Le Songe — création 2027",
+  "savedAt": "2026-11-21T14:03:12Z",
+
+  // Périphériques LOGIQUES : le projet décrit ce qu'il attend, pas le matériel d'une machine.
+  "audioOutputs": [
+    { "id": "a7e0…", "name": "Façade", "channels": 2 },
+    { "id": "c311…", "name": "Retours plateau", "channels": 4 }
+  ],
+  "videoSurfaces": [
+    { "id": "5d2b…", "name": "Écran principal", "width": 1920, "height": 1080 }
+  ],
+
+  "cueLists": [
+    { "id": "e4a9…", "name": "Liste principale", "children": ["11aa…", "22bb…"] }
+  ],
+
+  "cues": [
+    {
+      "id": "11aa…", "number": "1", "name": "Ouverture", "type": "group",
+      "color": "none", "description": "", "notes": "Attendre le noir salle",
+      "enabled": true, "preWait": 0, "postWait": 0,      // durées en microsecondes (entiers)
+      "continueMode": "none",
+      "params": { "mode": "parallel", "loop": { "count": 1 }, "children": ["33cc…"] }
+    },
+    {
+      "id": "33cc…", "number": "1.1", "name": "Ambiance forêt", "type": "audio",
+      "enabled": true, "preWait": 500000, "postWait": 0, "continueMode": "none",
+      "media": {
+        "path": "media/foret.wav",          // relatif au dossier du fichier projet, séparateur '/'
+        "fingerprint": { "size": 52428800, "mtime": "2026-11-02T10:00:00Z" } // aide à la reliaison
+      },
+      "params": { "output": "a7e0…", "levelDb": -6.0, "loop": { "count": 0 } }
+    },
+    {
+      "id": "22bb…", "number": "2", "name": "Coupe ambiance", "type": "stop",
+      "targets": ["33cc…"],                  // toujours des id, jamais des numéros
+      "enabled": true, "preWait": 0, "postWait": 0, "continueMode": "none",
+      "params": { "fadeOut": 2000000 }
+    }
+  ]
+}
+```
+
+### 5.3 Règles
+- **Versionnage** : `formatVersion` entier. Chaîne de migrations `vN → vN+1` appliquée en mémoire à l'ouverture. L'original n'est jamais écrasé sans « Enregistrer » explicite, et une copie `*.v1.bak` est faite avant le premier enregistrement migré.
+- **Chemins** : relatifs au dossier du projet quand le média est sous ce dossier, sinon absolus avec un indicateur `"absolute": true`. Séparateur `/` dans le fichier, conversion par la plateforme. Média introuvable : la cue est marquée « média manquant » et l'outil de reliaison cherche par nom, taille et date.
+- **Projet / machine** : le projet ne contient **aucun** identifiant de périphérique physique. `machine.json` associe `audioOutputs[].id` à un périphérique et ses canaux, et `videoSurfaces[].id` à un ou plusieurs écrans. Sur une nouvelle machine, les sorties non associées sont signalées « non affectées ». **Aucun repli silencieux sur le périphérique par défaut.**
+- **Écriture atomique** : écriture complète dans un fichier temporaire du même dossier (`QSaveFile`), vidage, `fsync`, renommage atomique, puis `fsync` du dossier. La présence effective du `fsync` dans `QSaveFile` sur Qt 6.12 sera vérifiée en phase 1 ; sinon l'appel sera ajouté explicitement. Rotation des sauvegardes (N dernières dans `backups/`).
+- **Sauvegarde auto / récupération** : fichier `.<nom>.cueba.autosave` écrit périodiquement (même procédure atomique) par le thread d'E/S, et proposé à l'ouverture s'il est plus récent.
+
+---
+
+## 6. Interfaces abstraites des moteurs (`cueba_media_api`)
+
+Principe : le moteur de cues et l'interface ne manipulent que des **handles** d'instances de lecture. Le panneau de transport déporté (section 28) s'abonne au **registre des instances réelles** et agit sur elles par leur identifiant. Il n'existe pas de copie d'état côté interface : seulement des instantanés en lecture, publiés par le moteur.
+
+### 6.1 Instance de lecture (commune audio / vidéo)
+```cpp
+enum class PlaybackState { Unloaded, Loading, Ready, Running, Paused, Fading, Stopping, Stopped, Error };
+using InstanceId = std::uint64_t;            // unique pour la durée de la session
+
+struct PlaybackSnapshot {                    // copie de lecture, publiée à fréquence bornée (~30 Hz)
+    InstanceId id; CueId cue; PlaybackState state;
+    MediaTime position;                      // position réelle, issue de l'horloge du moteur
+    std::optional<MediaTime> duration;       // vide tant que le média n'a pas été réellement sondé
+    double levelDb; int loopIndex; std::optional<Error> error;
+};
+
+class IPlaybackInstance {
+public:
+    virtual InstanceId id() const = 0;
+    virtual Result<void> load() = 0;                       // préchargement (décodeur ouvert, tampons remplis)
+    virtual Result<void> start(ClockTime at) = 0;          // démarrage à un instant d'horloge donné
+    virtual void pause() = 0;
+    virtual void resume() = 0;
+    virtual void stop(StopMode, Duration fade = {}) = 0;
+    virtual Result<void> seek(MediaTime) = 0;
+    virtual void setLevel(double db, Duration ramp = {}) = 0;
+    virtual void setLoop(LoopConfig) = 0;
+    virtual PlaybackSnapshot snapshot() const = 0;          // sans verrou bloquant (double tampon atomique)
+};
+
+class IPlaybackRegistry {                    // utilisé par le moteur et par le transport déporté
+public:
+    virtual std::vector<PlaybackSnapshot> active() const = 0;
+    virtual IPlaybackInstance* find(InstanceId) = 0;
+    virtual Subscription subscribe(std::function<void(const PlaybackEvent&)>) = 0; // événements livrés sur le thread du moteur
+};
+```
+
+### 6.2 Audio
+```cpp
+struct AudioDeviceInfo {
+    QString persistentId;      // identifiant fourni par le backend (stable autant que le backend le permet)
+    QString name; QString backend;   // "jack", "alsa", "pulseaudio", "wasapi", "coreaudio"
+    int maxOutputChannels; int maxInputChannels;
+    std::vector<int> sampleRates; std::vector<QString> channelNames; // si disponibles
+    bool connected; bool isDefault;
+};
+struct AudioDeviceConfig { QString persistentId; int sampleRate; int bufferFrames; int outputChannels; };
+
+class IAudioBackend {          // enveloppe miniaudio ou RtAudio ; seul fichier à changer si on change de bibliothèque
+public:
+    virtual std::vector<AudioDeviceInfo> enumerate() = 0;   // toujours issu du système, jamais codé en dur
+    virtual Result<DeviceHandle> open(const AudioDeviceConfig&, IRealtimeRenderer*) = 0;
+    virtual void close(DeviceHandle) = 0;
+    virtual Subscription onDeviceChange(std::function<void(const DeviceEvent&)>) = 0;
+};
+
+class IAudioEngine {
+public:
+    virtual std::vector<AudioDeviceInfo> devices() const = 0;
+    virtual Result<void> applyPatch(const AudioPatch&) = 0; // sorties logiques → périphériques/canaux physiques
+    virtual Result<std::unique_ptr<IPlaybackInstance>> createInstance(const AudioSourceSpec&) = 0;
+    virtual void setMasterLevel(double db) = 0;
+    virtual void panic(Duration fade) = 0;                 // coupe toutes les instances audio
+    virtual AudioDiagnostics diagnostics() const = 0;      // xruns, latence annoncée, taux, buffer par périphérique
+};
+struct AudioSourceSpec { MediaRef media; MediaTime in, out; LoopConfig loop;
+                         RoutingMatrix routing;          // canaux source × canaux des sorties logiques (gains)
+                         double levelDb; };
+```
+Chaque périphérique ouvert a sa propre horloge matérielle. **Aucune synchronisation à l'échantillon près entre périphériques n'est supposée** (§10, risque R3).
+
+### 6.3 Vidéo
+```cpp
+struct VideoSourceSpec {
+    MediaRef media; MediaTime in, out; LoopConfig loop;
+    SurfaceId surface; int layer; double opacity; Geometry geometry; // placement dans la surface
+    std::optional<AudioSourceSpec> audio;  // audio d'une cue AV, joué par IAudioEngine
+};
+class IVideoEngine {
+public:
+    virtual Result<std::unique_ptr<IPlaybackInstance>> createInstance(const VideoSourceSpec&) = 0;
+    virtual void panic(Duration fade) = 0;
+    virtual VideoDiagnostics diagnostics() const = 0;  // images perdues, retard de décodage, par instance
+};
+```
+Horloge : chaque instance vidéo suit une `IMediaClock`. Pour une cue AV, l'horloge maîtresse est la position audio réellement jouée sur le périphérique de sortie ; sinon, l'horloge monotone du système. Le rendu choisit à chaque synchronisation verticale l'image dont le PTS correspond à l'horloge. Il ne décide jamais du rythme lui-même.
+
+### 6.4 Écrans, surfaces, sorties
+```cpp
+struct ScreenInfo {
+    QString persistentId;      // dérivé de l'EDID (fabricant, modèle, numéro de série) + connecteur
+    QString systemName;        // « DP-4 »
+    QString customName;        // nom donné par l'opérateur (configuration machine)
+    QRect geometry; std::optional<double> refreshHz;
+    bool connected; bool hostsControlUi;
+};
+struct OutputConfig {          // une sortie = une surface affichée sur un écran
+    QString screenId; SurfaceId surface;
+    Transform transform;       // échelle, recadrage, rotation, position, correction d'aspect
+    QSize resolution;          // résolution de rendu propre à la sortie
+};
+class IDisplayManager {
+public:
+    virtual std::vector<ScreenInfo> screens() const = 0;          // issu de QScreen/QGuiApplication, jamais codé en dur
+    virtual Subscription onScreensChanged(std::function<void()>) = 0;
+    virtual Result<void> configureSurface(const SurfaceConfig&) = 0;
+    virtual Result<OutputId> openOutput(const OutputConfig&) = 0;  // fenêtre plein écran sur l'écran choisi
+    virtual void closeOutput(OutputId) = 0;                        // fermeture sûre, sans interrompre la lecture
+    virtual Result<void> reopenOutput(OutputId) = 0;
+    virtual PreviewHandle preview(SurfaceId) = 0;                  // rendu séparé, jamais la sortie réelle
+    virtual void setRehearsal(bool) = 0;                           // en Répétition, sorties réelles inactives
+};
+```
+- Nombre de surfaces et de sorties **non borné** (conteneurs dynamiques). Une surface peut alimenter plusieurs sorties (duplication).
+- **Protection** : refus d'ouvrir une sortie sur l'écran qui porte l'interface de régie, sauf confirmation explicite. Les fenêtres de régie ne sont jamais déplacées vers un écran affecté à une sortie.
+- Mapping avancé (fusion des bords, correction géométrique) : extensions branchées sur `Transform`, hors du chemin de lecture de base.
+
+---
+
+## 7. Couche de commandes et verrouillage du Mode Spectacle
+
+```cpp
+enum class CommandKind {
+    Edit,        // structure, propriétés, routage, matériel → annulable, interdit en Spectacle
+    Operation,   // GO, STOP, PAUSE, RESUME, PANIC, transport, niveaux en direct, Cue Cart → jamais dans la pile
+    ModeChange   // changement de mode → jamais dans la pile
+};
+class ICommand {
+public:
+    virtual CommandKind kind() const = 0;
+    virtual QString text() const = 0;                          // « Renommer la cue 3 » (fr), pour le menu Annuler
+    virtual Result<void> apply(ModelMutator&) = 0;
+    virtual void revert(ModelMutator&) = 0;
+    virtual bool mergeWith(const ICommand&) { return false; }  // ex. glissement continu d'un fader en Édition
+};
+class CommandDispatcher {
+public:
+    Result<void> execute(std::unique_ptr<ICommand>);   // SEUL point d'entrée de modification
+    Result<void> undo();  Result<void> redo();
+    void setMode(AppMode);                             // Edit, Show, Rehearsal
+};
+```
+**Verrouillage dans la logique, pas dans l'interface** :
+1. `Project` n'expose publiquement que des accesseurs `const`. Les mutations passent par `ModelMutator`, que seul `CommandDispatcher` peut construire (constructeur privé, classe amie). Un menu, un raccourci, un message OSC ou un script ne peut donc **pas** modifier le projet sans passer par `execute()`.
+2. `execute()` refuse toute commande `Edit` quand le mode vaut `Show` (`Error::LockedInShowMode`, message en français, journalisé), **quelle que soit l'origine** : interface, MIDI, OSC.
+3. `undo()` / `redo()` sont également refusés en Spectacle, puisqu'ils modifient la structure.
+4. Les commandes `Operation` passent toujours. Les niveaux modifiés en direct sont des **surcharges d'exécution** (moteur), pas des modifications du projet.
+5. `setMode()` ne touche jamais aux instances en cours. Quitter le Spectacle avec des médias actifs ne les arrête pas. Arrêter un média lors d'un changement de mode exige une commande `Operation` séparée, confirmée par l'opérateur.
+6. Le mode `Rehearsal` est transmis au moteur, au gestionnaire d'écrans (`setRehearsal`) et à la porte de sortie de `cueba_control` (MIDI/OSC/DMX sortants coupés). Le verrou est donc appliqué **dans ces modules**.
+
+Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, l'état du modèle est identique avant et après la tentative, `apply` puis `revert` restitue un modèle égal (comparaison de la sérialisation JSON).
+
+---
+
+## 8. Modèle de threads
+
+| Thread | Rôle | Règles |
+|---|---|---|
+| **UI** (thread principal Qt) | Widgets, saisie, affichage | Ne bloque jamais sur un moteur ; reçoit des instantanés ou événements en file ; ne décode rien |
+| **Moteur de cues** (1, `QThread` + boucle d'événements) | Possède l'état d'exécution, le planificateur (horloge monotone `steady_clock`), les exécuteurs | Reçoit les commandes `Operation` en file ; programme les démarrages à un instant d'horloge (`start(at)`) |
+| **Audio temps réel** (1 par périphérique ouvert, créé par le backend) | Mixage, routage, gains, fondus, application des démarrages à la trame près **dans ce périphérique** | Aucune allocation, aucun accès disque, aucun verrou bloquant, aucun Qt ; communication par files SPSC sans verrou (commandes entrantes, événements sortants) ; tampons préalloués |
+| **Décodage audio** (pool) | FFmpeg + swresample vers la fréquence du périphérique, remplissage de tampons circulaires d'avance | `Load` = remplissage préalable ; sous-alimentation comptée et signalée, jamais masquée |
+| **Décodage vidéo** (1 par instance active) | Démultiplexage, décodage (matériel si fiable), file d'images horodatées | Gère les PTS manquants, la VFR, les images corrompues (journalisées) |
+| **Rendu** (à déterminer : 1 par sortie ou 1 partagé, voir R2) | Composition des surfaces, swap synchronisé sur le vblank | Choisit l'image selon l'horloge ; n'impose aucun rythme au décodage |
+| **E/S** (1) | Enregistrement, sauvegarde auto, sondage des médias, miniatures, journal asynchrone | Jamais appelé depuis le thread audio |
+| **Contrôle externe** | Callbacks RtMidi, sockets UDP (OSC, Art-Net, sACN) | Traduit les messages en commandes vers le dispatcher ou le moteur |
+
+---
+
+## 9. Stratégie de test
+
+### 9.1 Automatisable (ctest, Qt Test, `QT_QPA_PLATFORM=offscreen`)
+- Modèle : création, UUID uniques et stables, validation et comparaison des numéros, arbre des groupes, détection de cycles et de références invalides.
+- Commandes : `apply`/`revert` symétriques pour chaque commande, rejet en Spectacle, fusion, limites de la pile.
+- Projet : aller-retour JSON exact, migrations, refus des versions futures, conservation des types inconnus, écriture atomique (interruption simulée en tuant un processus enfant pendant l'écriture), chemins relatifs.
+- Moteur et planificateur : séquences GO/STOP, groupes séquentiels/parallèles imbriqués, boucles, pré/post-attente. Tests pilotés par une **horloge injectée** (`IClock`) et un `IAudioEngine` de test. C'est une doublure de test **limitée aux tests**, jamais présentée comme un périphérique dans l'application.
+- Décodage : fichiers de test **générés pendant les tests** (sinus de fréquence connue, vidéo avec compteur d'images et horodatage), avec vérification de la durée réelle, du nombre d'échantillons, des PTS, de la VFR, et de la dérive A/V calculée sur l'horloge.
+- Mixage hors temps réel : rendu de l'audio dans un tampon mémoire et comparaison numérique (gains, fondus, routage).
+
+### 9.2 À vérifier par l'utilisateur sur matériel réel (procédures écrites dans `TESTING.md` à chaque phase)
+- Sortie audio réelle sur chaque carte (HDMI NVIDIA/AMD, USB Razer, ALC897), xruns sous charge, débranchement/rebranchement USB.
+- Plusieurs cartes simultanées et **mesure de dérive** entre cartes indépendantes (enregistrement de clics sur une durée longue).
+- Sorties vidéo plein écran sur les 3 écrans, affectation indépendante, duplication, débranchement d'un écran, non-apparition de l'interface sur une projection.
+- Synchronisation A/V perçue (claquette de synchronisation), fluidité à 60 Hz et 240 Hz (DP-4).
+- MIDI, OSC, Art-Net/sACN avec un matériel réel.
+- Windows, macOS : **non disponibles ici**. Rien ne sera déclaré « testé » sur ces plateformes sans exécution réelle.
+
+---
+
+## 10. Contraintes propres aux plateformes
+- **Linux** : PipeWire (via ses couches ALSA, Pulse et JACK), X11 aujourd'hui. Wayland restreint le placement des fenêtres sur un écran précis et le contrôle du plein écran par l'application, ce qui pose un risque pour les sorties vidéo (R4).
+- **Windows** : WASAPI (miniaudio et RtAudio). ASIO non prévu (licence du SDK Steinberg à évaluer avant toute décision).
+- **macOS** : CoreAudio ; OpenGL déprécié par Apple (toujours présent, mais risque à long terme, R6).
+
+## 11. Risques techniques (par gravité)
+| # | Gravité | Risque | Atténuation |
+|---|---|---|---|
+| R1 | **Critique** | FFmpeg système GPL : toute redistribution en l'état violerait la politique LGPL | Compilation LGPL dédiée, vérification `*_license()` au démarrage |
+| R2 | **Élevé** | Moteur vidéo maison : synchronisation A/V, VFR, décodage matériel, vsync multi-fenêtres avec le pilote NVIDIA sous X11 (une fenêtre bloquée en swap peut ralentir les autres sur un même thread) | Prototype de rendu sur 3 écrans au début de la phase 4, tests de dérive automatisés |
+| R3 | **Élevé** | Plusieurs cartes son = horloges indépendantes ; dérive inévitable sans horloge commune | Compensation par rééchantillonnage adaptatif à évaluer, mesure réelle, documentation des limites ; jamais de promesse « à l'échantillon près » |
+| R4 | Moyen | Wayland : placement des fenêtres de sortie | Développer et tester sous X11, signaler la limite, évaluer en phase 9 |
+| R5 | Moyen | Aucune bibliothèque audio retenue n'a de backend PipeWire natif | JACK via `pipewire-jack` ; prototype de la phase 3 |
+| R6 | Moyen | OpenGL déprécié sur macOS | Rendu isolé derrière `cueba_render` ; RHI de Qt ou autre API à réévaluer si besoin |
+| R7 | Moyen | Brevets des codecs (H.264, HEVC, AAC…) | Avis juridique avant distribution publique |
+| R8 | Faible | Qt installé hors apt (installateur), donc chemin propre à chaque machine | `CMAKE_PREFIX_PATH` documenté ; aucun chemin codé en dur |
+| R10 | Moyen | Repli libmpv : l'audio des cues audiovisuelles contournerait notre routage | N'arrive qu'en cas d'échec du prototype vidéo ; à traiter à ce moment-là |
+| R9 | Faible | Callback temps réel violé par inadvertance (allocation cachée) | Revue, file SPSC préallouée, test sous `-fsanitize=realtime` si disponible dans le compilateur retenu (à vérifier) |
