@@ -1,3 +1,10 @@
 add_library(cueba_model STATIC
-    CueNumber.h CueNumber.cpp)
+    BuiltinCueTypes.h BuiltinCueTypes.cpp
+    Cue.h Cue.cpp
+    CueNumber.h CueNumber.cpp
+    CueParams.h
+    CueType.h CueType.cpp
+    ModelMutator.h ModelMutator.cpp
+    Project.h Project.cpp
+    Validation.h Validation.cpp)
 target_link_libraries(cueba_model PUBLIC cueba_core)

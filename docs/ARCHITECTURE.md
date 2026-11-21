@@ -228,18 +228,16 @@ public:
 ```
 `CueTypeRegistry` (modèle) et `ExecutorRegistry` (moteur) associent un `CueTypeId` à un descripteur et à un exécuteur. **Ajouter un type = enregistrer deux objets**, sans toucher au cœur du moteur. Un type **inconnu** à la lecture (version plus récente, module absent) est conservé tel quel (JSON brut), affiché « type inconnu », non exécutable, et réécrit à l'identique à l'enregistrement. Aucune perte silencieuse.
 
-### 4.4 Groupes et listes
+### 4.4 Groupes et listes (implémenté en phase 1, étape 3)
 ```cpp
-enum class GroupMode { Sequential, Parallel, Timeline, Manual };
+enum class GroupMode { Sequential, Parallel };  // Timeline et Manuel : ajoutés en phase 7, pas avant d'être exécutables
 struct LoopConfig { int count = 1; };          // 1 = une fois, n > 1, 0 = infini
-struct GroupParams : CueParams {
-    GroupMode mode;
-    LoopConfig loop;
-    std::vector<CueId> children;               // ordre = ordre d'affichage et d'exécution séquentielle
-};
-struct CueList { QUuid id; QString name; std::vector<CueId> rootChildren; };
-struct Project { /* … */ std::unordered_map<CueId, Cue> cues; std::vector<CueList> lists; };
+struct GroupParams : CueParamsBase<GroupParams> { GroupMode mode; LoopConfig loop; };
+class Cue { /* … */ const std::vector<CueId>& children() const; };   // enfants portés par la cue
+struct CueList { CueListId id; QString name; std::vector<CueId> children; };
+class Project { /* lecture seule */ };   // cues indexées par CueId, index des parents et des numéros
 ```
+Écart par rapport à l'esquisse de phase 0 : les enfants sont portés par `Cue` (et sérialisés au niveau de la cue, clé `"children"`), et non par `GroupParams`. Les opérations d'arbre (insertion, suppression, déplacement) restent ainsi génériques, quel que soit le type de conteneur. Le type déclare s'il est conteneur (`ICueType::isContainer()`). Un type **inconnu** est traité comme un conteneur possible, pour conserver les enfants d'un type venant d'une version plus récente.
 - **Arbre strict** : chaque cue a exactement un parent (une liste ou un groupe). Un index `parentOf` est reconstruit après chaque commande. Déplacer un groupe dans un de ses descendants est refusé par la commande (cycle de contenance impossible).
 - **Références invalides** : une cible absente donne un `ValidationIssue` (affiché, cue marquée en erreur, non exécutée) à la lecture comme après une suppression. Supprimer une cue ciblée propose de nettoyer ou de conserver la référence cassée et le signale ; rien n'est fait en silence.
 - **Séquences circulaires** (GoTo/Start qui se déclenchent mutuellement) : détectées statiquement par un parcours de graphe (avertissement à l'édition) et à l'exécution par un garde de réentrance par chaîne de déclenchement (ensemble des `CueId` déjà déclenchés dans la même chaîne synchrone, avec une profondeur maximale).
@@ -284,7 +282,8 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
       "color": "none", "description": "", "notes": "Attendre le noir salle",
       "enabled": true, "preWait": 0, "postWait": 0,      // durées en microsecondes (entiers)
       "continueMode": "none",
-      "params": { "mode": "parallel", "loop": { "count": 1 }, "children": ["33cc…"] }
+      "children": ["33cc…"],                 // enfants (types conteneurs)
+      "params": { "mode": "parallel", "loop": { "count": 1 } }
     },
     {
       "id": "33cc…", "number": "1.1", "name": "Ambiance forêt", "type": "audio",
