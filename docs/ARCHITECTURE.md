@@ -68,8 +68,8 @@ Critères du prototype, qui décident du choix final :
 
 **[DÉCIDÉ] Moteur maison FFmpeg (LGPL) + OpenGL, validé par un prototype limité dans le temps, avec libmpv en repli.**
 
-Prototype (début de la phase 4) : **budget de 10 jours de travail effectif**. Les seuils ci-dessous sont proposés et devront être confirmés avant le début de la phase 4. **Échec** si, à la fin du budget, l'un d'eux n'est pas atteint sur la machine de référence (§1) :
-- 3 sorties plein écran simultanées (DP-2, DP-4, HDMI-0), chacune lisant un fichier H.264 1080p60 différent : **≤ 1 image perdue par sortie en 10 min** (compteur d'images incrusté et vérifié) ;
+Prototype (début de la phase 4) : **budget de 6 sessions de travail** (une session = une séance de développement conclue par un point d'étape). Seuils validés le 2026-11-21. **Échec** si, à la fin du budget, l'un d'eux n'est pas atteint sur la machine de référence (§1) :
+- 3 sorties plein écran simultanées (DP-2, DP-4, HDMI-0), **toutes réglées à 60 Hz** (DP-4 ramené de 240 à 60 Hz pour ce test), chacune lisant un fichier H.264 1080p60 différent : **≤ 1 image perdue par sortie en 10 min** (compteur d'images incrusté et vérifié) ;
 - décalage A/V d'une cue audiovisuelle (sortie audio réelle) : **|Δ| ≤ 20 ms**, et **dérive ≤ 5 ms sur 30 min** ;
 - 2 flux 1080p60 en fondu enchaîné sur une même surface : **aucune image perdue** pendant le fondu ;
 - délai GO → première image après Load : **≤ 50 ms** ;
