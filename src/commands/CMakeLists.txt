@@ -1,0 +1,5 @@
+add_library(cueba_commands STATIC
+    Command.h
+    CommandDispatcher.h CommandDispatcher.cpp
+    CueCommands.h CueCommands.cpp)
+target_link_libraries(cueba_commands PUBLIC cueba_model)
