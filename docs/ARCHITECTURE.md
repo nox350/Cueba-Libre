@@ -305,10 +305,10 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
 ```
 
 ### 5.3 Règles
-- **Versionnage** : `formatVersion` entier. Chaîne de migrations `vN → vN+1` appliquée en mémoire à l'ouverture. L'original n'est jamais écrasé sans « Enregistrer » explicite, et une copie `*.v1.bak` est faite avant le premier enregistrement migré.
+- **Versionnage** : `formatVersion` entier. Chaîne de migrations `vN → vN+1` appliquée en mémoire à l'ouverture (aucune migration n'existe tant que seul le format 1 existe). L'original n'est jamais écrasé sans « Enregistrer » explicite, et une copie `*.v1.bak` est faite avant le premier enregistrement migré.
 - **Chemins** : relatifs au dossier du projet quand le média est sous ce dossier, sinon absolus avec un indicateur `"absolute": true`. Séparateur `/` dans le fichier, conversion par la plateforme. Média introuvable : la cue est marquée « média manquant » et l'outil de reliaison cherche par nom, taille et date.
 - **Projet / machine** : le projet ne contient **aucun** identifiant de périphérique physique. `machine.json` associe `audioOutputs[].id` à un périphérique et ses canaux, et `videoSurfaces[].id` à un ou plusieurs écrans. Sur une nouvelle machine, les sorties non associées sont signalées « non affectées ». **Aucun repli silencieux sur le périphérique par défaut.**
-- **Écriture atomique** : écriture complète dans un fichier temporaire du même dossier (`QSaveFile`), vidage, `fsync`, renommage atomique, puis `fsync` du dossier. La présence effective du `fsync` dans `QSaveFile` sur Qt 6.12 sera vérifiée en phase 1 ; sinon l'appel sera ajouté explicitement. Rotation des sauvegardes (N dernières dans `backups/`).
+- **Écriture atomique** : écriture complète dans un fichier temporaire du même dossier (`QSaveFile`), vidage, `fsync`, renommage atomique, puis `fsync` du dossier. Vérifié en phase 1 avec `strace` (Qt 6.12, Linux) : `QSaveFile` écrit dans un fichier anonyme (`O_TMPFILE`), appelle `fdatasync`, puis `linkat`/`rename` vers la cible ; Cueba - Libre ajoute un `fsync` explicite avant la validation et un `fsync` du dossier après. Windows/macOS : non vérifié. Rotation des sauvegardes (N dernières dans `backups/`).
 - **Sauvegarde auto / récupération** : fichier `.<nom>.cueba.autosave` écrit périodiquement (même procédure atomique) par le thread d'E/S, et proposé à l'ouverture s'il est plus récent.
 
 ---

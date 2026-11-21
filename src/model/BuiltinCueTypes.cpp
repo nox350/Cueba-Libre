@@ -1,5 +1,6 @@
 #include "model/BuiltinCueTypes.h"
 
+#include "core/JsonUtil.h"
 #include "model/Validation.h"
 
 #include <QJsonValue>
@@ -11,18 +12,6 @@ namespace {
 Error paramError(const QString& type, const QString& detail)
 {
     return Error{ErrorCode::ParseError, QStringLiteral("Paramètres de cue « %1 » invalides : %2").arg(type, detail)};
-}
-
-// Lit un entier JSON exact (le JSON stocke des nombres flottants).
-std::optional<qint64> readInteger(const QJsonValue& v)
-{
-    if (!v.isDouble())
-        return std::nullopt;
-    const double d = v.toDouble();
-    const auto i = static_cast<qint64>(d);
-    if (static_cast<double>(i) != d)
-        return std::nullopt;
-    return i;
 }
 
 class MemoType final : public ICueType {
@@ -48,7 +37,7 @@ public:
     {
         auto p = std::make_unique<WaitParams>();
         if (json.contains(u"duration")) {
-            const auto d = readInteger(json.value(u"duration"));
+            const auto d = jsonInteger(json.value(u"duration"));
             if (!d || *d < 0)
                 return paramError(id(), QStringLiteral("« duration » doit être un entier positif (microsecondes)."));
             p->duration = Duration(*d);
@@ -86,7 +75,7 @@ public:
         else
             return paramError(id(), QStringLiteral("mode de groupe « %1 » non pris en charge.").arg(mode));
         if (json.contains(u"loop")) {
-            const auto count = readInteger(json.value(u"loop").toObject().value(u"count"));
+            const auto count = jsonInteger(json.value(u"loop").toObject().value(u"count"));
             if (!count || *count < 0 || *count > std::numeric_limits<int>::max())
                 return paramError(id(), QStringLiteral("« loop.count » doit être un entier ≥ 0 (0 = infini)."));
             p->loop.count = static_cast<int>(*count);
