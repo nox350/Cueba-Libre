@@ -34,6 +34,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
+QLineEdit* searchField(MainWindow& w) { return w.findChild<QLineEdit*>(QStringLiteral("searchField")); }
 QAction* action(MainWindow& w, const QString& name)
 {
     auto* a = w.findChild<QAction*>(name);
@@ -321,6 +322,72 @@ private slots:
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Idle);
         box.close();
+    }
+
+    void storedShortcutsAreApplied()
+    {
+        // L2 : raccourcis enregistrés appliqués au démarrage. GO sur Entrée agit dans la liste,
+        // pas dans un champ de saisie ; PANIC sur F11 agit partout, F12 n'agit plus.
+        Preferences prefs;
+        prefs.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")},
+                           {QStringLiteral("panic"), QStringLiteral("F11")}};
+        QVERIFY(PreferencesStore().save(prefs).ok());
+        MainWindow w;
+        QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Return));
+        QCOMPARE(action(w, "actionPanic")->shortcut(), QKeySequence(Qt::Key_F11));
+        QCOMPARE(action(w, "actionDuplicate")->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_D)); // inchangé
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId wait = cueByNumber(w, "1")->id();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        int panics = 0;
+        connect(&w.engine(), &EngineHost::eventOccurred, this, [&](const EngineEvent& e) {
+            panics += e.type == EngineEvent::Type::Panic;
+        });
+
+        // Entrée dans le champ du nom : valide la saisie, GO ne part pas.
+        w.selectCue(wait);
+        w.cueView()->edit(w.viewIndex(wait, CueTreeModel::Name));
+        auto* editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+        QVERIFY(editor);
+        QTest::keyClicks(editor, QStringLiteral("x"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_COMPARE(w.dispatcher().project().findCue(wait)->name, QStringLiteral("x"));
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        // Espace dans la liste : ne fait plus GO ; Entrée, si.
+        w.cueView()->setFocus();
+        QTest::keyClick(w.cueView(), Qt::Key_Space);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        QTest::keyClick(w.cueView(), Qt::Key_Return);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
+
+        // F12 dans un champ : plus rien ; F11 : PANIC.
+        QTest::keyClick(searchField(w), Qt::Key_F12);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
+        QCOMPARE(panics, 0);
+        QTest::keyClick(searchField(w), Qt::Key_F11);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        QCOMPARE(panics, 1);
+    }
+
+    void invalidStoredShortcutsFallBackToDefaults()
+    {
+        // Réglage enregistré en conflit : valeurs par défaut, message, fichier non réécrit.
+        Preferences prefs;
+        prefs.shortcuts = {{QStringLiteral("go"), QStringLiteral("Ctrl+D")}};
+        QVERIFY(PreferencesStore().save(prefs).ok());
+        MainWindow w;
+        QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Space));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("valeurs par défaut")));
+        QCOMPARE(w.preferences().shortcuts, prefs.shortcuts); // conservé tel quel
     }
 
     void goAdvancesSelectionAndStops()

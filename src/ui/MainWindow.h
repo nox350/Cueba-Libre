@@ -5,6 +5,7 @@
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
 #include "settings/Preferences.h"
+#include "ShortcutCatalog.h"
 
 #include <QMainWindow>
 
@@ -54,6 +55,7 @@ public:
     Result<void> setShowPassword(const QString& password);
     bool hasShowPassword() const { return m_prefs.showModePassword.has_value(); }
     const Preferences& preferences() const { return m_prefs; }
+    const ShortcutMap& shortcuts() const { return m_shortcuts; }
 
     // Opérations de la liste (sur la sélection), utilisées par les menus et par les tests.
     void copySelection();
@@ -90,8 +92,11 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QAction* addAction(QMenu* menu, const QString& name, const QString& text, const QKeySequence& shortcut,
+    // shortcutId : entrée du catalogue des raccourcis (vide : aucun raccourci configurable).
+    QAction* addAction(QMenu* menu, const QString& name, const QString& text, const QString& shortcutId,
                        void (MainWindow::*slot)());
+    void bindShortcut(const QString& id, QAction* action);
+    void applyShortcuts(const ShortcutMap& shortcuts);
     void buildMenus();
     void updateTitle();
     void updateActions();
@@ -207,7 +212,10 @@ private:
     ControlPanel* m_controlPanel = nullptr;
     Inspector* m_inspector = nullptr;
     QString m_lastError;
-    std::vector<std::pair<QKeySequence, QAction*>> m_globalShortcuts;
+    std::vector<std::pair<QKeySequence, QAction*>> m_globalShortcuts; // portée « partout »
+    std::vector<std::pair<QString, QAction*>> m_shortcutActions;     // entrée du catalogue → action
+    ShortcutMap m_shortcuts;                                          // raccourcis appliqués
+    QString m_shortcutProblem; // réglage enregistré invalide (signalé au démarrage)
 };
 
 // Vrai si le widget est un champ de saisie : la barre d'espace, Échap, Suppr… y gardent leur

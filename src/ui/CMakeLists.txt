@@ -6,6 +6,7 @@ add_library(cueba_ui STATIC
     Theme.h Theme.cpp
     CueFilter.h CueFilter.cpp
     MainWindow.h MainWindow.cpp MainWindowList.cpp
+    ShortcutCatalog.h ShortcutCatalog.cpp
     TimeText.h TimeText.cpp)
 target_include_directories(cueba_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(cueba_ui PUBLIC cueba_commands cueba_engine cueba_settings Qt6::Widgets PRIVATE cueba_project cueba_log)

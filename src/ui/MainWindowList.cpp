@@ -34,20 +34,20 @@ namespace cueba::ui {
 void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
 {
     editMenu->addSeparator();
-    m_cut = addAction(editMenu, QStringLiteral("actionCut"), QStringLiteral("Co&uper"), QKeySequence::Cut,
+    m_cut = addAction(editMenu, QStringLiteral("actionCut"), QStringLiteral("Co&uper"), QStringLiteral("cut"),
                       &MainWindow::actCut);
     m_copy = editMenu->addAction(QStringLiteral("&Copier"));
     m_copy->setObjectName(QStringLiteral("actionCopy"));
-    m_copy->setShortcut(QKeySequence::Copy);
+    bindShortcut(QStringLiteral("copy"), m_copy);
     connect(m_copy, &QAction::triggered, this, &MainWindow::copySelection);
-    m_paste = addAction(editMenu, QStringLiteral("actionPaste"), QStringLiteral("C&oller"), QKeySequence::Paste,
+    m_paste = addAction(editMenu, QStringLiteral("actionPaste"), QStringLiteral("C&oller"), QStringLiteral("paste"),
                         &MainWindow::actPaste);
     m_duplicate = addAction(editMenu, QStringLiteral("actionDuplicate"), QStringLiteral("Du&pliquer"),
-                            QKeySequence(Qt::CTRL | Qt::Key_D), &MainWindow::actDuplicate);
+                            QStringLiteral("duplicate"), &MainWindow::actDuplicate);
     editMenu->addSeparator();
     m_find = editMenu->addAction(QStringLiteral("&Rechercher"));
     m_find->setObjectName(QStringLiteral("actionFind"));
-    m_find->setShortcut(QKeySequence::Find);
+    bindShortcut(QStringLiteral("find"), m_find);
     connect(m_find, &QAction::triggered, this, [this] {
         m_search->setFocus();
         m_search->selectAll();
@@ -55,11 +55,11 @@ void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
 
     cueMenu->addSeparator();
     m_group = addAction(cueMenu, QStringLiteral("actionGroup"), QStringLiteral("&Regrouper la sélection"),
-                        QKeySequence(Qt::CTRL | Qt::Key_G), &MainWindow::actGroup);
+                        QStringLiteral("group"), &MainWindow::actGroup);
     m_ungroup = addAction(cueMenu, QStringLiteral("actionUngroup"), QStringLiteral("&Dissocier le groupe"),
-                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G), &MainWindow::actUngroup);
+                          QStringLiteral("ungroup"), &MainWindow::actUngroup);
     m_renumber = addAction(cueMenu, QStringLiteral("actionRenumber"), QStringLiteral("Re&numéroter la sélection…"),
-                           QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), &MainWindow::actRenumber);
+                           QStringLiteral("renumber"), &MainWindow::actRenumber);
     m_colorMenu = cueMenu->addMenu(QStringLiteral("&Couleur"));
     m_colorMenu->setObjectName(QStringLiteral("colorMenu"));
     for (CueColor color : kAllCueColors) {

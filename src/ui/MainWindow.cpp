@@ -237,6 +237,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     updateControlPanel();
     if (const auto& problem = m_prefsStore->problem())
         showStatus(problem->message);
+    else if (!m_shortcutProblem.isEmpty())
+        showStatus(m_shortcutProblem);
 }
 
 MainWindow::~MainWindow()
@@ -248,53 +250,64 @@ MainWindow::~MainWindow()
     delete m_engine; // arrête les cues et le thread moteur
 }
 
-QAction* MainWindow::addAction(QMenu* menu, const QString& name, const QString& text, const QKeySequence& shortcut,
+QAction* MainWindow::addAction(QMenu* menu, const QString& name, const QString& text, const QString& shortcutId,
                                void (MainWindow::*slot)())
 {
     QAction* action = menu->addAction(text);
     action->setObjectName(name);
-    action->setShortcut(shortcut);
     connect(action, &QAction::triggered, this, slot);
+    if (!shortcutId.isEmpty())
+        bindShortcut(shortcutId, action);
     return action;
+}
+
+void MainWindow::bindShortcut(const QString& id, QAction* action)
+{
+    Q_ASSERT(findShortcut(id));
+    m_shortcutActions.emplace_back(id, action);
 }
 
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&Fichier"));
-    m_new = addAction(file, QStringLiteral("actionNew"), QStringLiteral("&Nouveau"), QKeySequence::New, &MainWindow::actNew);
-    m_open = addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QKeySequence::Open,
+    m_new = addAction(file, QStringLiteral("actionNew"), QStringLiteral("&Nouveau"), QStringLiteral("newProject"),
+                      &MainWindow::actNew);
+    m_open = addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QStringLiteral("open"),
                        &MainWindow::actOpen);
     m_save = file->addAction(QStringLiteral("&Enregistrer"));
     m_save->setObjectName(QStringLiteral("actionSave"));
-    m_save->setShortcut(QKeySequence::Save);
+    bindShortcut(QStringLiteral("save"), m_save);
     connect(m_save, &QAction::triggered, this, [this] { actSave(); });
     QAction* saveAs = file->addAction(QStringLiteral("Enregistrer &sous…"));
     saveAs->setObjectName(QStringLiteral("actionSaveAs"));
-    saveAs->setShortcut(QKeySequence::SaveAs);
+    bindShortcut(QStringLiteral("saveAs"), saveAs);
     connect(saveAs, &QAction::triggered, this, [this] { actSaveAs(); });
     file->addSeparator();
     QAction* quit = file->addAction(QStringLiteral("&Quitter"));
     quit->setObjectName(QStringLiteral("actionQuit"));
-    quit->setShortcut(QKeySequence::Quit);
+    bindShortcut(QStringLiteral("quit"), quit);
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
     QMenu* editMenu = menuBar()->addMenu(QStringLiteral("É&dition"));
-    m_undo = addAction(editMenu, QStringLiteral("actionUndo"), QStringLiteral("&Annuler"), QKeySequence::Undo,
+    m_undo = addAction(editMenu, QStringLiteral("actionUndo"), QStringLiteral("&Annuler"), QStringLiteral("undo"),
                        &MainWindow::actUndo);
-    m_redo = addAction(editMenu, QStringLiteral("actionRedo"), QStringLiteral("&Rétablir"), QKeySequence::Redo,
+    m_redo = addAction(editMenu, QStringLiteral("actionRedo"), QStringLiteral("&Rétablir"), QStringLiteral("redo"),
                        &MainWindow::actRedo);
     editMenu->addSeparator();
-    m_delete = addAction(editMenu, QStringLiteral("actionDelete"), QStringLiteral("&Supprimer"), QKeySequence::Delete,
+    m_delete = addAction(editMenu, QStringLiteral("actionDelete"), QStringLiteral("&Supprimer"), QStringLiteral("delete"),
                          &MainWindow::actDelete);
 
     QMenu* cueMenu = menuBar()->addMenu(QStringLiteral("&Cue"));
-    const CueTypeId creatable[] = {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop};
-    int key = Qt::Key_1;
-    for (const CueTypeId& type : creatable) {
+    const std::pair<CueTypeId, QString> creatable[] = {{cuetype::Memo, QStringLiteral("newMemo")},
+                                                       {cuetype::Wait, QStringLiteral("newWait")},
+                                                       {cuetype::Group, QStringLiteral("newGroup")},
+                                                       {cuetype::Start, QStringLiteral("newStart")},
+                                                       {cuetype::Stop, QStringLiteral("newStop")}};
+    for (const auto& [type, shortcutId] : creatable) {
         const ICueType* t = m_types->find(type);
         QAction* a = cueMenu->addAction(QStringLiteral("Nouvelle cue %1").arg(t->displayName()));
         a->setObjectName(QStringLiteral("actionNew_%1").arg(type));
-        a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key(key++)));
+        bindShortcut(shortcutId, a);
         connect(a, &QAction::triggered, this, [this, type] {
             if (auto r = createCue(type); !r.ok())
                 showError(r.error().message);
@@ -305,24 +318,26 @@ void MainWindow::buildMenus()
     m_toggleEnabled = addAction(cueMenu, QStringLiteral("actionToggleEnabled"), QStringLiteral("Désactiver la cue"),
                                 {}, &MainWindow::actToggleEnabled);
     m_indent = addAction(cueMenu, QStringLiteral("actionIndent"), QStringLiteral("Mettre dans le groupe précédent"),
-                         QKeySequence(Qt::CTRL | Qt::Key_BracketRight), &MainWindow::actIndent);
+                         QStringLiteral("enterGroup"), &MainWindow::actIndent);
     m_outdent = addAction(cueMenu, QStringLiteral("actionOutdent"), QStringLiteral("Sortir du groupe"),
-                          QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), &MainWindow::actOutdent);
+                          QStringLiteral("leaveGroup"), &MainWindow::actOutdent);
     buildListActions(editMenu, cueMenu);
 
     QMenu* run = menuBar()->addMenu(QStringLiteral("E&xécution"));
-    m_go = addAction(run, QStringLiteral("actionGo"), QStringLiteral("GO"), QKeySequence(Qt::Key_Space),
-                     &MainWindow::actGo);
-    m_stop = addAction(run, QStringLiteral("actionStop"), QStringLiteral("Arrêter la sélection"), {},
+    m_go = addAction(run, QStringLiteral("actionGo"), QStringLiteral("GO"), QStringLiteral("go"), &MainWindow::actGo);
+    m_stop = addAction(run, QStringLiteral("actionStop"), QStringLiteral("Arrêter la sélection"), QStringLiteral("stop"),
                        &MainWindow::actStop);
-    m_stopAll = addAction(run, QStringLiteral("actionStopAll"), QStringLiteral("Tout arrêter"),
-                          QKeySequence(Qt::Key_Escape), &MainWindow::actStopAll);
+    m_stopAll = addAction(run, QStringLiteral("actionStopAll"), QStringLiteral("Tout arrêter"), QStringLiteral("stopAll"),
+                          &MainWindow::actStopAll);
+    bindShortcut(QStringLiteral("stopAllAnywhere"), m_stopAll);
     run->addSeparator();
-    m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), {}, &MainWindow::actPanic);
+    m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), QStringLiteral("panic"),
+                        &MainWindow::actPanic);
     run->addSeparator();
-    m_previous = addAction(run, QStringLiteral("actionPrevious"), QStringLiteral("Cue précédente"), {},
-                           &MainWindow::actPrevious);
-    m_next = addAction(run, QStringLiteral("actionNext"), QStringLiteral("Cue suivante"), {}, &MainWindow::actNext);
+    m_previous = addAction(run, QStringLiteral("actionPrevious"), QStringLiteral("Cue précédente"),
+                           QStringLiteral("previous"), &MainWindow::actPrevious);
+    m_next = addAction(run, QStringLiteral("actionNext"), QStringLiteral("Cue suivante"), QStringLiteral("next"),
+                       &MainWindow::actNext);
 
     QMenu* mode = menuBar()->addMenu(QStringLiteral("&Mode"));
     m_enterShow = addAction(mode, QStringLiteral("actionEnterShowMode"), QStringLiteral("Passer en Mode &Spectacle"), {},
@@ -333,12 +348,33 @@ void MainWindow::buildMenus()
     m_setPassword = addAction(mode, QStringLiteral("actionSetShowPassword"),
                               QStringLiteral("Mot de passe du Mode Spectacle…"), {}, &MainWindow::actSetShowPassword);
 
-    // Échap : Tout arrêter, hors saisie. Maj+Échap et F12 : partout (filtre d'événements).
-    const QKeySequence globalStopAll(Qt::SHIFT | Qt::Key_Escape);
-    const QKeySequence globalPanic(Qt::Key_F12);
-    m_stopAll->setShortcuts({QKeySequence(Qt::Key_Escape), globalStopAll});
-    m_panic->setShortcut(globalPanic);
-    m_globalShortcuts = {{globalStopAll, m_stopAll}, {globalPanic, m_panic}};
+    // Raccourcis enregistrés (valeurs par défaut si le réglage enregistré est invalide).
+    ShortcutMap shortcuts = resolveShortcuts(m_prefs.shortcuts);
+    if (const QStringList problems = validateShortcuts(shortcuts); !problems.isEmpty()) {
+        qCWarning(lcUi).noquote() << "Raccourcis enregistrés invalides, valeurs par défaut utilisées :"
+                                  << problems.join(QLatin1Char(' '));
+        m_shortcutProblem = QStringLiteral("Raccourcis enregistrés invalides (%1) : valeurs par défaut utilisées.")
+                                .arg(problems.front());
+        shortcuts = defaultShortcuts();
+    }
+    applyShortcuts(shortcuts);
+}
+
+void MainWindow::applyShortcuts(const ShortcutMap& shortcuts)
+{
+    std::map<QAction*, QList<QKeySequence>> perAction;
+    m_globalShortcuts.clear();
+    for (const auto& [id, action] : m_shortcutActions) {
+        const QList<QKeySequence>& sequences = shortcuts.at(id);
+        perAction[action] += sequences;
+        // Portée « partout » : traitée par le filtre d'événements, quel que soit le focus.
+        if (findShortcut(id)->scope == ShortcutScope::Anywhere)
+            for (const QKeySequence& s : sequences)
+                m_globalShortcuts.emplace_back(s, action);
+    }
+    for (auto& [action, sequences] : perAction)
+        action->setShortcuts(sequences);
+    m_shortcuts = shortcuts;
 }
 
 // ---------------------------------------------------------------------------------------------
