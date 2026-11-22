@@ -24,6 +24,9 @@ public:
     virtual void cancel(TaskId id) = 0;
     // L'action de la cue est terminée (traité de façon différée, au même instant logique).
     virtual void finish() = 0;
+    // Le déroulement de la cue est interrompu : elle se termine à l'état arrêté (Stopped),
+    // de façon différée au même instant logique. Sert aux groupes dont un enfant a été arrêté.
+    virtual void interrupt() = 0;
     // Démarre un enfant (groupes). Faux si l'enfant n'a pas démarré (désactivé, invalide,
     // déjà en cours) ; ICueRun::onChildEnded est appelé à la fin de chaque enfant démarré.
     virtual bool startChild(CueId child) = 0;
@@ -34,12 +37,24 @@ public:
     virtual void warn(const QString& message) = 0;
 };
 
+// Issue d'un enfant, telle que vue par son parent.
+enum class ChildOutcome {
+    Finished, // action terminée normalement
+    Stopped,  // arrêté de l'extérieur (STOP, cue Arrêter) ou interrompu
+};
+
 // État d'exécution d'une cue, créé à chaque déclenchement.
 class ICueRun {
 public:
     virtual ~ICueRun() = default;
     virtual void start() = 0;
-    virtual void onChildEnded(CueId child) { (void)child; }
+    // Appelé à la fin de chaque enfant démarré, sauf si le parent est lui-même en train de finir
+    // ou d'être arrêté.
+    virtual void onChildEnded(CueId child, ChildOutcome outcome)
+    {
+        (void)child;
+        (void)outcome;
+    }
 };
 
 class ICueExecutor {

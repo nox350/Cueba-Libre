@@ -364,6 +364,86 @@ private slots:
         QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
     }
 
+    void externalStopInterruptsSequence()
+    {
+        // Enfant d'un groupe séquentiel arrêté de l'extérieur : la séquence ne continue pas,
+        // le groupe passe à l'état arrêté.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        const CueId w11 = b.wait("1.1", 10s, ContainerRef::group(g), 2s);
+        const CueId w12 = b.wait("1.2", 1s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(1s);
+        b.engine->stop(w11);
+        QCOMPARE(b.engine->state(g), CueRunState::Idle);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, w11), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, g), 0);
+        b.advance(30s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w12), 0);
+        QVERIFY(!b.engine->nextWakeup());
+    }
+
+    void externalStopByStopCuePropagatesToOuterSequence()
+    {
+        // Arrêt par une cue Arrêter d'un enfant imbriqué : le groupe interne puis le groupe
+        // externe (séquentiels) s'arrêtent ; la suite de la séquence externe ne démarre pas.
+        Bench b;
+        const CueId outer = b.group("1", GroupMode::Sequential, b.root());
+        const CueId inner = b.group("1.1", GroupMode::Sequential, ContainerRef::group(outer));
+        const CueId w = b.wait("1.1.1", 10s, ContainerRef::group(inner));
+        const CueId after = b.wait("1.2", 1s, ContainerRef::group(outer));
+        const CueId stopCue = b.add(cuetype::Stop, "2", b.root(), [&](Cue& c) { c.targets = {w}; });
+        b.startEngine();
+        b.engine->start(outer);
+        b.advance(1s);
+        b.engine->start(stopCue);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, inner), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, outer), 1);
+        b.advance(30s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, after), 0);
+    }
+
+    void externalStopInParallelGroup()
+    {
+        // En parallèle, les autres enfants continuent ; le groupe se termine ensuite à l'état
+        // arrêté, sans passage de boucle suivant.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Parallel, b.root(), 3);
+        const CueId w11 = b.wait("1.1", 10s, ContainerRef::group(g));
+        const CueId w12 = b.wait("1.2", 5s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(1s);
+        b.engine->stop(w11);
+        QCOMPARE(b.engine->state(w12), CueRunState::Running);
+        QCOMPARE(b.engine->state(g), CueRunState::Running);
+        b.advance(4s);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, w12), 1);
+        QCOMPARE(b.engine->state(g), CueRunState::Idle);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, g), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w12), 1); // pas de 2e passage
+    }
+
+    void stopDuringPostWaitStopsGroup()
+    {
+        // STOP sur le groupe pendant la post-attente d'un enfant : aucune reprise ultérieure.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.wait("1.1", 1s, ContainerRef::group(g), 5s);
+        const CueId w12 = b.wait("1.2", 1s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(2s);
+        b.engine->stop(g);
+        b.advance(10s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, w12), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+    }
+
     void retriggerIsIgnored()
     {
         Bench b;

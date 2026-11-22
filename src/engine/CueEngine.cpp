@@ -37,7 +37,8 @@ public:
         engine.m_scheduler.cancel(t);
         tasks.erase(t);
     }
-    void finish() override { engine.requestFinish(id); }
+    void finish() override { engine.requestEnd(id, EngineEvent::Type::Finished); }
+    void interrupt() override { engine.requestEnd(id, EngineEvent::Type::Stopped); }
     bool startChild(CueId child) override { return engine.trigger(child, snapshot, id); }
     void trigger(CueId target) override { engine.trigger(target, snapshot, 0); }
     void stop(CueId target) override
@@ -116,6 +117,7 @@ void CueEngine::stop(CueId cue)
 {
     pump();
     stopNow(cue);
+    pump(); // interruption éventuelle des groupes parents (différée au même instant)
 }
 
 void CueEngine::stopNow(CueId cue)
@@ -220,13 +222,13 @@ void CueEngine::beginAction(RunId id)
     --m_depth;
 }
 
-void CueEngine::requestFinish(RunId id)
+void CueEngine::requestEnd(RunId id, EngineEvent::Type outcome)
 {
     Record* rec = find(id);
     if (!rec || rec->finishing)
         return;
     rec->finishing = true;
-    rec->schedule(Duration(0), [this, id] { endRun(id, EngineEvent::Type::Finished); });
+    rec->schedule(Duration(0), [this, id, outcome] { endRun(id, outcome); });
 }
 
 void CueEngine::endRun(RunId id, EngineEvent::Type outcome)
@@ -255,7 +257,8 @@ void CueEngine::endRun(RunId id, EngineEvent::Type outcome)
     emitEvent(outcome, cue);
 
     if (Record* p = find(parent); p && !p->ending && !p->finishing && p->run)
-        p->run->onChildEnded(cue);
+        p->run->onChildEnded(cue, outcome == EngineEvent::Type::Finished ? ChildOutcome::Finished
+                                                                         : ChildOutcome::Stopped);
 }
 
 } // namespace cueba

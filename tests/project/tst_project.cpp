@@ -119,6 +119,45 @@ private slots:
         QCOMPARE(serializeProject(loaded.value(), dir.path()), readAll(path));
     }
 
+    void unicodeNamesRoundTrip()
+    {
+        // Les noms, notes et descriptions acceptent tout l'Unicode (UTF-8 dans le fichier) :
+        // accents précomposés et combinants, ligatures, écritures non latines, hors BMP.
+        const QStringList names = {
+            QStringLiteral("Entrée de Ève — « scène 2 »"),
+            QStringLiteral("Cœur, Œdipe, ÿ, ß"),
+            QString::fromUtf8("e\xCC\x81t\xC3\xA9"), // « é » combinant puis précomposé
+            QStringLiteral("Ласточка · 燕 · عصفور"),
+            QString::fromUtf8("Feu \xF0\x9F\x94\xA5"), // U+1F525, hors BMP
+        };
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("Été à Noël"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("Liste « été »")).ok());
+        int n = 1;
+        for (const QString& name : names) {
+            Cue c = makeCue(*types, cuetype::Memo, QString::number(n++), name);
+            c.notes = name;
+            addCue(b, std::move(c), ContainerRef::list(list));
+        }
+        const Project original = std::move(b).build();
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("unicode.cueba"));
+        QVERIFY(saveProjectFile(original, path).ok());
+        const QByteArray raw = readAll(path);
+        for (const QString& name : names)
+            QVERIFY2(raw.contains(name.toUtf8()), qPrintable(name)); // UTF-8 littéral, pas d'échappement
+        auto loaded = loadProjectFile(path, types);
+        QVERIFY(loaded.ok());
+        QVERIFY(loaded.value() == original);
+        n = 1;
+        for (const QString& name : names) {
+            const Cue* c = loaded.value().findByNumber(CueNumber::parse(QString::number(n++)).value());
+            QVERIFY(c);
+            QCOMPARE(c->name, name); // aucune normalisation silencieuse
+        }
+    }
+
     void futureVersionRefused()
     {
         QJsonObject root = minimalProject();

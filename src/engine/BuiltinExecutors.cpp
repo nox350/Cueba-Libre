@@ -76,6 +76,9 @@ private:
 // Groupe : séquentiel (chaque enfant démarre à la fin du précédent, plus la post-attente de
 // celui-ci) ou parallèle (tous les enfants au même instant ; fin quand tous sont terminés).
 // Boucles : 1 passage, n passages, ou infini (0). Un passage de durée nulle n'est pas répété.
+// Enfant arrêté de l'extérieur : en séquentiel, la séquence s'interrompt et le groupe passe
+// aussitôt à l'état arrêté ; en parallèle, les autres enfants continuent, puis le groupe se
+// termine à l'état arrêté (pas de passage de boucle suivant).
 class GroupRun final : public ICueRun {
 public:
     explicit GroupRun(RunContext& c) : m_c(c), m_params(*c.cue().paramsAs<GroupParams>()) {}
@@ -86,16 +89,26 @@ public:
         beginIteration();
     }
 
-    void onChildEnded(CueId child) override
+    void onChildEnded(CueId child, ChildOutcome outcome) override
     {
         if (m_params.mode == GroupMode::Parallel) {
-            if (--m_running == 0)
-                endIteration();
+            if (outcome == ChildOutcome::Stopped)
+                m_interrupted = true;
+            if (--m_running == 0) {
+                if (m_interrupted)
+                    m_c.interrupt();
+                else
+                    endIteration();
+            }
             return;
         }
         const auto& children = m_c.cue().children();
         if (m_current >= children.size() || children[m_current] != child)
             return;
+        if (outcome == ChildOutcome::Stopped) {
+            m_c.interrupt();
+            return;
+        }
         const Cue* ended = m_c.project().findCue(child);
         const Duration post = ended ? ended->postWait : Duration(0);
         const size_t next = m_current + 1;
@@ -113,6 +126,7 @@ private:
             return;
         }
         m_running = 0;
+        m_interrupted = false;
         for (const CueId& child : m_c.cue().children())
             if (m_c.startChild(child))
                 ++m_running;
@@ -158,6 +172,7 @@ private:
     int m_iteration = 0;
     size_t m_current = 0;
     int m_running = 0;
+    bool m_interrupted = false;
 };
 
 template <typename Run>

@@ -77,7 +77,7 @@ private:
 
     bool trigger(CueId cue, const std::shared_ptr<const Project>& project, RunId parent);
     void beginAction(RunId id);
-    void requestFinish(RunId id);
+    void requestEnd(RunId id, EngineEvent::Type outcome);
     void endRun(RunId id, EngineEvent::Type outcome);
     void emitEvent(EngineEvent::Type type, CueId cue, const QString& message = {});
     void pump();
