@@ -502,6 +502,15 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
 
 ---
 
+**Opérations de liste (phase 2, étape 3)**, dans `src/commands/ListCommands.h`. Chacune est une seule étape d'annulation :
+- `CompositeCommand` : suite de commandes, défaite en cas d'échec d'une étape.
+- `MoveCuesCommand` : déplacement de plusieurs cues avant une cue repère, positions calculées à l'application.
+- `InsertFragmentCommand` (coller, dupliquer) et `RenumberCuesCommand` (unicité vérifiée avant toute modification, deux passes).
+- Fabriques `edit::paste/duplicate/group/ungroup/move/renumber/colorMany/enabledMany`. Elles renvoient la commande, les cues à sélectionner et des remarques pour l'opérateur.
+- **Fragment** (`model/Fragment.h`, sérialisé par `cueba_project`) : sous-arbres de cues au format `cueba-libre-cues` v1, avec la même écriture des cues que le projet.
+- **Collage** : nouveaux UUID ; cibles internes remappées ; cibles externes absentes du projet retirées et signalées ; numéro déjà pris remplacé par le prochain numéro entier libre (`nextFreeNumber`).
+- **Regrouper** : le groupe prend la place de la première cue dans l'ordre d'affichage. **Dissocier** : les enfants prennent la place du groupe.
+
 ## 8. Modèle de threads
 
 | Thread | Rôle | Règles |

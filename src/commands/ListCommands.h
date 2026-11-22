@@ -1,0 +1,107 @@
+#pragma once
+
+#include "commands/CueCommands.h"
+#include "model/Fragment.h"
+
+#include <QStringList>
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace cueba {
+
+// Suite de commandes appliquée comme une seule étape d'annulation. Si l'une échoue, les
+// précédentes sont annulées : aucune modification partielle.
+class CompositeCommand final : public ICommand {
+public:
+    CompositeCommand(QString text, std::vector<std::unique_ptr<ICommand>> commands);
+    QString text() const override { return m_text; }
+    Result<void> apply(ModelMutator& m) override;
+    Result<void> revert(ModelMutator& m) override;
+
+private:
+    QString m_text;
+    std::vector<std::unique_ptr<ICommand>> m_commands;
+};
+
+// Déplace des cues, dans l'ordre donné, vers un conteneur : juste avant la cue « before » de ce
+// conteneur, ou à la fin si elle est nulle. Les positions sont calculées à l'application.
+class MoveCuesCommand final : public ICommand {
+public:
+    MoveCuesCommand(std::vector<CueId> ids, ContainerRef parent, CueId before = {});
+    QString text() const override;
+    Result<void> apply(ModelMutator& m) override;
+    Result<void> revert(ModelMutator& m) override;
+
+private:
+    std::vector<CueId> m_ids;
+    ContainerRef m_parent;
+    CueId m_before;
+    std::vector<Location> m_from; // position de départ de chaque cue, dans l'ordre des déplacements
+};
+
+// Insère les sous-arbres d'un fragment (identifiants déjà neufs) dans un conteneur.
+class InsertFragmentCommand final : public ICommand {
+public:
+    InsertFragmentCommand(QString text, CueFragment fragment, ContainerRef parent, int index);
+    QString text() const override { return m_text; }
+    Result<void> apply(ModelMutator& m) override;
+    Result<void> revert(ModelMutator& m) override;
+
+private:
+    QString m_text;
+    CueFragment m_fragment;
+    ContainerRef m_parent;
+    int m_index;
+};
+
+// Renumérote des cues (ordre donné) : start, start + increment… L'unicité finale est vérifiée
+// avant toute modification ; l'application passe par des numéros vides pour éviter les
+// collisions transitoires (1 → 2, 2 → 3).
+class RenumberCuesCommand final : public ICommand {
+public:
+    RenumberCuesCommand(std::vector<CueId> ids, qint64 start, qint64 increment);
+    QString text() const override;
+    Result<void> apply(ModelMutator& m) override;
+    Result<void> revert(ModelMutator& m) override;
+
+private:
+    Result<void> assign(ModelMutator& m, const std::vector<Cue>& target);
+
+    std::vector<CueId> m_ids;
+    qint64 m_start;
+    qint64 m_increment;
+    std::vector<Cue> m_before;
+};
+
+// Plus grand numéro entier du projet, plus un (numérotation des nouvelles cues).
+CueNumber nextFreeNumber(const Project& project);
+
+// Opérations de la liste des cues. Chaque fabrique lit l'état courant, vérifie les entrées et
+// renvoie une commande (une étape d'annulation), les cues à sélectionner ensuite, et des
+// remarques à signaler à l'opérateur (cibles retirées, numéros changés).
+struct ListEdit {
+    std::unique_ptr<ICommand> command;
+    std::vector<CueId> select;
+    QStringList notes;
+};
+using ListEditResult = Result<ListEdit>;
+
+namespace edit {
+// Nouveaux UUID ; cibles internes au fragment remappées ; cibles externes gardées si elles
+// existent dans le projet, retirées sinon ; numéro déjà pris remplacé par le prochain libre.
+ListEditResult paste(const Project& p, const CueFragment& fragment, const ContainerRef& parent, int index);
+// Copie juste après la dernière des cues sélectionnées, dans son conteneur.
+ListEditResult duplicate(const Project& p, const std::vector<CueId>& ids);
+// Nouveau groupe séquentiel à la place de la première cue, contenant les cues dans l'ordre d'affichage.
+ListEditResult group(const Project& p, const std::vector<CueId>& ids);
+// Les enfants remontent à la place du groupe, puis le groupe est supprimé.
+ListEditResult ungroup(const Project& p, CueId group, ReferencePolicy policy);
+ListEditResult move(const Project& p, const std::vector<CueId>& ids, const ContainerRef& parent, CueId before);
+ListEditResult renumber(const Project& p, const std::vector<CueId>& ids, qint64 start, qint64 increment);
+ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color);
+ListEditResult enabledMany(const Project& p, const std::vector<CueId>& ids, bool enabled);
+} // namespace edit
+
+} // namespace cueba

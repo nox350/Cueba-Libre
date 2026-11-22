@@ -4,6 +4,7 @@ add_library(cueba_model STATIC
     CueNumber.h CueNumber.cpp
     CueParams.h
     CueType.h CueType.cpp
+    Fragment.h Fragment.cpp
     ModelMutator.h ModelMutator.cpp
     Project.h Project.cpp
     Validation.h Validation.cpp)

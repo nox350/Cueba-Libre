@@ -1,0 +1,288 @@
+#include "commands/CommandDispatcher.h"
+#include "commands/ListCommands.h"
+#include "project/ProjectFormat.h"
+#include "support/ModelHelpers.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QtTest>
+
+#include <unordered_set>
+
+using namespace cueba;
+using namespace cueba::test;
+
+namespace {
+
+// 1 Groupe [1.1 Mémo, 1.2 Attente] · 2 Mémo · 3 Arrêter(→1.2) · 4 Groupe [4.1 Groupe [4.1.1 Mémo]] · 5 Mémo
+struct Fixture {
+    std::shared_ptr<CueTypeRegistry> types = createBuiltinCueTypeRegistry();
+    CueListId list = CueListId::generate();
+    CueId g1, m11, w12, m2, s3, g4, g41, m411, m5;
+
+    Project build()
+    {
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("Essai"), types);
+        if (!b.addCueList(list, QStringLiteral("Liste principale")).ok())
+            qFatal("liste");
+        const auto L = ContainerRef::list(list);
+        g1 = addCue(b, makeCue(*types, cuetype::Group, "1", "Ouverture"), L);
+        m11 = addCue(b, makeCue(*types, cuetype::Memo, "1.1", "Note"), ContainerRef::group(g1));
+        w12 = addCue(b, makeCue(*types, cuetype::Wait, "1.2", "Pause"), ContainerRef::group(g1));
+        m2 = addCue(b, makeCue(*types, cuetype::Memo, "2", "Deux"), L);
+        Cue stop = makeCue(*types, cuetype::Stop, "3", "Coupe");
+        stop.targets = {w12};
+        s3 = addCue(b, std::move(stop), L);
+        g4 = addCue(b, makeCue(*types, cuetype::Group, "4"), L);
+        g41 = addCue(b, makeCue(*types, cuetype::Group, "4.1"), ContainerRef::group(g4));
+        m411 = addCue(b, makeCue(*types, cuetype::Memo, "4.1.1"), ContainerRef::group(g41));
+        m5 = addCue(b, makeCue(*types, cuetype::Memo, "5", "Cinq"), L);
+        return std::move(b).build();
+    }
+};
+
+ListEdit must(ListEditResult r)
+{
+    if (!r.ok())
+        qFatal("fabrique : %s", qPrintable(r.error().message));
+    return std::move(r).value();
+}
+
+std::vector<CueId> rootChildren(const CommandDispatcher& d) { return d.project().cueLists().front().children; }
+
+QByteArray json(const Project& p) { return serializeProject(p, {}); }
+
+} // namespace
+
+class TstListCommands : public QObject {
+    Q_OBJECT
+
+    // G1 : apply puis revert redonne un JSON identique ; redo redonne l'état modifié.
+    void checkRoundTrip(CommandDispatcher& d, ListEdit edit)
+    {
+        const QByteArray before = json(d.project());
+        QVERIFY2(d.execute(std::move(edit.command)).ok(), "execute");
+        const QByteArray after = json(d.project());
+        QVERIFY(before != after);
+        QVERIFY(d.undo().ok());
+        QCOMPARE(json(d.project()), before);
+        QVERIFY(d.redo().ok());
+        QCOMPARE(json(d.project()), after);
+        QVERIFY(d.undo().ok());
+    }
+
+private slots:
+    void everyListEditRoundTrips()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        const Project& p = d.project();
+        const auto L = ContainerRef::list(f.list);
+        checkRoundTrip(d, must(edit::duplicate(p, {f.g1, f.s3})));
+        checkRoundTrip(d, must(edit::group(p, {f.m2, f.m11, f.m5})));
+        checkRoundTrip(d, must(edit::ungroup(p, f.g4, ReferencePolicy::Keep)));
+        checkRoundTrip(d, must(edit::ungroup(p, f.g1, ReferencePolicy::Clear)));
+        checkRoundTrip(d, must(edit::move(p, {f.m2, f.m5}, ContainerRef::group(f.g1), f.w12)));
+        checkRoundTrip(d, must(edit::move(p, {f.m411, f.m11}, L, {})));
+        checkRoundTrip(d, must(edit::renumber(p, {f.m2, f.s3, f.m5}, 10, 10)));
+        checkRoundTrip(d, must(edit::colorMany(p, {f.m2, f.g4}, CueColor::Blue)));
+        checkRoundTrip(d, must(edit::enabledMany(p, {f.m2, f.m411}, false)));
+        checkRoundTrip(d, must(edit::paste(p, extractFragment(p, {f.g4}), ContainerRef::group(f.g1), 1)));
+    }
+
+    void duplicateGetsNewIdsAndNumbers()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        ListEdit e = must(edit::duplicate(d.project(), {f.g1, f.s3}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const Project& p = d.project();
+        QCOMPARE(p.cueCount(), size_t(9 + 4));
+        QCOMPARE(e.select.size(), size_t(2));
+        // Les copies sont placées juste après la dernière cue dupliquée (3), dans l'ordre.
+        QCOMPARE(rootChildren(d)[3], e.select[0]);
+        QCOMPARE(rootChildren(d)[4], e.select[1]);
+        const Cue* groupCopy = p.findCue(e.select[0]);
+        const Cue* stopCopy = p.findCue(e.select[1]);
+        QVERIFY(groupCopy->id() != f.g1 && stopCopy->id() != f.s3);
+        QCOMPARE(groupCopy->name, QStringLiteral("Ouverture"));
+        QCOMPARE(groupCopy->children().size(), size_t(2));
+        // Cible interne remappée vers la copie de 1.2 ; numéros en conflit remplacés.
+        QCOMPARE(stopCopy->targets, std::vector<CueId>{groupCopy->children()[1]});
+        QVERIFY(!groupCopy->number.isEmpty() && groupCopy->number.text() != QStringLiteral("1"));
+        QVERIFY(!e.notes.isEmpty());
+        std::unordered_set<QString> numbers;
+        p.forEachCue([&](const Cue& c, int) {
+            if (!c.number.isEmpty())
+                QVERIFY(numbers.insert(c.number.uniquenessKey()).second);
+        });
+    }
+
+    void pasteIntoAnotherProject()
+    {
+        // G2 : cible externe absente → retirée et signalée ; numéros libres conservés.
+        Fixture f;
+        const Project source = f.build();
+        const CueFragment fragment = extractFragment(source, {f.s3, f.m2});
+        QCOMPARE(fragment.roots, (std::vector<CueId>{f.m2, f.s3})); // ordre d'affichage
+        CommandDispatcher d(ProjectBuilder::createEmpty(QStringLiteral("Autre"), f.types));
+        ListEdit e = must(edit::paste(d.project(), fragment, ContainerRef::list(d.project().cueLists().front().id), -1));
+        QCOMPARE(e.notes.size(), 1);
+        QVERIFY(e.notes.front().contains(QStringLiteral("cible")));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const Cue* stop = d.project().findCue(e.select[1]);
+        QVERIFY(stop->targets.empty());
+        QCOMPARE(stop->number.text(), QStringLiteral("3"));
+        QVERIFY(!d.project().findCue(f.s3));
+    }
+
+    void groupDiscontinuousNestedSelection()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        ListEdit e = must(edit::group(d.project(), {f.m5, f.m11, f.m2, f.w12}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const Project& p = d.project();
+        const CueId g = e.select.front();
+        // Le groupe prend la place de la première cue dans l'ordre d'affichage (1.1, dans 1).
+        QCOMPARE(p.locationOf(g)->parent, ContainerRef::group(f.g1));
+        QCOMPARE(p.locationOf(g)->index, 0);
+        QCOMPARE(p.findCue(g)->children(), (std::vector<CueId>{f.m11, f.w12, f.m2, f.m5}));
+        QCOMPARE(p.findCue(g)->paramsAs<GroupParams>()->mode, GroupMode::Sequential);
+        QCOMPARE(rootChildren(d), (std::vector<CueId>{f.g1, f.s3, f.g4}));
+        QCOMPARE(p.findCue(f.s3)->targets, std::vector<CueId>{f.w12}); // références préservées
+    }
+
+    void ungroupKeepsOrderAndPlace()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        ListEdit e = must(edit::ungroup(d.project(), f.g1, ReferencePolicy::Keep));
+        QCOMPARE(e.select, (std::vector<CueId>{f.m11, f.w12}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        QCOMPARE(rootChildren(d), (std::vector<CueId>{f.m11, f.w12, f.m2, f.s3, f.g4, f.m5}));
+        QVERIFY(!edit::ungroup(d.project(), f.m2, ReferencePolicy::Keep).ok()); // pas un groupe
+    }
+
+    void moveOrdering()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        // [1, 2, 3, 4, 5] : déplacer 1 et 3 à la fin donne [2, 4, 5, 1, 3].
+        QVERIFY(d.execute(must(edit::move(d.project(), {f.s3, f.g1}, ContainerRef::list(f.list), {})).command).ok());
+        QCOMPARE(rootChildren(d), (std::vector<CueId>{f.m2, f.g4, f.m5, f.g1, f.s3}));
+        // Avant une cue du même conteneur : [2, 4, 5, 1, 3] → 5 et 2 avant 1 → [4, 2, 5, 1, 3].
+        QVERIFY(d.execute(must(edit::move(d.project(), {f.m5, f.m2}, ContainerRef::list(f.list), f.g1)).command).ok());
+        QCOMPARE(rootChildren(d), (std::vector<CueId>{f.g4, f.m2, f.m5, f.g1, f.s3}));
+        // Repère faisant partie des cues déplacées : la suivante restante est prise.
+        QVERIFY(d.execute(must(edit::move(d.project(), {f.g4, f.m2}, ContainerRef::list(f.list), f.m2)).command).ok());
+        QCOMPARE(rootChildren(d), (std::vector<CueId>{f.g4, f.m2, f.m5, f.g1, f.s3}));
+        // Dans un groupe, et refus d'un groupe dans son propre descendant.
+        QVERIFY(d.execute(must(edit::move(d.project(), {f.m2}, ContainerRef::group(f.g1), f.w12)).command).ok());
+        QCOMPARE(d.project().findCue(f.g1)->children(), (std::vector<CueId>{f.m11, f.m2, f.w12}));
+        auto cycle = edit::move(d.project(), {f.g4}, ContainerRef::group(f.g41), {});
+        QVERIFY(!cycle.ok());
+        QCOMPARE(cycle.error().code, ErrorCode::CycleDetected);
+    }
+
+    void renumberWithPermutationAndConflicts()
+    {
+        // G3 : 1, 2, 3, 4, 5 → 2, 3, 4, 5, 6 passe malgré les collisions transitoires.
+        Fixture f;
+        CommandDispatcher d(f.build());
+        QVERIFY(d.execute(must(edit::renumber(d.project(), {f.m5, f.s3, f.m2, f.g4, f.g1}, 2, 1)).command).ok());
+        const Project& p = d.project();
+        QCOMPARE(p.findCue(f.g1)->number.text(), QStringLiteral("2"));
+        QCOMPARE(p.findCue(f.m2)->number.text(), QStringLiteral("3"));
+        QCOMPARE(p.findCue(f.s3)->number.text(), QStringLiteral("4"));
+        QCOMPARE(p.findCue(f.g4)->number.text(), QStringLiteral("5"));
+        QCOMPARE(p.findCue(f.m5)->number.text(), QStringLiteral("6"));
+        QCOMPARE(p.findCue(f.m11)->number.text(), QStringLiteral("1.1")); // non sélectionnée
+        // Permutation inverse (2..6 → 1..5), puis annulation : tout revient.
+        QVERIFY(d.execute(must(edit::renumber(d.project(), {f.g1, f.m2, f.s3, f.g4, f.m5}, 1, 1)).command).ok());
+        QCOMPARE(d.project().findCue(f.m5)->number.text(), QStringLiteral("5"));
+        QVERIFY(d.undo().ok());
+        QCOMPARE(d.project().findCue(f.m5)->number.text(), QStringLiteral("6"));
+    }
+
+    void renumberRefusesOutsideConflict()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        const QByteArray before = json(d.project());
+        auto r = d.execute(must(edit::renumber(d.project(), {f.m2}, 4, 1)).command);
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().code, ErrorCode::AlreadyExists);
+        QVERIFY(r.error().message.contains(QStringLiteral("« 4 »")));
+        QCOMPARE(json(d.project()), before);
+        QVERIFY(!edit::renumber(d.project(), {f.m2}, -1, 1).ok());
+        QVERIFY(!edit::renumber(d.project(), {f.m2}, 1, 0).ok());
+    }
+
+    void noChangeIsRefused()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        QVERIFY(!edit::colorMany(d.project(), {f.m2}, CueColor::None).ok());
+        QVERIFY(!edit::enabledMany(d.project(), {f.m2}, true).ok());
+        QVERIFY(!edit::duplicate(d.project(), {}).ok());
+        QVERIFY(!edit::group(d.project(), {CueId::generate()}).ok());
+    }
+
+    void fragmentSerialization()
+    {
+        Fixture f;
+        Project p = f.build();
+        const CueFragment fragment = extractFragment(p, {f.g4, f.s3});
+        const QByteArray data = serializeCueFragment(fragment, *f.types, {});
+        auto back = deserializeCueFragment(data, *f.types, {});
+        QVERIFY2(back.ok(), back.ok() ? "" : qPrintable(back.error().message));
+        QCOMPARE(back.value().roots, fragment.roots);
+        QCOMPARE(back.value().nodes.size(), fragment.nodes.size());
+        for (size_t i = 0; i < fragment.nodes.size(); ++i) {
+            QVERIFY(back.value().nodes[i].cue == fragment.nodes[i].cue);
+            QCOMPARE(back.value().nodes[i].children, fragment.nodes[i].children);
+        }
+
+        QJsonObject root = QJsonDocument::fromJson(data).object();
+        auto refused = [&](const QByteArray& bytes) { return !deserializeCueFragment(bytes, *f.types, {}).ok(); };
+        QVERIFY(refused("pas du json"));
+        QVERIFY(refused(serializeProject(p, {}))); // un projet n'est pas un fragment
+        QJsonObject future = root;
+        future.insert(QStringLiteral("formatVersion"), 2);
+        QCOMPARE(deserializeCueFragment(QJsonDocument(future).toJson(), *f.types, {}).error().code,
+                 ErrorCode::UnsupportedVersion);
+        QJsonObject orphan = root;
+        QJsonArray cues = orphan.value(u"cues").toArray();
+        cues.append(QJsonObject{{"id", CueId::generate().toString()}, {"type", "memo"}, {"number", "9"}});
+        orphan.insert(QStringLiteral("cues"), cues);
+        QVERIFY(refused(QJsonDocument(orphan).toJson()));
+        QJsonObject missing = root;
+        missing.insert(QStringLiteral("roots"), QJsonArray{CueId::generate().toString()});
+        QVERIFY(refused(QJsonDocument(missing).toJson()));
+    }
+
+    void showModeRefusesListEdits()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        d.setMode(AppMode::Show);
+        const QByteArray before = json(d.project());
+        std::vector<ListEditResult> edits;
+        edits.push_back(edit::group(d.project(), {f.m2}));
+        edits.push_back(edit::duplicate(d.project(), {f.m2}));
+        edits.push_back(edit::renumber(d.project(), {f.m2}, 50, 1));
+        edits.push_back(edit::ungroup(d.project(), f.g1, ReferencePolicy::Keep));
+        for (auto& r : edits) {
+            QVERIFY(r.ok());
+            auto refused = d.execute(std::move(r).value().command);
+            QVERIFY(!refused.ok());
+            QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
+        }
+        QCOMPARE(json(d.project()), before);
+    }
+};
+
+QTEST_GUILESS_MAIN(TstListCommands)
+#include "tst_listcommands.moc"

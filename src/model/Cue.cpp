@@ -71,6 +71,23 @@ void Cue::setParams(std::unique_ptr<CueParams> params)
     m_params = std::move(params);
 }
 
+Cue Cue::withId(CueId id) const
+{
+    Cue copy(id, m_type, m_params->clone());
+    copy.number = number;
+    copy.name = name;
+    copy.color = color;
+    copy.description = description;
+    copy.notes = notes;
+    copy.enabled = enabled;
+    copy.media = media;
+    copy.targets = targets;
+    copy.preWait = preWait;
+    copy.postWait = postWait;
+    copy.continueMode = continueMode;
+    return copy;
+}
+
 bool operator==(const Cue& a, const Cue& b)
 {
     return a.m_id == b.m_id && a.m_type == b.m_type && a.m_children == b.m_children

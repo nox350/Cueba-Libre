@@ -51,6 +51,8 @@ public:
     const CueParams& params() const { return *m_params; }
     CueParams& params() { return *m_params; }
     void setParams(std::unique_ptr<CueParams> params);
+    // Copie de toutes les propriétés sous un autre identifiant, sans les enfants (copier-coller).
+    Cue withId(CueId id) const;
     template <typename P> const P* paramsAs() const { return dynamic_cast<const P*>(m_params.get()); }
     template <typename P> P* paramsAs() { return dynamic_cast<P*>(m_params.get()); }
 

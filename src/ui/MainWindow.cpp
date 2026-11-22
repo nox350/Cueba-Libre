@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "CueTreeModel.h"
+#include "commands/ListCommands.h"
 #include "log/Log.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/ModelMutator.h"
@@ -358,15 +359,7 @@ Result<void> MainWindow::createCue(const CueTypeId& type)
 
     // Numéro libre : le plus grand numéro entier du projet, plus un.
     const Project& p = m_dispatcher->project();
-    qint64 highest = 0;
-    p.forEachCue([&](const Cue& c, int) {
-        bool ok = false;
-        const qint64 n = c.number.text().toLongLong(&ok);
-        if (ok)
-            highest = std::max(highest, n);
-    });
-    if (auto number = CueNumber::parse(QString::number(highest + 1)); number.ok())
-        cue.number = number.value();
+    cue.number = nextFreeNumber(p);
 
     // Après la cue courante, au même niveau ; sinon à la fin de la liste choisie (ou de la première).
     ContainerRef parent = ContainerRef::list(p.cueLists().front().id);

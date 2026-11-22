@@ -65,12 +65,13 @@ QJsonObject mediaToJson(const MediaRef& media, const QString& projectDir)
     return o;
 }
 
-QJsonObject cueToJson(const Project& project, const Cue& cue, const QString& projectDir)
+QJsonObject cueToJson(const CueTypeRegistry& types, const Cue& cue, const std::vector<CueId>& children,
+                      const QString& projectDir)
 {
     // Type inconnu : on repart de l'objet d'origine pour ne rien perdre, puis on réécrit les
     // champs communs (éventuellement modifiés) par-dessus.
     QJsonObject o;
-    const ICueType* type = project.types().find(cue.type());
+    const ICueType* type = types.find(cue.type());
     if (!type) {
         if (const auto* unknown = cue.paramsAs<UnknownParams>())
             o = unknown->raw;
@@ -88,8 +89,8 @@ QJsonObject cueToJson(const Project& project, const Cue& cue, const QString& pro
     o.insert(QStringLiteral("continueMode"), toString(cue.continueMode));
     o.insert(QStringLiteral("targets"), idsToJson(cue.targets));
     const bool keepChildrenKey = !type && o.contains(kChildren); // type inconnu : forme d'origine
-    if (!cue.children().empty() || (type && type->isContainer()) || keepChildrenKey)
-        o.insert(kChildren, idsToJson(cue.children()));
+    if (!children.empty() || (type && type->isContainer()) || keepChildrenKey)
+        o.insert(kChildren, idsToJson(children));
     else
         o.remove(kChildren);
     if (cue.media)
@@ -262,7 +263,8 @@ QByteArray serializeProject(const Project& project, const QString& projectDir)
     root.insert(QStringLiteral("cueLists"), lists);
 
     QJsonArray cues;
-    project.forEachCue([&](const Cue& cue, int) { cues.append(cueToJson(project, cue, projectDir)); });
+    project.forEachCue(
+        [&](const Cue& cue, int) { cues.append(cueToJson(project.types(), cue, cue.children(), projectDir)); });
     root.insert(QStringLiteral("cues"), cues);
 
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
@@ -356,6 +358,78 @@ Result<Project> deserializeProject(const QByteArray& data, std::shared_ptr<const
         return parseError(QStringLiteral("Le projet contient %1 cue(s) qui n'appartiennent à aucune liste.")
                               .arg(cueJson.size() - placed.size()));
     return std::move(builder).build();
+}
+
+QByteArray serializeCueFragment(const CueFragment& fragment, const CueTypeRegistry& types, const QString& projectDir)
+{
+    QJsonArray cues;
+    for (const CueFragmentNode& node : fragment.nodes)
+        cues.append(cueToJson(types, node.cue, node.children, projectDir));
+    const QJsonObject root{{QStringLiteral("format"), QString::fromUtf16(kFragmentFormatName)},
+                           {QStringLiteral("formatVersion"), kFragmentFormatVersion},
+                           {QStringLiteral("roots"), idsToJson(fragment.roots)},
+                           {QStringLiteral("cues"), cues}};
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueTypeRegistry& types,
+                                           const QString& projectDir)
+{
+    const Error invalid = parseError(QStringLiteral("Contenu du presse-papiers illisible : ce ne sont pas des cues "
+                                                    "Cueba - Libre."));
+    QJsonParseError jsonError;
+    const QJsonDocument doc = QJsonDocument::fromJson(data, &jsonError);
+    if (jsonError.error != QJsonParseError::NoError || !doc.isObject())
+        return invalid;
+    const QJsonObject root = doc.object();
+    if (root.value(u"format").toString() != QString::fromUtf16(kFragmentFormatName))
+        return invalid;
+    const auto version = jsonInteger(root.value(u"formatVersion"));
+    if (!version || *version < 1)
+        return invalid;
+    if (*version > kFragmentFormatVersion)
+        return Error{ErrorCode::UnsupportedVersion,
+                     QStringLiteral("Ces cues viennent d'une version plus récente de Cueba - Libre (format %1).")
+                         .arg(*version)};
+    if (!root.value(u"cues").isArray())
+        return invalid;
+
+    std::unordered_map<CueId, QJsonObject> cueJson;
+    for (const QJsonValue& v : root.value(u"cues").toArray()) {
+        const QJsonObject o = v.toObject();
+        const CueId id = CueId::fromString(o.value(kId).toString());
+        if (id.isNull() || !cueJson.emplace(id, o).second)
+            return invalid;
+    }
+    auto roots = idsFromJson(root.value(u"roots"), QStringLiteral("roots"));
+    if (!roots || roots.value().empty())
+        return invalid;
+
+    CueFragment fragment;
+    fragment.roots = roots.value();
+    std::unordered_set<CueId> placed;
+    for (const CueId& r : fragment.roots) {
+        std::vector<CueId> stack{r}; // préordre itératif
+        while (!stack.empty()) {
+            const CueId id = stack.back();
+            stack.pop_back();
+            const auto it = cueJson.find(id);
+            if (it == cueJson.end() || !placed.insert(id).second)
+                return invalid;
+            auto cue = cueFromJson(it->second, types, projectDir);
+            if (!cue)
+                return cue.error();
+            auto children = idsFromJson(it->second.value(kChildren), QStringLiteral("children"));
+            if (!children)
+                return children.error();
+            for (auto c = children.value().rbegin(); c != children.value().rend(); ++c)
+                stack.push_back(*c);
+            fragment.nodes.push_back({std::move(cue).value(), std::move(children).value()});
+        }
+    }
+    if (placed.size() != cueJson.size())
+        return invalid;
+    return fragment;
 }
 
 Result<void> writeFileAtomically(const QString& path, const QByteArray& data)

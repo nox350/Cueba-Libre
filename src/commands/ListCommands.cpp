@@ -1,0 +1,458 @@
+#include "commands/ListCommands.h"
+
+#include <unordered_map>
+#include <unordered_set>
+
+namespace cueba {
+
+namespace {
+
+constexpr qint64 kMaxAutoNumber = 999999999;
+
+// Numéros entiers libres, au-delà du plus grand numéro entier déjà utilisé.
+class NumberAllocator {
+public:
+    explicit NumberAllocator(const Project& p)
+    {
+        p.forEachCue([&](const Cue& c, int) { reserve(c.number); });
+    }
+    bool isFree(const CueNumber& n) const { return n.isEmpty() || !m_taken.count(n.uniquenessKey()); }
+    void reserve(const CueNumber& n)
+    {
+        if (n.isEmpty())
+            return;
+        m_taken.insert(n.uniquenessKey());
+        bool ok = false;
+        const qint64 v = n.text().toLongLong(&ok);
+        if (ok && v < kMaxAutoNumber)
+            m_highest = std::max(m_highest, v);
+    }
+    CueNumber next()
+    {
+        for (qint64 v = m_highest + 1; v <= kMaxAutoNumber; ++v) {
+            auto n = CueNumber::parse(QString::number(v));
+            if (n.ok() && isFree(n.value())) {
+                reserve(n.value());
+                return n.value();
+            }
+        }
+        return {}; // plus aucun numéro automatique : la cue reste sans numéro
+    }
+
+private:
+    std::unordered_set<QString> m_taken;
+    qint64 m_highest = 0;
+};
+
+// Ordre d'affichage (préordre) des cues données, sans filtrer les descendants.
+std::vector<CueId> displayOrder(const Project& p, const std::vector<CueId>& ids)
+{
+    const std::unordered_set<CueId> wanted(ids.begin(), ids.end());
+    std::vector<CueId> out;
+    p.forEachCue([&](const Cue& c, int) {
+        if (wanted.count(c.id()))
+            out.push_back(c.id());
+    });
+    return out;
+}
+
+Error nothingToDo() { return Error{ErrorCode::InvalidArgument, QStringLiteral("Aucune cue sélectionnée.")}; }
+
+} // namespace
+
+CueNumber nextFreeNumber(const Project& project) { return NumberAllocator(project).next(); }
+
+// ---- Composite ----
+
+CompositeCommand::CompositeCommand(QString text, std::vector<std::unique_ptr<ICommand>> commands)
+    : m_text(std::move(text)), m_commands(std::move(commands))
+{
+}
+
+Result<void> CompositeCommand::apply(ModelMutator& m)
+{
+    for (size_t i = 0; i < m_commands.size(); ++i) {
+        if (auto r = m_commands[i]->apply(m); !r) {
+            for (size_t j = i; j-- > 0;)
+                (void)m_commands[j]->revert(m);
+            return r;
+        }
+    }
+    return {};
+}
+
+Result<void> CompositeCommand::revert(ModelMutator& m)
+{
+    for (size_t i = m_commands.size(); i-- > 0;)
+        if (auto r = m_commands[i]->revert(m); !r)
+            return r;
+    return {};
+}
+
+// ---- Déplacement de plusieurs cues ----
+
+MoveCuesCommand::MoveCuesCommand(std::vector<CueId> ids, ContainerRef parent, CueId before)
+    : m_ids(std::move(ids)), m_parent(parent), m_before(before)
+{
+}
+
+QString MoveCuesCommand::text() const
+{
+    return m_ids.size() == 1 ? QStringLiteral("Déplacer la cue") : QStringLiteral("Déplacer %1 cues").arg(m_ids.size());
+}
+
+Result<void> MoveCuesCommand::apply(ModelMutator& m)
+{
+    m_from.clear();
+    auto rollback = [&] {
+        for (size_t k = m_from.size(); k-- > 0;)
+            (void)m.moveCue(m_ids[k], m_from[k].parent, m_from[k].index);
+        m_from.clear();
+    };
+    CueId previous;
+    for (const CueId& id : m_ids) {
+        const Project& p = m.project();
+        const auto from = p.locationOf(id);
+        if (!from) {
+            rollback();
+            return Error{ErrorCode::NotFound, QStringLiteral("Cue à déplacer introuvable.")};
+        }
+        // Position « après retrait » : une cue du même conteneur placée avant le repère décale
+        // celui-ci d'un cran quand elle est retirée.
+        int index = -1;
+        const CueId anchor = previous.isNull() ? m_before : previous;
+        if (!anchor.isNull()) {
+            const auto a = p.locationOf(anchor);
+            if (!a || !(a->parent == m_parent)) {
+                rollback();
+                return Error{ErrorCode::InvalidArgument, QStringLiteral("Position de dépôt invalide.")};
+            }
+            index = a->index + (previous.isNull() ? 0 : 1);
+            if (from->parent == m_parent && from->index < a->index)
+                --index;
+        }
+        if (auto r = m.moveCue(id, m_parent, index); !r) {
+            rollback();
+            return r;
+        }
+        m_from.push_back(*from);
+        previous = id;
+    }
+    return {};
+}
+
+Result<void> MoveCuesCommand::revert(ModelMutator& m)
+{
+    for (size_t k = m_from.size(); k-- > 0;)
+        if (auto r = m.moveCue(m_ids[k], m_from[k].parent, m_from[k].index); !r)
+            return r;
+    m_from.clear();
+    return {};
+}
+
+// ---- Insertion d'un fragment ----
+
+InsertFragmentCommand::InsertFragmentCommand(QString text, CueFragment fragment, ContainerRef parent, int index)
+    : m_text(std::move(text)), m_fragment(std::move(fragment)), m_parent(parent), m_index(index)
+{
+}
+
+Result<void> InsertFragmentCommand::apply(ModelMutator& m)
+{
+    std::unordered_map<CueId, CueId> parentOf;
+    for (const CueFragmentNode& node : m_fragment.nodes)
+        for (const CueId& child : node.children)
+            parentOf.emplace(child, node.cue.id());
+
+    std::vector<CueId> inserted;
+    auto rollback = [&] {
+        for (auto it = inserted.rbegin(); it != inserted.rend(); ++it)
+            (void)m.removeSubtree(*it);
+    };
+    int rootIndex = 0;
+    for (const CueFragmentNode& node : m_fragment.nodes) { // préordre : parent avant enfants
+        Result<void> r;
+        if (const auto it = parentOf.find(node.cue.id()); it != parentOf.end()) {
+            r = m.insertCue(node.cue, ContainerRef::group(it->second), -1);
+        } else {
+            r = m.insertCue(node.cue, m_parent, m_index < 0 ? -1 : m_index + rootIndex++);
+            if (r)
+                inserted.push_back(node.cue.id());
+        }
+        if (!r) {
+            rollback();
+            return r;
+        }
+    }
+    return {};
+}
+
+Result<void> InsertFragmentCommand::revert(ModelMutator& m)
+{
+    for (auto it = m_fragment.roots.rbegin(); it != m_fragment.roots.rend(); ++it)
+        if (auto r = m.removeSubtree(*it); !r)
+            return r.error();
+    return {};
+}
+
+// ---- Renumérotation ----
+
+RenumberCuesCommand::RenumberCuesCommand(std::vector<CueId> ids, qint64 start, qint64 increment)
+    : m_ids(std::move(ids)), m_start(start), m_increment(increment)
+{
+}
+
+QString RenumberCuesCommand::text() const
+{
+    return m_ids.size() == 1 ? QStringLiteral("Renuméroter la cue") : QStringLiteral("Renuméroter %1 cues").arg(m_ids.size());
+}
+
+Result<void> RenumberCuesCommand::apply(ModelMutator& m)
+{
+    const Project& p = m.project();
+    if (m_start < 0 || m_increment < 1
+        || m_start + static_cast<qint64>(m_ids.size() - 1) * m_increment > kMaxAutoNumber)
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Renumérotation impossible : départ positif, pas d'au moins 1, numéros jusqu'à %1.")
+                         .arg(kMaxAutoNumber)};
+    const std::unordered_set<CueId> selected(m_ids.begin(), m_ids.end());
+    std::vector<Cue> before, target;
+    for (size_t k = 0; k < m_ids.size(); ++k) {
+        const Cue* cue = p.findCue(m_ids[k]);
+        if (!cue)
+            return Error{ErrorCode::NotFound, QStringLiteral("Cue à renuméroter introuvable.")};
+        before.push_back(*cue);
+        Cue t = *cue;
+        t.number = CueNumber::parse(QString::number(m_start + static_cast<qint64>(k) * m_increment)).value();
+        if (const Cue* other = p.findByNumber(t.number); other && !selected.count(other->id()))
+            return Error{ErrorCode::AlreadyExists,
+                         QStringLiteral("Renumérotation impossible : le numéro « %1 » est déjà utilisé par la cue « %2 », "
+                                        "hors de la sélection.")
+                             .arg(t.number.text(), cueLabel(*other))};
+        target.push_back(std::move(t));
+    }
+    m_before = std::move(before);
+    if (auto r = assign(m, target); !r) {
+        (void)assign(m, m_before);
+        return r;
+    }
+    return {};
+}
+
+Result<void> RenumberCuesCommand::revert(ModelMutator& m) { return assign(m, m_before); }
+
+Result<void> RenumberCuesCommand::assign(ModelMutator& m, const std::vector<Cue>& target)
+{
+    for (const Cue& t : target) { // 1re passe : numéros vides (jamais en conflit)
+        Cue blank = t;
+        blank.number = {};
+        if (auto r = m.replaceCue(blank); !r)
+            return r;
+    }
+    for (const Cue& t : target)
+        if (auto r = m.replaceCue(t); !r)
+            return r;
+    return {};
+}
+
+// ---- Fabriques ----
+
+namespace edit {
+
+namespace {
+
+ListEditResult pasteAs(const Project& p, const CueFragment& fragment, const ContainerRef& parent, int index,
+                       const QString& verb)
+{
+    if (fragment.roots.empty())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Rien à coller.")};
+    if (!p.childrenOf(parent) || !p.canContainChildren(parent))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Impossible de placer des cues à cet endroit.")};
+
+    std::unordered_map<CueId, CueId> remap;
+    for (const CueFragmentNode& node : fragment.nodes)
+        remap.emplace(node.cue.id(), CueId::generate());
+
+    ListEdit out;
+    NumberAllocator numbers(p);
+    CueFragment fresh;
+    for (const CueFragmentNode& node : fragment.nodes) {
+        Cue cue = node.cue.withId(remap.at(node.cue.id()));
+        if (!numbers.isFree(cue.number)) {
+            const QString old = cue.number.text();
+            cue.number = numbers.next();
+            out.notes << QStringLiteral("Le numéro « %1 » est déjà pris : la copie reçoit %2.")
+                             .arg(old, cue.number.isEmpty() ? QStringLiteral("un numéro vide")
+                                                            : QStringLiteral("« %1 »").arg(cue.number.text()));
+        }
+        numbers.reserve(cue.number);
+        std::vector<CueId> targets;
+        for (const CueId& t : cue.targets) {
+            if (const auto it = remap.find(t); it != remap.end())
+                targets.push_back(it->second);
+            else if (p.findCue(t))
+                targets.push_back(t);
+            else
+                out.notes << QStringLiteral("La cue « %1 » perd une cible absente de ce projet.").arg(cueLabel(cue));
+        }
+        cue.targets = std::move(targets);
+        std::vector<CueId> children;
+        for (const CueId& c : node.children)
+            children.push_back(remap.at(c));
+        fresh.nodes.push_back({std::move(cue), std::move(children)});
+    }
+    for (const CueId& root : fragment.roots) {
+        fresh.roots.push_back(remap.at(root));
+        out.select.push_back(remap.at(root));
+    }
+    const QString text = fresh.roots.size() == 1 ? QStringLiteral("%1 la cue").arg(verb)
+                                                 : QStringLiteral("%1 %2 cues").arg(verb).arg(fresh.roots.size());
+    out.command = std::make_unique<InsertFragmentCommand>(text, std::move(fresh), parent, index);
+    return out;
+}
+
+} // namespace
+
+ListEditResult paste(const Project& p, const CueFragment& fragment, const ContainerRef& parent, int index)
+{
+    return pasteAs(p, fragment, parent, index, QStringLiteral("Coller"));
+}
+
+ListEditResult duplicate(const Project& p, const std::vector<CueId>& ids)
+{
+    const std::vector<CueId> roots = displayOrderRoots(p, ids);
+    if (roots.empty())
+        return nothingToDo();
+    const auto last = p.locationOf(roots.back());
+    return pasteAs(p, extractFragment(p, roots), last->parent, last->index + 1, QStringLiteral("Dupliquer"));
+}
+
+ListEditResult group(const Project& p, const std::vector<CueId>& ids)
+{
+    const std::vector<CueId> roots = displayOrderRoots(p, ids);
+    if (roots.empty())
+        return nothingToDo();
+    auto created = p.types().createCue(cuetype::Group);
+    if (!created)
+        return created.error();
+    Cue group = std::move(created).value();
+    group.number = nextFreeNumber(p);
+    const CueId groupId = group.id();
+    const auto first = p.locationOf(roots.front());
+    std::vector<std::unique_ptr<ICommand>> steps;
+    steps.push_back(std::make_unique<CreateCueCommand>(std::move(group), first->parent, first->index));
+    steps.push_back(std::make_unique<MoveCuesCommand>(roots, ContainerRef::group(groupId)));
+    ListEdit out;
+    out.command = std::make_unique<CompositeCommand>(
+        roots.size() == 1 ? QStringLiteral("Regrouper la cue") : QStringLiteral("Regrouper %1 cues").arg(roots.size()),
+        std::move(steps));
+    out.select = {groupId};
+    return out;
+}
+
+ListEditResult ungroup(const Project& p, CueId groupId, ReferencePolicy policy)
+{
+    const Cue* g = p.findCue(groupId);
+    if (!g)
+        return Error{ErrorCode::NotFound, QStringLiteral("Groupe introuvable.")};
+    const ICueType* type = p.types().find(g->type());
+    if (!type || !type->isContainer())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("La cue « %1 » n'est pas un groupe.").arg(cueLabel(*g))};
+    const auto loc = p.locationOf(groupId);
+    const auto& siblings = *p.childrenOf(loc->parent);
+    const CueId before = static_cast<size_t>(loc->index) + 1 < siblings.size() ? siblings[loc->index + 1] : CueId();
+    std::vector<std::unique_ptr<ICommand>> steps;
+    if (!g->children().empty())
+        steps.push_back(std::make_unique<MoveCuesCommand>(g->children(), loc->parent, before));
+    steps.push_back(std::make_unique<DeleteCuesCommand>(std::vector<CueId>{groupId}, policy));
+    ListEdit out;
+    out.command = std::make_unique<CompositeCommand>(QStringLiteral("Dissocier le groupe « %1 »").arg(cueLabel(*g)),
+                                                     std::move(steps));
+    out.select = g->children();
+    return out;
+}
+
+ListEditResult move(const Project& p, const std::vector<CueId>& ids, const ContainerRef& parent, CueId before)
+{
+    const std::vector<CueId> roots = displayOrderRoots(p, ids);
+    if (roots.empty())
+        return nothingToDo();
+    const auto* children = p.childrenOf(parent);
+    if (!children || !p.canContainChildren(parent))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Impossible de placer des cues à cet endroit.")};
+    for (const CueId& root : roots)
+        if (!parent.isList() && p.isAncestorOrSelf(root, parent.groupId()))
+            return Error{ErrorCode::CycleDetected,
+                         QStringLiteral("Impossible de déplacer un groupe dans lui-même ou dans l'un de ses descendants.")};
+    // Le repère ne doit pas faire partie des cues déplacées : on prend la suivante qui reste.
+    const std::unordered_set<CueId> moving(roots.begin(), roots.end());
+    if (!before.isNull()) {
+        auto it = std::find(children->begin(), children->end(), before);
+        if (it == children->end())
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position de dépôt invalide.")};
+        while (it != children->end() && moving.count(*it))
+            ++it;
+        before = it == children->end() ? CueId() : *it;
+    }
+    ListEdit out;
+    out.command = std::make_unique<MoveCuesCommand>(roots, parent, before);
+    out.select = roots;
+    return out;
+}
+
+ListEditResult renumber(const Project& p, const std::vector<CueId>& ids, qint64 start, qint64 increment)
+{
+    std::vector<CueId> ordered = displayOrder(p, ids);
+    if (ordered.empty())
+        return nothingToDo();
+    if (start < 0 || increment < 1 || start > kMaxAutoNumber || increment > kMaxAutoNumber
+        || start + static_cast<qint64>(ordered.size() - 1) * increment > kMaxAutoNumber)
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Renumérotation impossible : départ positif, pas d'au moins 1, numéros jusqu'à %1.")
+                         .arg(kMaxAutoNumber)};
+    ListEdit out;
+    out.select = ordered;
+    out.command = std::make_unique<RenumberCuesCommand>(std::move(ordered), start, increment);
+    return out;
+}
+
+namespace {
+ListEditResult editMany(const Project& p, const std::vector<CueId>& ids, const QString& text,
+                        const std::function<CommandResult(CueId)>& make, const std::function<bool(const Cue&)>& unchanged)
+{
+    std::vector<std::unique_ptr<ICommand>> steps;
+    std::vector<CueId> ordered = displayOrder(p, ids);
+    for (const CueId& id : ordered) {
+        if (unchanged(*p.findCue(id)))
+            continue;
+        auto c = make(id);
+        if (!c)
+            return c.error();
+        steps.push_back(std::move(c).value());
+    }
+    if (steps.empty())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Aucune modification à faire.")};
+    ListEdit out;
+    out.command = std::make_unique<CompositeCommand>(text, std::move(steps));
+    out.select = std::move(ordered);
+    return out;
+}
+} // namespace
+
+ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color)
+{
+    return editMany(
+        p, ids, QStringLiteral("Changer la couleur"), [&](CueId id) { return edit::color(p, id, color); },
+        [&](const Cue& c) { return c.color == color; });
+}
+
+ListEditResult enabledMany(const Project& p, const std::vector<CueId>& ids, bool on)
+{
+    return editMany(
+        p, ids, on ? QStringLiteral("Activer les cues") : QStringLiteral("Désactiver les cues"),
+        [&](CueId id) { return edit::enabled(p, id, on); }, [&](const Cue& c) { return c.enabled == on; });
+}
+
+} // namespace edit
+
+} // namespace cueba

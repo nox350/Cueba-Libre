@@ -1,1 +1,2 @@
 cueba_add_test(tst_commands tst_commands.cpp LIBS cueba_commands)
+cueba_add_test(tst_listcommands tst_listcommands.cpp LIBS cueba_commands cueba_project)
