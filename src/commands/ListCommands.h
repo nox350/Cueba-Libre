@@ -89,6 +89,9 @@ struct ListEdit {
 };
 using ListEditResult = Result<ListEdit>;
 
+// Disposition des cues créées par un dépôt de fichiers.
+enum class FileDropLayout { Independent, SequentialGroup, ParallelGroup };
+
 namespace edit {
 // Nouveaux UUID ; cibles internes au fragment remappées ; cibles externes gardées si elles
 // existent dans le projet, retirées sinon ; numéro déjà pris remplacé par le prochain libre.
@@ -99,7 +102,14 @@ ListEditResult duplicate(const Project& p, const std::vector<CueId>& ids);
 ListEditResult group(const Project& p, const std::vector<CueId>& ids);
 // Les enfants remontent à la place du groupe, puis le groupe est supprimé.
 ListEditResult ungroup(const Project& p, CueId group, ReferencePolicy policy);
+// Remarque ajoutée quand une cue en Auto-Continue ou Auto-Follow entre dans un groupe parallèle
+// ou en sort : son enchaînement y est ignoré (règle R7), ou s'applique de nouveau.
 ListEditResult move(const Project& p, const std::vector<CueId>& ids, const ContainerRef& parent, CueId before);
+// Une cue par fichier, du type qui l'accepte (ICueType::acceptsMediaFile), juste avant
+// « before » (à la fin si nul), éventuellement dans un nouveau groupe. Une seule étape
+// d'annulation. Refusé, sans rien créer, si un fichier n'est accepté par aucun type.
+ListEditResult createFromFiles(const Project& p, const QStringList& files, FileDropLayout layout,
+                               const ContainerRef& parent, CueId before);
 ListEditResult renumber(const Project& p, const std::vector<CueId>& ids, qint64 start, qint64 increment);
 ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color);
 ListEditResult enabledMany(const Project& p, const std::vector<CueId>& ids, bool enabled);

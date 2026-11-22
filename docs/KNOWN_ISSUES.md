@@ -16,3 +16,5 @@
 | K12 | La durabilité de l'enregistrement (`fsync` du fichier et du dossier) n'est vérifiée que sous Linux | — | Phase 9 |
 | K13 | Groupe parallèle dont un enfant est arrêté de l'extérieur : les autres enfants continuent, puis le groupe finit à l'état arrêté (choix d'implémentation) | À valider par l'utilisateur | Ouvert |
 | K14 | Changer ou retirer le mot de passe du Mode Spectacle (menu Mode, en Édition) ne demande pas le mot de passe actuel | Faible : il protège une sortie accidentelle du Mode Spectacle, pas l'accès au poste | Étape 10 (boîte Préférences) |
+| K15 | Le dépôt de fichiers du système dans la liste est refusé (message en français) : aucun type de cue ne lit encore de fichier | Pas de création de cues par glisser-déposer de médias | Phase 3 (types Audio et Vidéo, boîte de choix de disposition) |
+| K16 | Le glisser-déposer n'est testé automatiquement que par le modèle de la vue : un vrai geste de souris (`QDrag`) n'est pas simulable de façon fiable sur la plateforme offscreen | Rendu du curseur et de l'indicateur non couverts par `ctest` | Procédure manuelle P2-5 |

@@ -32,6 +32,7 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTextEdit>
+#include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -87,6 +88,11 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     m_view->header()->setSectionResizeMode(CueTreeModel::Name, QHeaderView::Stretch);
     m_view->setColumnWidth(CueTreeModel::Number, 160);
     m_view->expandAll();
+    // Glisser-déposer (désactivé en Mode Spectacle, voir onModeChanged) : déplacer par défaut,
+    // Ctrl pour copier.
+    m_view->setDragDropMode(QAbstractItemView::DragDrop);
+    m_view->setDefaultDropAction(Qt::MoveAction);
+    m_view->setDropIndicatorShown(true);
 
     // Bandeau et cadre du Mode Spectacle : impossibles à confondre avec le Mode Édition.
     m_central = new QWidget(this);
@@ -163,6 +169,18 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     connect(m_proxy, &QAbstractItemModel::modelAboutToBeReset, this, &MainWindow::onModelAboutToReset);
     connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
     connect(m_model, &CueTreeModel::editFailed, this, &MainWindow::showError);
+    connect(m_model, &CueTreeModel::dropRequested, this,
+            [this](const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before, bool* accepted) {
+                const Result<void> r = dropCues(data, action, parent, before);
+                *accepted = r.ok();
+                if (!r.ok()) {
+                    showError(r.error().message);
+                    if (r.error().code != ErrorCode::LockedInShowMode && m_view->isVisible())
+                        QTimer::singleShot(0, this, [this, message = r.error().message] {
+                            QMessageBox::warning(this, QStringLiteral("Dépôt refusé"), message);
+                        });
+                }
+            });
     // Groupes réduits : mémorisés seulement hors filtre (le filtre développe tout).
     connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) {
         if (!m_proxy->isActive())
@@ -473,6 +491,7 @@ void MainWindow::onModeChanged()
         closeOpenEditors();
     m_view->setEditTriggers(show ? QAbstractItemView::NoEditTriggers
                                  : QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_view->setDragDropMode(show ? QAbstractItemView::NoDragDrop : QAbstractItemView::DragDrop);
     m_banner->setVisible(show);
     m_inspector->setReadOnly(show);
     // Cadre : la marge du conteneur laisse la bordure visible autour de la liste.
@@ -619,6 +638,7 @@ void MainWindow::newProject()
         return;
     }
     m_filePath.clear();
+    m_model->setProjectDir({});
     m_collapsed.clear();
     m_lastError.clear();
     m_model->clearOutcomes();
@@ -635,6 +655,7 @@ Result<void> MainWindow::openFile(const QString& path)
     if (auto r = m_dispatcher->replaceProject(std::move(loaded).value()); !r.ok())
         return r;
     m_filePath = path;
+    m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_collapsed.clear();
     m_lastError.clear();
     m_model->clearOutcomes();
@@ -655,6 +676,7 @@ Result<void> MainWindow::saveToFile(const QString& path)
     if (auto r = saveProjectFile(m_dispatcher->project(), path); !r.ok())
         return r;
     m_filePath = path;
+    m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_dispatcher->markSaved();
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet enregistré :" << path;

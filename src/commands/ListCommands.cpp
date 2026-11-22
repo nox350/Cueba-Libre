@@ -1,5 +1,10 @@
 #include "commands/ListCommands.h"
 
+#include "model/BuiltinCueTypes.h"
+
+#include <QFileInfo>
+
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -54,6 +59,15 @@ std::vector<CueId> displayOrder(const Project& p, const std::vector<CueId>& ids)
             out.push_back(c.id());
     });
     return out;
+}
+
+bool inParallelGroup(const Project& p, const ContainerRef& container)
+{
+    if (container.isList())
+        return false;
+    const Cue* g = p.findCue(container.groupId());
+    const auto* params = g ? g->paramsAs<GroupParams>() : nullptr;
+    return params && params->mode == GroupMode::Parallel;
 }
 
 Error nothingToDo() { return Error{ErrorCode::InvalidArgument, QStringLiteral("Aucune cue sélectionnée.")}; }
@@ -395,8 +409,87 @@ ListEditResult move(const Project& p, const std::vector<CueId>& ids, const Conta
         before = it == children->end() ? CueId() : *it;
     }
     ListEdit out;
+    const bool toParallel = inParallelGroup(p, parent);
+    for (const CueId& root : roots) {
+        const Cue& cue = *p.findCue(root);
+        if (cue.continueMode == ContinueMode::DoNotContinue || inParallelGroup(p, p.locationOf(root)->parent) == toParallel)
+            continue;
+        const QString mode = cue.continueMode == ContinueMode::AutoContinue ? QStringLiteral("Auto-Continue")
+                                                                            : QStringLiteral("Auto-Follow");
+        out.notes << (toParallel ? QStringLiteral("Cue « %1 » : son enchaînement %2 est ignoré quand le groupe "
+                                                  "parallèle lance ses cues.")
+                                 : QStringLiteral("Cue « %1 » : son enchaînement %2 s'applique de nouveau hors du "
+                                                  "groupe parallèle."))
+                         .arg(cueLabel(cue), mode);
+    }
     out.command = std::make_unique<MoveCuesCommand>(roots, parent, before);
     out.select = roots;
+    return out;
+}
+
+ListEditResult createFromFiles(const Project& p, const QStringList& files, FileDropLayout layout,
+                               const ContainerRef& parent, CueId before)
+{
+    if (files.isEmpty())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Aucun fichier déposé.")};
+    const auto* children = p.childrenOf(parent);
+    if (!children || !p.canContainChildren(parent))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Impossible de placer des cues à cet endroit.")};
+    int index = -1;
+    if (!before.isNull()) {
+        const auto it = std::find(children->begin(), children->end(), before);
+        if (it == children->end())
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position de dépôt invalide.")};
+        index = static_cast<int>(it - children->begin());
+    }
+    QStringList refused;
+    std::vector<const ICueType*> types;
+    for (const QString& file : files) {
+        const ICueType* type = p.types().typeForFile(file);
+        if (!type)
+            refused << QFileInfo(file).fileName();
+        types.push_back(type);
+    }
+    if (!refused.isEmpty())
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Aucun type de cue ne lit ce fichier : %1. Les cues audio et vidéo arrivent en "
+                                    "phase 3 ; rien n'a été créé.")
+                         .arg(refused.join(QStringLiteral(", ")))};
+
+    NumberAllocator numbers(p);
+    CueFragment fragment;
+    std::vector<CueId> created;
+    for (qsizetype i = 0; i < files.size(); ++i) {
+        auto cue = p.types().createCue(types[static_cast<size_t>(i)]->id());
+        if (!cue)
+            return cue.error();
+        Cue c = std::move(cue).value();
+        if (auto r = types[static_cast<size_t>(i)]->assignMediaFile(c, files[i]); !r)
+            return r.error();
+        c.name = QFileInfo(files[i]).completeBaseName();
+        c.number = numbers.next();
+        created.push_back(c.id());
+        fragment.nodes.push_back({std::move(c), {}});
+    }
+    ListEdit out;
+    if (layout == FileDropLayout::Independent) {
+        fragment.roots = created;
+        out.select = created;
+    } else {
+        auto group = p.types().createCue(cuetype::Group);
+        if (!group)
+            return group.error();
+        Cue g = std::move(group).value();
+        g.paramsAs<GroupParams>()->mode =
+            layout == FileDropLayout::ParallelGroup ? GroupMode::Parallel : GroupMode::Sequential;
+        g.number = numbers.next();
+        fragment.roots = {g.id()};
+        out.select = {g.id()};
+        fragment.nodes.insert(fragment.nodes.begin(), {std::move(g), created}); // préordre
+    }
+    out.command = std::make_unique<InsertFragmentCommand>(
+        files.size() == 1 ? QStringLiteral("Déposer un fichier") : QStringLiteral("Déposer %1 fichiers").arg(files.size()),
+        std::move(fragment), parent, index);
     return out;
 }
 

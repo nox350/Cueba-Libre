@@ -1,4 +1,5 @@
 #include "Inspector.h"
+#include "commands/ListCommands.h"
 #include "project/ProjectFormat.h"
 #include "support/ModelHelpers.h"
 
@@ -214,6 +215,39 @@ private slots:
         b.show(b.alien);
         QVERIFY(b.field<QLabel>("inspectorType")->text().contains(QStringLiteral("inconnu")));
         QVERIFY(!b.field<QLineEdit>("inspectorName")->isEnabled()); // lecture seule
+    }
+
+    void continueRuleFollowsContainer()
+    {
+        // La règle affichée suit le conteneur après un déplacement (même UUID) et après un
+        // changement de mode du groupe, séquentiel ↔ parallèle.
+        Bench b;
+        CommandDispatcher& d = *b.dispatcher;
+        QVERIFY(d.execute(edit::continueMode(d.project(), b.memo, ContinueMode::AutoContinue).value()).ok());
+        b.show(b.memo);
+        auto* rule = b.field<QLabel>("inspectorContinueRule");
+        const QString inList = rule->text();
+        QVERIFY(inList.contains(QStringLiteral("début de l'action")));
+        QVERIFY(!inList.contains(QStringLiteral("parallèle")));
+
+        // Dans le groupe 3 (séquentiel) : même règle, l'inspecteur montre toujours la cue déplacée.
+        QVERIFY(d.execute(edit::move(d.project(), {b.memo}, ContainerRef::group(b.group), {}).value().command).ok());
+        QCOMPARE(b.field<QLineEdit>("inspectorNumber")->text(), QStringLiteral("1"));
+        QCOMPARE(rule->text(), inList);
+        // Le groupe passe en parallèle : l'enchaînement est ignoré.
+        QVERIFY(d.execute(edit::groupMode(d.project(), b.group, GroupMode::Parallel).value()).ok());
+        QVERIFY(rule->text().contains(QStringLiteral("Dans un groupe parallèle")));
+        // Retour en séquentiel, puis sortie du groupe parallèle (avec la remarque du déplacement).
+        QVERIFY(d.execute(edit::groupMode(d.project(), b.group, GroupMode::Sequential).value()).ok());
+        QCOMPARE(rule->text(), inList);
+        QVERIFY(d.execute(edit::groupMode(d.project(), b.group, GroupMode::Parallel).value()).ok());
+        ListEdit out = edit::move(d.project(), {b.memo}, ContainerRef::list(b.list), {}).value();
+        QCOMPARE(out.notes.size(), 1);
+        QVERIFY(d.execute(std::move(out.command)).ok());
+        QCOMPARE(rule->text(), inList);
+        // Annuler : de retour dans le groupe parallèle, règle à jour.
+        QVERIFY(d.undo().ok());
+        QVERIFY(rule->text().contains(QStringLiteral("Dans un groupe parallèle")));
     }
 
     void showModeIsReadOnlyAndLocked()

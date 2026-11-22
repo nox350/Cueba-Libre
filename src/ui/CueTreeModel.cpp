@@ -6,7 +6,16 @@
 #include "commands/CueCommands.h"
 #include "model/BuiltinCueTypes.h"
 
+#include "project/ProjectFormat.h"
+
 #include <QAbstractProxyModel>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMimeData>
+#include <QUuid>
+
+#include <algorithm>
 #include <QBrush>
 #include <QColor>
 #include <QComboBox>
@@ -21,7 +30,8 @@ QString groupModeText(GroupMode mode)
 }
 
 CueTreeModel::CueTreeModel(CommandDispatcher& dispatcher, QObject* parent)
-    : QAbstractItemModel(parent), m_dispatcher(dispatcher)
+    : QAbstractItemModel(parent), m_dispatcher(dispatcher),
+      m_dragToken(QUuid::createUuid().toString(QUuid::WithoutBraces).toLatin1())
 {
     connect(&m_dispatcher, &CommandDispatcher::projectChanged, this, &CueTreeModel::rebuild);
     rebuild();
@@ -322,8 +332,15 @@ Qt::ItemFlags CueTreeModel::flags(const QModelIndex& index) const
         return Qt::NoItemFlags;
     Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
     const Node* node = nodeAt(index);
+    const bool editing = m_dispatcher.mode() == AppMode::Edit;
+    // Glisser-déposer, Mode Édition seulement : les cues se glissent ; seuls les listes et les
+    // groupes acceptent un dépôt « sur » leur ligne.
+    if (editing && (!node->cue || m_project->canContainChildren(ContainerRef::group(node->cue->id()))))
+        f |= Qt::ItemIsDropEnabled;
     if (!node->cue)
         return f;
+    if (editing)
+        f |= Qt::ItemIsDragEnabled;
     const Cue& cue = *node->cue;
     const ICueType* type = m_project->types().find(cue.type());
     bool editable = false;
@@ -337,6 +354,117 @@ Qt::ItemFlags CueTreeModel::flags(const QModelIndex& index) const
     default: break;
     }
     return editable ? f | Qt::ItemIsEditable : f;
+}
+
+// ---- Glisser-déposer ----
+
+namespace {
+constexpr char kDragMimeType[] = "application/x-cueba-libre-drag";
+}
+
+QStringList CueTreeModel::mimeTypes() const
+{
+    return {QString::fromLatin1(kFragmentMimeType), QString::fromLatin1(kDragMimeType), QStringLiteral("text/uri-list")};
+}
+
+QMimeData* CueTreeModel::createCueMimeData(const std::vector<CueId>& cues) const
+{
+    const CueFragment fragment = extractFragment(*m_project, cues);
+    if (fragment.roots.empty())
+        return nullptr;
+    auto* mime = new QMimeData;
+    mime->setData(QString::fromLatin1(kFragmentMimeType), serializeCueFragment(fragment, m_project->types(), m_projectDir));
+    QStringList labels;
+    for (const CueId& id : fragment.roots)
+        labels << cueLabel(*m_project->findCue(id));
+    mime->setText(labels.join(QLatin1Char('\n')));
+    return mime;
+}
+
+QMimeData* CueTreeModel::mimeData(const QModelIndexList& indexes) const
+{
+    std::vector<CueId> cues;
+    for (const QModelIndex& i : indexes)
+        if (const CueId id = cueAt(i); !id.isNull() && std::find(cues.begin(), cues.end(), id) == cues.end())
+            cues.push_back(id);
+    QMimeData* mime = createCueMimeData(cues);
+    if (!mime)
+        return nullptr;
+    QJsonArray roots;
+    for (const CueId& id : displayOrderRoots(*m_project, cues))
+        roots.append(id.toString());
+    mime->setData(QString::fromLatin1(kDragMimeType),
+                  QJsonDocument(QJsonObject{{QStringLiteral("window"), QString::fromLatin1(m_dragToken)},
+                                            {QStringLiteral("cues"), roots}})
+                      .toJson(QJsonDocument::Compact));
+    return mime;
+}
+
+bool CueTreeModel::isOwnDrag(const QMimeData* data) const
+{
+    if (!data || !data->hasFormat(QString::fromLatin1(kDragMimeType)))
+        return false;
+    const QJsonObject o = QJsonDocument::fromJson(data->data(QString::fromLatin1(kDragMimeType))).object();
+    return o.value(u"window").toString().toLatin1() == m_dragToken;
+}
+
+std::vector<CueId> CueTreeModel::draggedCues(const QMimeData* data) const
+{
+    std::vector<CueId> out;
+    if (!isOwnDrag(data))
+        return out;
+    const QJsonObject o = QJsonDocument::fromJson(data->data(QString::fromLatin1(kDragMimeType))).object();
+    for (const QJsonValue& v : o.value(u"cues").toArray())
+        if (const CueId id = CueId::fromString(v.toString()); !id.isNull())
+            out.push_back(id);
+    return out;
+}
+
+std::optional<ContainerRef> CueTreeModel::dropTarget(const QModelIndex& parent, int row, CueId* before) const
+{
+    if (!parent.isValid())
+        return std::nullopt; // entre deux listes : aucun conteneur
+    const Node* node = nodeAt(parent);
+    const ContainerRef container = node->cue ? ContainerRef::group(node->cue->id()) : ContainerRef::list(node->list->id);
+    if (!m_project->canContainChildren(container))
+        return std::nullopt;
+    *before = row >= 0 && static_cast<size_t>(row) < node->children.size() ? node->children[static_cast<size_t>(row)]->cue->id()
+                                                                           : CueId();
+    return container;
+}
+
+bool CueTreeModel::canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int /*column*/,
+                                   const QModelIndex& parent) const
+{
+    if (!data || m_dispatcher.mode() != AppMode::Edit)
+        return false;
+    if (!data->hasFormat(QString::fromLatin1(kFragmentMimeType)) && !data->hasUrls())
+        return false;
+    CueId before;
+    const auto target = dropTarget(parent, row, &before);
+    if (!target)
+        return false;
+    // Un groupe ne se déplace ni dans lui-même ni dans l'un de ses descendants (curseur interdit).
+    if (action == Qt::MoveAction && !target->isList())
+        for (const CueId& id : draggedCues(data))
+            if (m_project->isAncestorOrSelf(id, target->groupId()))
+                return false;
+    return true;
+}
+
+bool CueTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                                const QModelIndex& parent)
+{
+    if (action == Qt::IgnoreAction)
+        return true;
+    CueId before;
+    const auto target = dropTarget(parent, row, &before);
+    if (!data || !target)
+        return false;
+    (void)column;
+    bool accepted = false;
+    emit dropRequested(data, action, *target, before, &accepted);
+    return accepted;
 }
 
 Result<std::unique_ptr<ICommand>> CueTreeModel::editCommand(const Cue& cue, int column, const QVariant& value) const

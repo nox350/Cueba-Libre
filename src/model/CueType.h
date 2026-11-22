@@ -31,6 +31,16 @@ public:
     virtual QJsonObject writeParams(const CueParams& params) const = 0;
     // Contrôles propres au type, ajoutés à la validation générique.
     virtual void validate(const Cue&, const Project&, std::vector<ValidationIssue>&) const {}
+    // Création depuis un fichier déposé (types média, phase 3). Aucun type intégré ne
+    // l'accepte aujourd'hui. La signature pourra évoluer en phase 3 pour sonder le contenu du
+    // fichier et pas seulement son nom (un .mp4 peut ne contenir que de l'audio).
+    virtual bool acceptsMediaFile(const QString& /*path*/) const { return false; }
+    // Associe le fichier à une cue neuve de ce type (appelée seulement si acceptsMediaFile).
+    virtual Result<void> assignMediaFile(Cue& /*cue*/, const QString& path) const
+    {
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Ce type de cue ne lit pas de fichier : « %1 ».").arg(path)};
+    }
 };
 
 class CueTypeRegistry {
@@ -38,6 +48,8 @@ public:
     Result<void> add(std::unique_ptr<ICueType> type);
     const ICueType* find(const CueTypeId& id) const;
     std::vector<const ICueType*> types() const;
+    // Premier type enregistré qui accepte ce fichier, ou nul.
+    const ICueType* typeForFile(const QString& path) const;
 
     // Crée une cue neuve (UUID généré, paramètres par défaut) d'un type enregistré.
     Result<Cue> createCue(const CueTypeId& id) const;

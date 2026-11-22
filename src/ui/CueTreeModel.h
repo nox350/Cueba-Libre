@@ -9,6 +9,7 @@
 #include <QStyledItemDelegate>
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -43,8 +44,32 @@ public:
     Qt::ItemFlags flags(const QModelIndex& index) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 
+    // Glisser-déposer. Le modèle ne modifie rien lui-même : un dépôt accepté est traduit en
+    // conteneur + repère (« before » : la cue devant laquelle déposer, nulle pour la fin) et
+    // transmis par dropRequested, que la fenêtre exécute par une commande. removeRows n'est
+    // volontairement pas implémenté : la suppression que Qt tente après un déplacement est sans effet.
+    Qt::DropActions supportedDragActions() const override { return Qt::MoveAction | Qt::CopyAction; }
+    Qt::DropActions supportedDropActions() const override { return Qt::MoveAction | Qt::CopyAction; }
+    QStringList mimeTypes() const override;
+    QMimeData* mimeData(const QModelIndexList& indexes) const override;
+    bool canDropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                         const QModelIndex& parent) const override;
+    bool dropMimeData(const QMimeData* data, Qt::DropAction action, int row, int column,
+                      const QModelIndex& parent) override;
+
+    // Fragment de cues (format du presse-papiers), sans en-tête de glisser.
+    QMimeData* createCueMimeData(const std::vector<CueId>& cues) const;
+    // Dossier du projet : chemins de médias relatifs dans les fragments (vide : projet non enregistré).
+    void setProjectDir(const QString& dir) { m_projectDir = dir; }
+    // Vrai si le paquet a été glissé depuis ce modèle (même fenêtre) ; racines glissées.
+    bool isOwnDrag(const QMimeData* data) const;
+    std::vector<CueId> draggedCues(const QMimeData* data) const;
+
 signals:
     void editFailed(const QString& message);
+    // Dépôt accepté, à exécuter. Le résultat est rendu par « accepted » (connexion directe).
+    void dropRequested(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before,
+                       bool* accepted);
 
 private:
     struct Node {
@@ -62,7 +87,11 @@ private:
     void refreshCell(CueId cue, int column, const QList<int>& roles);
     Result<std::unique_ptr<ICommand>> editCommand(const Cue& cue, int column, const QVariant& value) const;
 
+    std::optional<ContainerRef> dropTarget(const QModelIndex& parent, int row, CueId* before) const;
+
     CommandDispatcher& m_dispatcher;
+    QString m_projectDir;
+    QByteArray m_dragToken; // identifie les paquets glissés depuis cette fenêtre
     std::shared_ptr<const Project> m_project;
     std::vector<std::unique_ptr<Node>> m_nodes;
     Node m_root;

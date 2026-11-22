@@ -29,6 +29,14 @@ std::vector<const ICueType*> CueTypeRegistry::types() const
     return out;
 }
 
+const ICueType* CueTypeRegistry::typeForFile(const QString& path) const
+{
+    for (const auto& t : m_types)
+        if (t->acceptsMediaFile(path))
+            return t.get();
+    return nullptr;
+}
+
 Result<Cue> CueTypeRegistry::createCue(const CueTypeId& id) const
 {
     const ICueType* type = find(id);

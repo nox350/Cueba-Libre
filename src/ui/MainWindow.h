@@ -20,6 +20,8 @@ class QLabel;
 class QKeyEvent;
 class QTreeView;
 
+class QMimeData;
+
 namespace cueba::ui {
 
 class ControlPanel;
@@ -57,6 +59,10 @@ public:
     void copySelection();
     Result<void> pasteClipboard();
     Result<void> duplicateSelection();
+    // Dépôt dans la liste (glisser-déposer) : déplacement interne (UUID conservés), copie
+    // (Ctrl, ou paquet d'une autre instance), ou fichiers. Une étape d'annulation ; refusé en
+    // Mode Spectacle. before : cue devant laquelle déposer (nulle : fin du conteneur).
+    Result<void> dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before);
     Result<void> groupSelection();
     Result<void> ungroupCurrent(ReferencePolicy policy);
     Result<void> renumberSelection(qint64 start, qint64 increment);

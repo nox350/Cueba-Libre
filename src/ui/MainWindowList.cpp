@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTreeView>
+#include <QUrl>
 
 #include <unordered_set>
 
@@ -191,20 +192,12 @@ Result<void> MainWindow::applyListEdit(ListEditResult edit)
 
 void MainWindow::copySelection()
 {
-    const Project& p = m_dispatcher->project();
-    const CueFragment fragment = extractFragment(p, selectedCues());
-    if (fragment.roots.empty())
+    QMimeData* mime = m_model->createCueMimeData(selectedCues());
+    if (!mime)
         return;
-    const QString dir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
-    auto* mime = new QMimeData;
-    mime->setData(QString::fromLatin1(kFragmentMimeType), serializeCueFragment(fragment, p.types(), dir));
-    QStringList labels;
-    for (const CueId& id : fragment.roots)
-        labels << cueLabel(*p.findCue(id));
-    mime->setText(labels.join(QLatin1Char('\n')));
+    const auto count = extractFragment(m_dispatcher->project(), selectedCues()).roots.size();
     QApplication::clipboard()->setMimeData(mime);
-    showStatus(fragment.roots.size() == 1 ? QStringLiteral("1 cue copiée.")
-                                          : QStringLiteral("%1 cues copiées.").arg(fragment.roots.size()));
+    showStatus(count == 1 ? QStringLiteral("1 cue copiée.") : QStringLiteral("%1 cues copiées.").arg(count));
 }
 
 Result<void> MainWindow::pasteClipboard()
@@ -230,6 +223,49 @@ Result<void> MainWindow::pasteClipboard()
         parent = ContainerRef::list(list);
     }
     return applyListEdit(edit::paste(p, fragment.value(), parent, index));
+}
+
+Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent,
+                                  CueId before)
+{
+    if (m_dispatcher->mode() != AppMode::Edit)
+        return Error{ErrorCode::LockedInShowMode, QStringLiteral("Dépôt refusé : le Mode Spectacle verrouille la liste.")};
+    if (!data)
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Rien à déposer.")};
+    const Project& p = m_dispatcher->project();
+    const QString fragmentType = QString::fromLatin1(kFragmentMimeType);
+    if (data->hasFormat(fragmentType)) {
+        if (action == Qt::MoveAction && m_model->isOwnDrag(data)) {
+            const std::vector<CueId> cues = m_model->draggedCues(data);
+            for (const CueId& id : cues)
+                if (!p.findCue(id))
+                    return Error{ErrorCode::NotFound, QStringLiteral("Les cues glissées ont changé entre-temps.")};
+            return applyListEdit(edit::move(p, cues, parent, before));
+        }
+        // Copie : Ctrl, ou paquet venu d'une autre instance (qui garde ses cues).
+        const QString dir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
+        auto fragment = deserializeCueFragment(data->data(fragmentType), p.types(), dir);
+        if (!fragment.ok())
+            return fragment.error();
+        int index = -1;
+        if (!before.isNull())
+            if (const auto loc = p.locationOf(before); loc && loc->parent == parent)
+                index = loc->index;
+        return applyListEdit(edit::paste(p, fragment.value(), parent, index));
+    }
+    if (data->hasUrls()) {
+        QStringList files;
+        for (const QUrl& url : data->urls()) {
+            if (!url.isLocalFile())
+                return Error{ErrorCode::InvalidArgument,
+                             QStringLiteral("Seuls les fichiers locaux peuvent être déposés : « %1 ».").arg(url.toString())};
+            files << url.toLocalFile();
+        }
+        // Le choix de disposition (cues indépendantes, groupe séquentiel ou parallèle) sera
+        // proposé quand des types de cues liront des fichiers (phase 3).
+        return applyListEdit(edit::createFromFiles(p, files, FileDropLayout::Independent, parent, before));
+    }
+    return Error{ErrorCode::InvalidArgument, QStringLiteral("Ce contenu ne peut pas être déposé dans la liste des cues.")};
 }
 
 Result<void> MainWindow::duplicateSelection() { return applyListEdit(edit::duplicate(m_dispatcher->project(), selectedCues())); }

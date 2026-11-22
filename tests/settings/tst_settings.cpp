@@ -99,6 +99,7 @@ private slots:
         p.windowState = QByteArray(64, '\x2A');
         p.confirmDelete = false;
         p.numberIncrement = 5;
+        const Preferences expected = p; // attendu après la procédure : tout, sauf le mot de passe
         p.showModePassword = makePasswordHash(QStringLiteral("oublié"));
         QVERIFY(store.save(p).ok());
 
@@ -129,8 +130,6 @@ private slots:
         QVERIFY2(!after.problem(), qPrintable(after.problem() ? after.problem()->message : QString()));
         QVERIFY(after.canSave());
         QVERIFY(!loaded.showModePassword);
-        Preferences expected = p;
-        expected.showModePassword.reset();
         QVERIFY(loaded == expected);
     }
 

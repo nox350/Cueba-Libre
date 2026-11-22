@@ -9,6 +9,8 @@
 #include <QElapsedTimer>
 #include <QLineEdit>
 #include <QMenuBar>
+#include <QMimeData>
+#include <QUrl>
 #include <QMessageBox>
 #include <QClipboard>
 #include <QLabel>
@@ -23,6 +25,8 @@
 #include <QtTest>
 
 #include <functional>
+#include <map>
+#include <memory>
 
 using namespace cueba;
 using namespace cueba::ui;
@@ -94,6 +98,25 @@ void setWaitDuration(MainWindow& w, CueId id, const QString& text)
 {
     QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(id, CueTreeModel::Action), text));
 }
+
+// Glisser-déposer par le modèle de la vue (le proxy de filtre), comme le fait QTreeView : paquet
+// des cues glissées, puis dépôt (row, parent) en coordonnées de la vue. row = -1 : sur la ligne.
+QMimeData* dragOf(MainWindow& w, const std::vector<CueId>& cues)
+{
+    QModelIndexList indexes;
+    for (const CueId& id : cues)
+        indexes << w.viewIndex(id);
+    return w.cueView()->model()->mimeData(indexes);
+}
+bool dropAt(MainWindow& w, const QMimeData* mime, Qt::DropAction action, int row, const QModelIndex& parent)
+{
+    QAbstractItemModel* m = w.cueView()->model();
+    const int column = row < 0 ? -1 : 0;
+    return m->canDropMimeData(mime, action, row, column, parent) && m->dropMimeData(mime, action, row, column, parent);
+}
+QModelIndex listRow(MainWindow& w) { return w.cueView()->model()->index(0, 0); }
+QByteArray projectJson(MainWindow& w) { return serializeProject(w.dispatcher().project(), {}); }
+std::vector<CueId> childrenOf(MainWindow& w, CueId group) { return w.dispatcher().project().findCue(group)->children(); }
 
 } // namespace
 
@@ -518,6 +541,26 @@ private slots:
             a->setEnabled(true);
             a->trigger();
         }
+        // Glisser-déposer : désactivé dans la vue, et refusé par la logique même forcé.
+        QCOMPARE(w.cueView()->dragDropMode(), QAbstractItemView::NoDragDrop);
+        QVERIFY(!(w.cueModel()->flags(w.cueModel()->indexOf(memo)) & Qt::ItemIsDragEnabled));
+        QVERIFY(!(w.cueModel()->flags(w.cueModel()->indexOf(group)) & Qt::ItemIsDropEnabled));
+        {
+            std::unique_ptr<QMimeData> drag(dragOf(w, {memo}));
+            QMimeData files;
+            files.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/musique.wav"))});
+            QAbstractItemModel* m = w.cueView()->model();
+            QVERIFY(!m->canDropMimeData(drag.get(), Qt::MoveAction, -1, -1, w.viewIndex(group)));
+            for (Qt::DropAction a : {Qt::MoveAction, Qt::CopyAction}) {
+                QVERIFY(!m->dropMimeData(drag.get(), a, -1, -1, w.viewIndex(group)));
+                QCOMPARE(w.dropCues(drag.get(), a, ContainerRef::group(group), {}).error().code,
+                         ErrorCode::LockedInShowMode);
+            }
+            QVERIFY(!m->dropMimeData(&files, Qt::CopyAction, -1, -1, w.viewIndex(group)));
+            QCOMPARE(w.dropCues(&files, Qt::CopyAction, ContainerRef::group(group), {}).error().code,
+                     ErrorCode::LockedInShowMode);
+        }
+
         QCOMPARE(serializeProject(w.dispatcher().project(), {}), before);
         QCOMPARE(w.dispatcher().project().findCue(stop)->targets, std::vector<CueId>{memo});
         QVERIFY(!w.hasShowPassword());
@@ -635,6 +678,251 @@ private slots:
         QCOMPARE(w.dispatcher().mode(), AppMode::Show);
         QVERIFY(w.leaveShowMode().ok());
         QCOMPARE(w.dispatcher().mode(), AppMode::Edit);
+    }
+
+    void dragDropMovesAndKeepsIds()
+    {
+        // Réordonner, entrer dans un groupe (déplié ou réduit), en sortir, plusieurs cues : UUID
+        // conservés, une étape d'annulation par dépôt ; une cue Démarrer garde sa cible déplacée.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 1
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 2
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 3
+        QVERIFY(w.createCue(cuetype::Wait).ok());  // 4
+        QVERIFY(w.createCue(cuetype::Start).ok()); // 5 → 4
+        const std::vector<CueId> ids = rootCues(w);
+        const CueId group = ids[0], m2 = ids[1], m3 = ids[2], wait = ids[3], start = ids[4];
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(start, CueTreeModel::Action), QStringLiteral("4")));
+        setWaitDuration(w, wait, QStringLiteral("0.05"));
+
+        // Réordonner : 3 devant 2.
+        QByteArray before = projectJson(w);
+        std::unique_ptr<QMimeData> mime(dragOf(w, {m3}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 1, listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{group, m3, m2, wait, start}));
+        QCOMPARE(w.selectedCues(), std::vector<CueId>{m3});
+        QCOMPARE(w.currentCue(), m3);
+        QVERIFY(w.dispatcher().undo().ok()); // une seule étape
+        QCOMPARE(projectJson(w), before);
+        QVERIFY(w.dispatcher().redo().ok());
+
+        // Sur le groupe (déplié) : à la fin du groupe.
+        mime.reset(dragOf(w, {wait}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
+        QCOMPARE(childrenOf(w, group), std::vector<CueId>{wait});
+        // Sur le groupe réduit : aussi à la fin.
+        w.cueView()->collapse(w.viewIndex(group));
+        mime.reset(dragOf(w, {m2}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
+        QCOMPARE(childrenOf(w, group), (std::vector<CueId>{wait, m2}));
+        w.cueView()->expand(w.viewIndex(group));
+        // Entre les enfants : 3 devant 4, dans le groupe.
+        mime.reset(dragOf(w, {m3}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 0, w.viewIndex(group)));
+        QCOMPARE(childrenOf(w, group), (std::vector<CueId>{m3, wait, m2}));
+        // Plusieurs cues non contiguës (3 et 2) hors du groupe, à la fin de la liste : ordre conservé.
+        before = projectJson(w);
+        mime.reset(dragOf(w, {m2, m3}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, w.cueView()->model()->rowCount(listRow(w)), listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{group, start, m3, m2}));
+        QCOMPARE(childrenOf(w, group), std::vector<CueId>{wait});
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(projectJson(w), before);
+        QVERIFY(w.dispatcher().redo().ok());
+        // Sortir la cible du groupe, devant la cue Démarrer.
+        mime.reset(dragOf(w, {wait}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 1, listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{group, wait, start, m3, m2}));
+
+        // La cible suit son UUID : aucune anomalie, et Démarrer la lance.
+        QCOMPARE(w.dispatcher().project().findCue(start)->targets, std::vector<CueId>{wait});
+        QVERIFY(validateProject(w.dispatcher().project()).empty());
+        w.selectCue(start);
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().state(wait), CueRunState::Running);
+        QTRY_COMPARE(w.engine().state(wait), CueRunState::Idle);
+
+        // Qt tente de supprimer les lignes d'origine après un déplacement : sans effet.
+        before = projectJson(w);
+        QVERIFY(!w.cueView()->model()->removeRows(0, 1, listRow(w)));
+        QCOMPARE(projectJson(w), before);
+    }
+
+    void dragDropCopyUndoRedo()
+    {
+        // Ctrl (copie) : nouveaux UUID, cible remappée dans la copie, numéros libres signalés ;
+        // annuler retire tout en une fois, rétablir redonne les mêmes UUID.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());  // 1
+        QVERIFY(w.createCue(cuetype::Start).ok()); // 2 → 1
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 3
+        const std::vector<CueId> ids = rootCues(w);
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(ids[1], CueTreeModel::Action), QStringLiteral("1")));
+        const QByteArray before = projectJson(w);
+        std::unique_ptr<QMimeData> mime(dragOf(w, {ids[0], ids[1]}));
+        QVERIFY(dropAt(w, mime.get(), Qt::CopyAction, -1, w.viewIndex(ids[2])));
+        const std::vector<CueId> copies = childrenOf(w, ids[2]);
+        QCOMPARE(copies.size(), size_t(2));
+        QVERIFY(copies[0] != ids[0] && copies[1] != ids[1]);
+        QCOMPARE(rootCues(w), ids); // originaux en place
+        QCOMPARE(w.dispatcher().project().findCue(copies[1])->targets, std::vector<CueId>{copies[0]});
+        QCOMPARE(w.dispatcher().project().findCue(copies[0])->number.text(), QStringLiteral("4"));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("déjà pris")));
+        QCOMPARE(w.selectedCues(), copies);
+        const QByteArray after = projectJson(w);
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(projectJson(w), before);
+        QVERIFY(w.dispatcher().redo().ok());
+        QCOMPARE(projectJson(w), after);
+        QCOMPARE(childrenOf(w, ids[2]), copies);
+    }
+
+    void dragDropRefusals()
+    {
+        // Groupe dans l'un de ses descendants, fichiers externes, contenu inconnu : refus clair,
+        // projet et pile d'annulation inchangés.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 1 [2 [3]]
+        QVERIFY(w.createCue(cuetype::Group).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        std::vector<CueId> ids = rootCues(w);
+        w.selectCue(ids[1]);
+        action(w, "actionIndent")->trigger();
+        w.selectCue(ids[2]);
+        action(w, "actionIndent")->trigger();
+        action(w, "actionIndent")->trigger();
+        const CueId outer = ids[0], inner = ids[1], memo = ids[2];
+        QCOMPARE(childrenOf(w, inner), std::vector<CueId>{memo});
+        const QByteArray before = projectJson(w);
+        const QString undo = w.dispatcher().undoText();
+
+        std::unique_ptr<QMimeData> mime(dragOf(w, {outer}));
+        QAbstractItemModel* m = w.cueView()->model();
+        QVERIFY(!m->canDropMimeData(mime.get(), Qt::MoveAction, -1, -1, w.viewIndex(inner))); // curseur interdit
+        QVERIFY(!m->canDropMimeData(mime.get(), Qt::MoveAction, 0, 0, w.viewIndex(outer)));
+        QVERIFY(m->canDropMimeData(mime.get(), Qt::CopyAction, -1, -1, w.viewIndex(inner))); // une copie, oui
+        QVERIFY(!m->dropMimeData(mime.get(), Qt::MoveAction, -1, -1, w.viewIndex(inner)));
+        auto cycle = w.dropCues(mime.get(), Qt::MoveAction, ContainerRef::group(inner), {});
+        QCOMPARE(cycle.error().code, ErrorCode::CycleDetected);
+        QVERIFY(cycle.error().message.contains(QStringLiteral("descendants")));
+        QVERIFY(!m->canDropMimeData(mime.get(), Qt::MoveAction, -1, -1, w.viewIndex(memo))); // Mémo : pas un conteneur
+        QVERIFY(!m->canDropMimeData(mime.get(), Qt::MoveAction, 0, 0, QModelIndex()));      // entre deux listes
+
+        QMimeData files;
+        files.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/musique.wav"))});
+        QVERIFY(m->canDropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
+        QVERIFY(!m->dropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("phase 3")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("musique.wav")));
+        QMimeData remote;
+        remote.setUrls({QUrl(QStringLiteral("https://exemple.org/son.wav"))});
+        QVERIFY(w.dropCues(&remote, Qt::CopyAction, ContainerRef::group(outer), {})
+                    .error().message.contains(QStringLiteral("fichiers locaux")));
+        QMimeData text;
+        text.setText(QStringLiteral("bonjour"));
+        QVERIFY(!m->canDropMimeData(&text, Qt::CopyAction, 0, 0, listRow(w)));
+        QVERIFY(!w.dropCues(&text, Qt::CopyAction, ContainerRef::group(outer), {}).ok());
+
+        QCOMPARE(projectJson(w), before);
+        QCOMPARE(w.dispatcher().undoText(), undo);
+    }
+
+    void dragDropWithActiveFilter()
+    {
+        // Avec un filtre, la position se règle sur les cues visibles : juste avant la cue visible
+        // suivante, ou à la fin du conteneur. Sélection et tête de lecture restent cohérentes.
+        MainWindow w;
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(w.createCue(cuetype::Memo).ok());
+        const std::vector<CueId> ids = rootCues(w); // 1 a · 2 b · 3 a · 4 b
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(ids[size_t(i)], CueTreeModel::Name),
+                                          i % 2 ? QStringLiteral("bleu") : QStringLiteral("alto")));
+        w.setFilter(QStringLiteral("alto")); // visibles : 1, 3
+        QCOMPARE(w.cueView()->model()->rowCount(listRow(w)), 2);
+
+        // 1 après la dernière visible : fin du conteneur (après 4, masquée).
+        std::unique_ptr<QMimeData> mime(dragOf(w, {ids[0]}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 2, listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{ids[1], ids[2], ids[3], ids[0]}));
+        QCOMPARE(w.currentCue(), ids[0]);
+        w.engine().sync();
+        QCOMPARE(w.engine().status().playhead, ids[0]);
+        // 1 devant 3 (visible) : juste avant 3, donc après 2, masquée.
+        mime.reset(dragOf(w, {ids[0]}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 0, listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{ids[1], ids[0], ids[2], ids[3]}));
+
+        // Copie masquée par le filtre (numéro) : non sélectionnée, tête de lecture intacte.
+        w.setFilter(QStringLiteral("3"));
+        w.selectCue(ids[2]);
+        w.engine().sync();
+        mime.reset(dragOf(w, {ids[2]}));
+        QVERIFY(dropAt(w, mime.get(), Qt::CopyAction, 0, listRow(w)));
+        const std::vector<CueId> all = rootCues(w);
+        QCOMPARE(all.size(), size_t(5));
+        const CueId copy = all[2];
+        QVERIFY(!w.viewIndex(copy).isValid());
+        QVERIFY(w.selectedCues().empty());
+        w.engine().sync();
+        QCOMPARE(w.engine().status().playhead, ids[2]);
+
+        // GO suit l'ordre réel du projet : après 3 vient 4 (masquée, présente dans « Prochaine »).
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().status().playhead, ids[3]);
+    }
+
+    void dragDropDuringPlayback()
+    {
+        // Une cue en cours déplacée continue sans double exécution. Une cue déposée dans un groupe
+        // en cours ne rejoint ni la passe en cours ni les suivantes de cette exécution (copie
+        // figée) ; elle joue au déclenchement suivant du groupe.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 1 [2, 3], 2 passages
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok()); // 4, hors du groupe
+        std::vector<CueId> ids = rootCues(w);
+        const CueId group = ids[0], w2 = ids[1], w3 = ids[2], w4 = ids[3];
+        for (CueId c : {w2, w3})
+            setWaitDuration(w, c, QStringLiteral("0.06"));
+        setWaitDuration(w, w4, QStringLiteral("0.15"));
+        std::unique_ptr<QMimeData> mime(dragOf(w, {w2, w3}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(group, CueTreeModel::Loops), QStringLiteral("2")));
+
+        std::map<CueId, int> started;
+        connect(&w.engine(), &EngineHost::eventOccurred, &w, [&](const EngineEvent& e) {
+            if (e.type == EngineEvent::Type::Started)
+                ++started[e.cue];
+        });
+
+        // Cue en cours déplacée : elle continue jusqu'au bout, une seule fois.
+        w.engine().start(w4);
+        QTRY_COMPARE(w.engine().state(w4), CueRunState::Running);
+        mime.reset(dragOf(w, {w4}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 0, listRow(w)));
+        QCOMPARE(rootCues(w).front(), w4);
+        QCOMPARE(w.engine().state(w4), CueRunState::Running);
+        QTRY_COMPARE(w.engine().state(w4), CueRunState::Idle);
+        QCOMPARE(started[w4], 1);
+
+        // Déposée dans le groupe pendant sa première passe : ignorée pour cette exécution.
+        setWaitDuration(w, w4, QStringLiteral("0.01"));
+        w.engine().start(group);
+        QTRY_COMPARE(w.engine().state(w2), CueRunState::Running);
+        mime.reset(dragOf(w, {w4}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
+        QCOMPARE(childrenOf(w, group), (std::vector<CueId>{w2, w3, w4}));
+        QTRY_COMPARE_WITH_TIMEOUT(w.engine().state(group), CueRunState::Idle, 2000);
+        QCOMPARE(started[w2], 2); // deux passages complets
+        QCOMPARE(started[w3], 2);
+        QCOMPARE(started[w4], 1); // seulement le démarrage d'avant
+        // Déclenchement suivant du groupe : elle en fait partie.
+        w.engine().start(group);
+        QTRY_COMPARE_WITH_TIMEOUT(started[w4], 3, 2000); // 2 passages
+        QTRY_COMPARE_WITH_TIMEOUT(w.engine().state(group), CueRunState::Idle, 2000);
     }
 
     void controlPanelButtonsCarryRealActions()
@@ -906,6 +1194,29 @@ private slots:
         qInfo("Modification dans un projet de 5 000 cues (liste reconstruite) : médiane %lld µs, max %lld µs",
               static_cast<long long>(us[us.size() / 2]), static_cast<long long>(us.back()));
         QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par modification");
+    }
+
+    // Mesure : dépôt (déplacement) dans un projet de 5 000 cues, du paquet glissé à la liste reconstruite.
+    void dropCostWith5000Cues()
+    {
+        MainWindow w;
+        QVERIFY(w.dispatcher().replaceProject(test::makeLargeProject(w.dispatcher().project().typesPtr())).ok());
+        const std::vector<CueId> roots = rootCues(w);
+        const CueId moved = roots.front();
+        std::vector<qint64> us;
+        for (int i = 0; i < 20; ++i) {
+            QElapsedTimer t;
+            t.start();
+            std::unique_ptr<QMimeData> mime(dragOf(w, {moved}));
+            QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, i % 2 ? 0 : 10, listRow(w)));
+            us.push_back(t.nsecsElapsed() / 1000);
+        }
+        QCOMPARE(w.dispatcher().project().cueCount(), size_t(5000));
+        QCOMPARE(w.currentCue(), moved);
+        std::sort(us.begin(), us.end());
+        qInfo("Dépôt dans un projet de 5 000 cues (liste reconstruite) : médiane %lld µs, max %lld µs",
+              static_cast<long long>(us[us.size() / 2]), static_cast<long long>(us.back()));
+        QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par dépôt");
     }
 };
 

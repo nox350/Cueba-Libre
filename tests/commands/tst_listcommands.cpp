@@ -53,6 +53,36 @@ std::vector<CueId> rootChildren(const CommandDispatcher& d) { return d.project()
 
 QByteArray json(const Project& p) { return serializeProject(p, {}); }
 
+// Type de test qui « lit » les fichiers .essai : défini ici seulement, jamais enregistré
+// dans l'application (aucun type intégré n'accepte de fichier avant la phase 3).
+struct TestFileParams final : CueParamsBase<TestFileParams> {
+    QString path;
+    friend bool operator==(const TestFileParams&, const TestFileParams&) = default;
+};
+class TestFileType final : public ICueType {
+public:
+    CueTypeId id() const override { return QStringLiteral("test.file"); }
+    CueCategory category() const override { return CueCategory::Media; }
+    QString displayName() const override { return QStringLiteral("Fichier de test"); }
+    std::unique_ptr<CueParams> createParams() const override { return std::make_unique<TestFileParams>(); }
+    Result<std::unique_ptr<CueParams>> readParams(const QJsonObject& o) const override
+    {
+        auto p = std::make_unique<TestFileParams>();
+        p->path = o.value(u"path").toString();
+        return std::unique_ptr<CueParams>(std::move(p));
+    }
+    QJsonObject writeParams(const CueParams& p) const override
+    {
+        return {{QStringLiteral("path"), static_cast<const TestFileParams&>(p).path}};
+    }
+    bool acceptsMediaFile(const QString& path) const override { return path.endsWith(QStringLiteral(".essai")); }
+    Result<void> assignMediaFile(Cue& cue, const QString& path) const override
+    {
+        cue.paramsAs<TestFileParams>()->path = path;
+        return {};
+    }
+};
+
 } // namespace
 
 class TstListCommands : public QObject {
@@ -270,6 +300,88 @@ private slots:
         QJsonObject missing = root;
         missing.insert(QStringLiteral("roots"), QJsonArray{CueId::generate().toString()});
         QVERIFY(refused(QJsonDocument(missing).toJson()));
+    }
+
+    void createFromFilesRefusedWithoutMediaTypes()
+    {
+        // Registre réel : aucun type ne lit de fichier ; refus explicite, rien n'est créé.
+        Fixture f;
+        CommandDispatcher d(f.build());
+        auto r = edit::createFromFiles(d.project(), {QStringLiteral("/tmp/musique.wav"), QStringLiteral("/tmp/film.mp4")},
+                                       FileDropLayout::Independent, ContainerRef::list(f.list), f.m2);
+        QVERIFY(!r.ok());
+        QVERIFY(r.error().message.contains(QStringLiteral("musique.wav, film.mp4")));
+        QVERIFY(r.error().message.contains(QStringLiteral("phase 3")));
+        QVERIFY(!edit::createFromFiles(d.project(), {}, FileDropLayout::Independent, ContainerRef::list(f.list), {}).ok());
+    }
+
+    void createFromFilesLayouts()
+    {
+        // Trois dispositions, avec le type de test ; une seule étape d'annulation chacune.
+        Fixture f;
+        QVERIFY(f.types->add(std::make_unique<TestFileType>()).ok());
+        CommandDispatcher d(f.build());
+        const auto L = ContainerRef::list(f.list);
+        const QStringList files = {QStringLiteral("/son/a.essai"), QStringLiteral("/son/b.essai")};
+
+        // Un fichier refusé : rien n'est créé.
+        QVERIFY(!edit::createFromFiles(d.project(), {files[0], QStringLiteral("/son/c.wav")}, FileDropLayout::Independent, L, {}).ok());
+
+        checkRoundTrip(d, must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, L, f.m2)));
+        checkRoundTrip(d, must(edit::createFromFiles(d.project(), files, FileDropLayout::SequentialGroup, L, {})));
+        checkRoundTrip(d, must(edit::createFromFiles(d.project(), files, FileDropLayout::ParallelGroup,
+                                                     ContainerRef::group(f.g1), f.w12)));
+
+        // Indépendantes, devant 2 : a, b, dans l'ordre, nommées d'après le fichier, numéros libres.
+        ListEdit e = must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, L, f.m2));
+        QCOMPARE(e.select.size(), size_t(2));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        auto roots = rootChildren(d);
+        QCOMPARE(roots[1], e.select[0]);
+        QCOMPARE(roots[2], e.select[1]);
+        QCOMPARE(roots[3], f.m2);
+        const Cue* a = d.project().findCue(e.select[0]);
+        QCOMPARE(a->name, QStringLiteral("a"));
+        QCOMPARE(a->paramsAs<TestFileParams>()->path, files[0]);
+        QCOMPARE(a->number.text(), QStringLiteral("6"));
+        QCOMPARE(d.project().findCue(e.select[1])->number.text(), QStringLiteral("7"));
+        QVERIFY(d.undo().ok());
+
+        // Groupe parallèle dans le groupe 1, devant 1.2.
+        e = must(edit::createFromFiles(d.project(), files, FileDropLayout::ParallelGroup, ContainerRef::group(f.g1), f.w12));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const Cue* g = d.project().findCue(e.select.front());
+        QCOMPARE(g->paramsAs<GroupParams>()->mode, GroupMode::Parallel);
+        QCOMPARE(g->children().size(), size_t(2));
+        QCOMPARE(d.project().findCue(f.g1)->children()[1], g->id());
+        QVERIFY(d.undo().ok());
+
+        // Mode Spectacle : la commande est refusée.
+        d.setMode(AppMode::Show);
+        const QByteArray before = json(d.project());
+        auto refused = d.execute(must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, L, {})).command);
+        QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
+        QCOMPARE(json(d.project()), before);
+    }
+
+    void moveNotesParallelContext()
+    {
+        // Auto-Continue / Auto-Follow : remarque en entrant dans un groupe parallèle et en en sortant.
+        Fixture f;
+        CommandDispatcher d(f.build());
+        QVERIFY(d.execute(must(edit::move(d.project(), {f.g41}, ContainerRef::list(f.list), {})).command).ok());
+        QVERIFY(d.execute(edit::groupMode(d.project(), f.g4, GroupMode::Parallel).value()).ok());
+        QVERIFY(d.execute(edit::continueMode(d.project(), f.m2, ContinueMode::AutoContinue).value()).ok());
+        ListEdit in = must(edit::move(d.project(), {f.m2, f.m5}, ContainerRef::group(f.g4), {}));
+        QCOMPARE(in.notes.size(), 1); // 5 n'a pas d'enchaînement
+        QVERIFY(in.notes[0].contains(QStringLiteral("« 2 Deux »")));
+        QVERIFY(in.notes[0].contains(QStringLiteral("Auto-Continue est ignoré")));
+        QVERIFY(d.execute(std::move(in.command)).ok());
+        QVERIFY(must(edit::move(d.project(), {f.m2}, ContainerRef::group(f.g4), {})).notes.isEmpty()); // même contexte
+        ListEdit out = must(edit::move(d.project(), {f.m2}, ContainerRef::group(f.g1), {}));
+        QCOMPARE(out.notes.size(), 1);
+        QVERIFY(out.notes[0].contains(QStringLiteral("s'applique de nouveau")));
+        QVERIFY(must(edit::move(d.project(), {f.m5}, ContainerRef::group(f.g1), {})).notes.isEmpty());
     }
 
     void showModeRefusesListEdits()

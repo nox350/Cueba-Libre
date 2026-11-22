@@ -269,6 +269,7 @@ class Project { /* lecture seule */ };   // cues indexées par CueId, index des 
 - **Garde-fous** : profondeur maximale de déclenchements en chaîne synchrone (64) ; plafond de 100 000 tâches par réveil, au-delà duquel le moteur fait un arrêt général de sécurité.
 - **Robustesse** : les fins d'action et les arrêts demandés *par une cue* sont différés au même instant logique. Une cue ne peut ainsi jamais être détruite pendant sa propre exécution (exemple : une cue Arrêter qui arrête son propre groupe). Vérifié sous AddressSanitizer et UBSan.
 - **Copie figée** : une cue en cours garde la copie du projet avec laquelle elle a démarré. Une modification du projet n'affecte que les déclenchements suivants.
+  - Conséquence pour le glisser-déposer (décision du 2026-11-22) : un groupe garde sa copie pour **toute** son exécution, boucles comprises. Une cue déposée dans un groupe en cours ne rejoint ni la passe en cours ni les passes suivantes de cette exécution ; elle joue au déclenchement suivant du groupe. Une cue sortie d'un groupe en cours joue encore dans l'exécution en cours. Une cue en cours que l'on déplace continue sans être relancée. Tout cela est testé dans `tst_mainwindow::dragDropDuringPlayback`.
 
 ## 5. Format de projet JSON v1
 
@@ -508,8 +509,21 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
   - bandeau « MODE SPECTACLE », cadre orange foncé, titre « [SPECTACLE] ».
 - **Le refus reste celui du dispatcher.** Les tests réactivent de force chaque action d'édition et la déclenchent, appellent le modèle et les opérations publiques, et tapent les raccourcis. Le projet reste identique octet pour octet (`tst_mainwindow::showModeLocksEveryEditingPath`).
 - Les gardes de l'interface (`refuseInShowMode`) évitent seulement d'ouvrir une boîte de dialogue inutile. Enregistrer reste possible, puisque cela ne modifie pas le projet.
-- Le menu contextuel, le couper/coller, dupliquer, regrouper, dissocier, renuméroter et les couleurs sont couverts par ce test depuis l'étape 7 ; l'inspecteur est couvert depuis l'étape 8 (`tst_inspector::showModeIsReadOnlyAndLocked`) ; le dépôt s'y ajoutera à l'étape 9.
+- Le menu contextuel, le couper/coller, dupliquer, regrouper, dissocier, renuméroter et les couleurs sont couverts par ce test depuis l'étape 7 ; l'inspecteur est couvert depuis l'étape 8 (`tst_inspector::showModeIsReadOnlyAndLocked`) ; le glisser-déposer depuis l'étape 9 (vue en `NoDragDrop`, drapeaux sans glisser ni dépôt, `dropMimeData` et `dropCues` forcés en déplacement, en copie et avec des fichiers).
 - **Inspecteur** (étape 8) : `Inspector` suit la cue courante et le signal `projectChanged` du dispatcher. Les champs passent par les fabriques `edit::*` (les notes sont validées après 500 ms sans frappe, en une seule étape d'annulation). Les sections propres aux types sont fournies par `InspectorSectionRegistry` : un nouveau type ajoute sa section sans modifier l'inspecteur (test avec un type défini dans le test).
+- **Glisser-déposer** (étape 9) :
+  - `CueTreeModel` produit le paquet glissé : le fragment (format du presse-papiers) et un en-tête `application/x-cueba-libre-drag`, avec le jeton de la fenêtre et les UUID glissés.
+  - Le modèle ne modifie rien. `dropMimeData` traduit la position en conteneur et en repère `before`, puis émet `dropRequested`. `MainWindow::dropCues` exécute alors une seule commande :
+    - `edit::move` pour un déplacement venu de la même fenêtre (UUID conservés) ;
+    - `edit::paste` pour une copie (Ctrl) ou un paquet venu d'une autre instance (nouveaux UUID) ;
+    - `edit::createFromFiles` pour des fichiers.
+  - `removeRows` n'est pas implémenté : la suppression que Qt tente après un déplacement est sans effet (testé).
+  - Seuls les listes et les groupes acceptent un dépôt « sur » leur ligne.
+  - Un groupe glissé vers lui-même ou l'un de ses descendants est refusé dès le survol (curseur interdit), puis par `edit::move`.
+  - **Position avec un filtre actif** : la cue est posée juste avant la cue *visible* suivante (donc après les cues masquées qui la précèdent). S'il n'y a pas de cue visible suivante, elle est posée à la fin du conteneur, après les cues masquées. C'est la traduction faite par `QSortFilterProxyModel`, testée dans `tst_mainwindow::dragDropWithActiveFilter`.
+  - **Sélection et tête de lecture** : comme pour Coller, les cues déposées sont sélectionnées et la première devient la cue courante, donc la tête de lecture. Une cue déposée masquée par le filtre n'est pas sélectionnée, et la tête de lecture n'est pas modifiée.
+  - **Remarque d'enchaînement** : `edit::move` signale une cue en Auto-Continue ou Auto-Follow qui entre dans un groupe parallèle (son enchaînement y est ignoré, R7) ou qui en sort.
+  - **Fichiers** : `ICueType::acceptsMediaFile(path)` (faux par défaut) et `assignMediaFile(cue, path)`, avec `CueTypeRegistry::typeForFile`. Aucun type intégré n'accepte de fichier : tout dépôt de fichiers est refusé avec un message en français, jusqu'aux types Audio et Vidéo de la phase 3. **La signature pourra évoluer en phase 3** pour sonder le contenu du fichier et pas seulement son nom (un `.mp4` peut ne contenir que de l'audio). `FileDropLayout` (cues indépendantes, groupe séquentiel, groupe parallèle) est prêt et testé avec un type défini dans le test. La boîte de choix sera affichée en phase 3, quand elle aura une action réelle.
 - **Filtre** (étape 7) : `CueFilterProxy` (`QSortFilterProxyModel` récursif) entre le modèle et la vue. Il n'agit que sur l'affichage. La tête de lecture reste celle du moteur : après un GO, la sélection suit la tête de lecture sans la lui renvoyer, et elle est vidée si la cue suivante est masquée.
 
 ---
@@ -518,7 +532,7 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
 - `CompositeCommand` : suite de commandes, défaite en cas d'échec d'une étape.
 - `MoveCuesCommand` : déplacement de plusieurs cues avant une cue repère, positions calculées à l'application.
 - `InsertFragmentCommand` (coller, dupliquer) et `RenumberCuesCommand` (unicité vérifiée avant toute modification, deux passes).
-- Fabriques `edit::paste/duplicate/group/ungroup/move/renumber/colorMany/enabledMany`. Elles renvoient la commande, les cues à sélectionner et des remarques pour l'opérateur.
+- Fabriques `edit::paste/duplicate/group/ungroup/move/renumber/colorMany/enabledMany/createFromFiles`. Elles renvoient la commande, les cues à sélectionner et des remarques pour l'opérateur.
 - **Fragment** (`model/Fragment.h`, sérialisé par `cueba_project`) : sous-arbres de cues au format `cueba-libre-cues` v1, avec la même écriture des cues que le projet.
 - **Collage** : nouveaux UUID ; cibles internes remappées ; cibles externes absentes du projet retirées et signalées ; numéro déjà pris remplacé par le prochain numéro entier libre (`nextFreeNumber`).
 - **Regrouper** : le groupe prend la place de la première cue dans l'ordre d'affichage. **Dissocier** : les enfants prennent la place du groupe.
