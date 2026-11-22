@@ -4,7 +4,7 @@ Framework : **Qt Test**, lancé par `ctest`. Les tests d'interface s'exécutent 
 
 ## Tests automatisés
 
-Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **16/16 réussis** en Debug (après les compléments de l'étape 10) (0 avertissement `-Wall -Wextra -Wpedantic`). La dernière passe en Release et sous AddressSanitizer + UBSan date de l'étape 9 (14 exécutables) : elle sera refaite à l'étape 11.
+Dernière exécution complète : **2026-11-22** (fin de phase 2), Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **16/16 réussis** en Debug, en Release et sous AddressSanitizer + UBSan. Chaque configuration a été entièrement recompilée : 0 avertissement `-Wall -Wextra -Wpedantic`, aucune erreur de sanitizer, aucune fuite.
 
 | Exécutable | Cas de test (lignes de données incluses) | Couvre (critères de la ROADMAP) |
 |---|---|---|
@@ -18,21 +18,25 @@ Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12
 | `tst_scheduler` | 4 | Ordre des tâches, annulation |
 | `tst_media_api` | 2 | Chaque en-tête compile seul ; interfaces abstraites ; `Subscription` |
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
-| `tst_engine` | 40 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur, Auto-Continue / Auto-Follow (règles R1 à R9), PANIC et Tout arrêter globaux (A9, D1 à D8) |
+| `tst_engine` | 41 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur, Auto-Continue / Auto-Follow (règles R1 à R9, dont une cue en erreur qui n'enchaîne pas), PANIC et Tout arrêter globaux (A9, D1 à D8) |
 | `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
-| `tst_mainwindow` | 43 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cibles Démarrer et Arrêter conservées après déplacement), raccourcis enregistrés appliqués (GO sur Entrée hors saisie, PANIC sur F11 partout) ou remplacés par les valeurs par défaut s'ils sont invalides, chaque entrée du catalogue portée par une action, préférences appliquées tout ou rien et relues, Monter / Descendre / Entrer / Sortir sur la sélection, mot de passe changé seulement avec l'actuel et indicateur, F12 saisi dans la boîte sans déclencher PANIC, écriture des préférences impossible (dossier en lecture seule, dossier impossible à créer, écriture interrompue par `RLIMIT_FSIZE`) sans aucun changement en mémoire, mot de passe / empreinte / sel absents du journal, Ctrl+Z/X/C/V dans un champ de saisie limités au texte, raccourcis de liste sans effet dans quatre champs, PANIC toujours actif (K18, touches envoyées par la fenêtre comme un vrai clavier), **mesures** à 5 000 cues |
+| `tst_mainwindow` | 47 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cibles Démarrer et Arrêter conservées après déplacement), raccourcis enregistrés appliqués (GO sur Entrée hors saisie, PANIC sur F11 partout) ou remplacés par les valeurs par défaut s'ils sont invalides, chaque entrée du catalogue portée par une action, préférences appliquées tout ou rien et relues, Monter / Descendre / Entrer / Sortir sur la sélection, mot de passe changé seulement avec l'actuel et indicateur, F12 saisi dans la boîte sans déclencher PANIC, écriture des préférences impossible (dossier en lecture seule, dossier impossible à créer, écriture interrompue par `RLIMIT_FSIZE`) sans aucun changement en mémoire, mot de passe / empreinte / sel absents du journal, Ctrl+Z/X/C/V dans un champ de saisie limités au texte, raccourcis de liste sans effet dans quatre champs, PANIC toujours actif (K18, touches envoyées par la fenêtre comme un vrai clavier), états pré-attente / post-attente, Tout arrêter et Précédente / Suivante en Spectacle, **mesures** à 5 000 cues (modification, filtre, dépôt, Monter / Descendre, inspecteur) |
 | `tst_shortcuts` | 5 | Catalogue des raccourcis : identifiants uniques, valeurs par défaut sans conflit, lecture et enregistrement des écarts (identifiant inconnu conservé), conflits (y compris préfixe), règles de la portée « partout », raccourcis obligatoires, séquence illisible (L2) |
 | `tst_preferencesdialog` | 3 | Boîte Préférences : champs remplis depuis les préférences, vraie saisie d'une touche, conflit qui désactive Valider, « Par défaut », « Aucun », « Tout rétablir », touches secondaires gardées, mot de passe (confirmation, actuel, retrait), refus qui laisse la boîte ouverte (L2, H4) |
 | `tst_inspector` | 7 | Sections Général, Minutage et enchaînement, Notes et section du type ; modifications par la couche de commandes, annuler/rétablir, numéro en double refusé, lecture seule en Spectacle et pour un type inconnu, saisie en attente validée avant le Spectacle, règle d'enchaînement après un déplacement et un passage séquentiel ↔ parallèle |
 
-### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
+### Mesures (2026-11-22, fin de phase 2, Linux Mint 22, machine non chargée)
 | Mesure | Debug | Release | Seuil du test |
 |---|---|---|---|
-| Pré-attente de 20 ms sur l'horloge réelle, écart maximal sur 100 essais (D5) | ≈ 80 µs | — | < 5 ms |
-| Copie immuable d'un projet de 5 000 cues (médiane / max sur 30) | 3,0 / 5,0 ms | 0,7 / 2,1 ms | médiane < 200 ms |
-| Modification d'une cue jusqu'à la liste reconstruite, 5 000 cues (médiane / max sur 20) | 35 / 38 ms | 7,7 / 9,3 ms | médiane < 500 ms |
-| Dépôt (déplacement) jusqu'à la liste reconstruite, 5 000 cues (médiane / max sur 20) | 41 / 46 ms | 7,2 / 10,7 ms | médiane < 500 ms |
-| Attente de 60 ms dans le thread moteur, fin reçue par le thread de l'interface | 60,5 ms | 60,4 ms | < 80 ms |
+| Pré-attente de 20 ms sur l'horloge réelle, écart maximal sur 100 essais (D5) | ≈ 80 µs | 74 µs | < 5 ms |
+| Copie immuable d'un projet de 5 000 cues (médiane / max sur 30) | 2,8 / 4,5 ms | 0,7 / 1,7 ms | médiane < 200 ms |
+| Modification d'une cue jusqu'à la liste reconstruite, 5 000 cues (médiane / max sur 20) | 40 / 42 ms | 8,9 / 9,6 ms | médiane < 500 ms (critère M2 : < 50 ms en Release) |
+| Dépôt (déplacement) jusqu'à la liste reconstruite, 5 000 cues (médiane / max sur 20) | 43 / 43 ms | 7,5 / 7,8 ms | médiane < 500 ms |
+| Filtre (recherche) sur 5 000 cues (médiane / max sur 10) | 8,8 / 13,2 ms | 4,2 / 4,4 ms | médiane < 500 ms (critère M2 : < 50 ms en Release) |
+| Monter / Descendre au clavier, 5 000 cues, jusqu'à la liste reconstruite (médiane / max sur 20) | 40 / 42 ms | 7,1 / 8,2 ms | médiane < 500 ms |
+| Inspecteur, 5 000 cues : changement de sélection (inspecteur rempli) (médiane / max sur 20) | 0,1 / 0,3 ms | 0,03 / 0,14 ms | médiane < 500 ms |
+| Inspecteur, 5 000 cues : modification du nom jusqu'à la liste reconstruite (médiane / max sur 20) | 40 / 42 ms | 9,4 / 9,9 ms | médiane < 500 ms |
+| Attente de 60 ms dans le thread moteur, fin reçue par le thread de l'interface | 60,5 ms | 60,5 ms | < 80 ms |
 
 Les seuils sont volontairement larges : ils détectent une régression grossière, pas une performance fine.
 
@@ -131,7 +135,7 @@ Les tests automatiques passent sur la plateforme offscreen ; le vrai clavier et 
 8. Mot de passe : onglet Mode Spectacle, définir « essai » (deux saisies). L'indicateur « Mot de passe Spectacle actif » apparaît en bas à droite, lisible. Passer en Spectacle : le bandeau mentionne la sortie protégée et le menu indique « (mot de passe) ».
 9. Revenir en Édition avec « essai ». Mode › Mot de passe du Mode Spectacle… ouvre l'onglet Mode Spectacle. Saisir un mauvais mot de passe actuel et un nouveau : refus, la boîte reste ouverte, rien ne change. Puis le bon et « Retirer le mot de passe » : l'indicateur disparaît.
 10. En Mode Spectacle : Édition › Préférences… est grisé.
-Résultat : à exécuter par l'utilisateur.
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11, clavier AZERTY). Couvre L2.
 
 ## Procédures de secours
 

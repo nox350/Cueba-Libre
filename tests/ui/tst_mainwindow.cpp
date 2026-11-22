@@ -1572,6 +1572,52 @@ private slots:
         QTRY_COMPARE(state(memo2), QStringLiteral("Terminée"));
     }
 
+    void preAndPostWaitStatesAreShown()
+    {
+        // I3 (suite) : pré-attente et post-attente se distinguent de « En cours ». La post-attente
+        // n'existe qu'avant une continuation (R5) : la cue est en Auto-Follow vers un Mémo.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId wait = cueByNumber(w, "1")->id();
+        QVERIFY(w.dispatcher().execute(edit::continueMode(w.dispatcher().project(), wait, ContinueMode::AutoFollow).value()).ok());
+        setWaitDuration(w, wait, QStringLiteral("0.4"));
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(wait, CueTreeModel::PreWait), QStringLiteral("0.4")));
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(wait, CueTreeModel::PostWait), QStringLiteral("0.4")));
+        auto state = [&] { return w.cueModel()->indexOf(wait, CueTreeModel::State).data().toString(); };
+        w.selectCue(wait);
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(state(), QStringLiteral("Pré-attente"));
+        QTRY_COMPARE(state(), QStringLiteral("En cours"));
+        QTRY_COMPARE(state(), QStringLiteral("Post-attente"));
+        QTRY_COMPARE(state(), QStringLiteral("Terminée"));
+    }
+
+    void showModeKeepsStopAllAndNavigation()
+    {
+        // H2 (suite) : en Spectacle, Tout arrêter et Cue précédente / suivante restent actifs.
+        MainWindow w;
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(w.createCue(cuetype::Wait).ok());
+        const std::vector<CueId> ids = rootCues(w);
+        setWaitDuration(w, ids[0], QStringLiteral("30"));
+        w.selectCue(ids[0]);
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().state(ids[0]), CueRunState::Running);
+        w.enterShowMode();
+        w.selectCue(ids[1]);
+        QVERIFY(action(w, "actionNext")->isEnabled());
+        action(w, "actionNext")->trigger();
+        QCOMPARE(w.currentCue(), ids[2]);
+        QVERIFY(action(w, "actionPrevious")->isEnabled());
+        action(w, "actionPrevious")->trigger();
+        QCOMPARE(w.currentCue(), ids[1]);
+        QVERIFY(action(w, "actionStopAll")->isEnabled());
+        action(w, "actionStopAll")->trigger();
+        QTRY_COMPARE(w.engine().state(ids[0]), CueRunState::Idle);
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+    }
+
     void panelLayoutIsRestored()
     {
         // L3 : la disposition des panneaux est enregistrée à la fermeture et restaurée.
@@ -1782,6 +1828,63 @@ private slots:
         qInfo("Dépôt dans un projet de 5 000 cues (liste reconstruite) : médiane %lld µs, max %lld µs",
               static_cast<long long>(us[us.size() / 2]), static_cast<long long>(us.back()));
         QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par dépôt");
+    }
+
+    // Mesure : Monter / Descendre (commande clavier) d'un groupe de 10 cues, 5 000 cues.
+    void moveCommandCostWith5000Cues()
+    {
+        MainWindow w;
+        QVERIFY(w.dispatcher().replaceProject(test::makeLargeProject(w.dispatcher().project().typesPtr())).ok());
+        const CueId moved = rootCues(w)[250];
+        w.selectCue(moved);
+        std::vector<qint64> us;
+        for (int i = 0; i < 20; ++i) {
+            QElapsedTimer t;
+            t.start();
+            QVERIFY(w.moveSelection(i % 2 == 0).ok());
+            us.push_back(t.nsecsElapsed() / 1000);
+        }
+        QCOMPARE(rootCues(w)[250], moved); // monté puis descendu dix fois
+        QCOMPARE(w.currentCue(), moved);
+        std::sort(us.begin(), us.end());
+        qInfo("Monter / Descendre dans un projet de 5 000 cues : médiane %lld µs, max %lld µs",
+              static_cast<long long>(us[us.size() / 2]), static_cast<long long>(us.back()));
+        QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par déplacement");
+    }
+
+    // Mesure : inspecteur à 5 000 cues. Changement de sélection (l'inspecteur se remplit), puis
+    // modification du nom depuis l'inspecteur jusqu'à la liste reconstruite.
+    void inspectorCostWith5000Cues()
+    {
+        MainWindow w;
+        QVERIFY(w.dispatcher().replaceProject(test::makeLargeProject(w.dispatcher().project().typesPtr())).ok());
+        const auto& roots = rootCues(w);
+        const CueId a = w.dispatcher().project().findCue(roots[10])->children()[1];
+        const CueId b = w.dispatcher().project().findCue(roots[400])->children()[1];
+        std::vector<qint64> select, edit;
+        auto* name = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"));
+        QVERIFY(name);
+        for (int i = 0; i < 20; ++i) {
+            const CueId cue = i % 2 ? a : b;
+            QElapsedTimer t;
+            t.start();
+            w.selectCue(cue);
+            select.push_back(t.nsecsElapsed() / 1000);
+            QCOMPARE(w.inspector()->cue(), cue);
+            t.restart();
+            name->setText(QStringLiteral("Inspecteur %1").arg(i));
+            name->setModified(true);
+            emit name->editingFinished();
+            edit.push_back(t.nsecsElapsed() / 1000);
+            QCOMPARE(w.dispatcher().project().findCue(cue)->name, QStringLiteral("Inspecteur %1").arg(i));
+        }
+        std::sort(select.begin(), select.end());
+        std::sort(edit.begin(), edit.end());
+        qInfo("Inspecteur, 5 000 cues : sélection médiane %lld µs (max %lld), modification médiane %lld µs (max %lld)",
+              static_cast<long long>(select[select.size() / 2]), static_cast<long long>(select.back()),
+              static_cast<long long>(edit[edit.size() / 2]), static_cast<long long>(edit.back()));
+        QVERIFY2(select[select.size() / 2] < 500000, "plus de 500 ms pour remplir l'inspecteur");
+        QVERIFY2(edit[edit.size() / 2] < 500000, "plus de 500 ms par modification depuis l'inspecteur");
     }
 };
 

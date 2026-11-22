@@ -752,6 +752,36 @@ private slots:
         QCOMPARE(b.count(EngineEvent::Type::Started, three), 1);
     }
 
+    void failedCueDoesNotContinue()
+    {
+        // R4 (cas de l'erreur) : une cue en erreur ne déclenche pas sa continuation, en
+        // Auto-Continue comme en Auto-Follow. À distinguer de R1 : quand c'est la sœur SUIVANTE
+        // qui est invalide, la chaîne de la cue précédente la saute et continue.
+        for (ContinueMode mode : {ContinueMode::AutoContinue, ContinueMode::AutoFollow}) {
+            Bench b;
+            const CueId broken = b.add(cuetype::Stop, "1", b.root(), [&](Cue& c) {
+                c.targets = {CueId::generate()}; // cible absente du projet
+                c.continueMode = mode;
+            });
+            const CueId after = b.add(cuetype::Memo, "2", b.root());
+            b.startEngine();
+            b.engine->start(broken);
+            b.advance(std::chrono::milliseconds(100));
+            QCOMPARE(b.count(EngineEvent::Type::Error, broken), 1);
+            QCOMPARE(b.count(EngineEvent::Type::Started, after), 0);
+            QCOMPARE(b.engine->activeCount(), size_t(0));
+        }
+        // R1 : sœur suivante invalide sautée, la chaîne continue.
+        Bench b;
+        const CueId one = b.chained("1", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        const CueId broken = b.add(cuetype::Stop, "2", b.root(), [](Cue& c) { c.targets = {CueId::generate()}; });
+        const CueId three = b.add(cuetype::Memo, "3", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        QCOMPARE(b.count(EngineEvent::Type::Error, broken), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Started, three), 1);
+    }
+
     void goSkipsTheChain()
     {
         // R8 : la tête de lecture passe après les cues que la chaîne va déclencher.

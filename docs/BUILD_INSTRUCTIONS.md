@@ -10,7 +10,7 @@ Plateforme de développement : Linux Mint 22 (x86_64). Windows et macOS : **non 
 2. **Qt 6.12 LTS** via l'installateur officiel (https://www.qt.io/download-qt-installer-oss), composant « Desktop gcc 64-bit ». Chemin habituel : `~/Qt/6.12.<x>/gcc_64`.
 3. GCC ≥ 13 (C++20) et CMake ≥ 3.22. Configuration vérifiée avec CMake 3.28.3 et Qt 6.12.0.
 
-Vérifié le 2026-11-22 sur Linux Mint 22 : configuration, compilation sans avertissement (`-Wall -Wextra -Wpedantic`) en Debug et en Release, `ctest` à 100 % (11 exécutables).
+Vérifié le 2026-11-22 (fin de phase 2) sur Linux Mint 22 : configuration, compilation complète sans avertissement (`-Wall -Wextra -Wpedantic`) en Debug, en Release et sous ASan/UBSan, `ctest` à 100 % (16 exécutables) dans les trois configurations.
 
 ## Configurer, compiler, tester
 ```
@@ -21,3 +21,20 @@ ctest --test-dir build --output-on-failure
 Lancer l'application : `./build/src/app/cueba-libre`
 
 Remplacez `<x>` par le numéro de correctif installé. Aucun chemin n'est codé en dur dans le projet.
+
+## Release et sanitizers
+```
+# Release (mesures de performance)
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+cmake --build build-release
+ctest --test-dir build-release --output-on-failure
+
+# AddressSanitizer + UndefinedBehaviorSanitizer
+cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+      -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+      -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+cmake --build build-asan
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+      ctest --test-dir build-asan --output-on-failure
+```
+Les mesures affichées par les tests (`ctest -V`) ne sont significatives qu'en Release.

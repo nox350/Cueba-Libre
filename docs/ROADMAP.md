@@ -6,7 +6,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
-| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **En cours** : étapes 0 à 10 faites (P2-5 réussie le 2026-11-22 ; P2-6 à exécuter) ; reste l'étape 11 (fin de phase) |
+| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée** le 2026-11-22, en attente de votre validation : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf K3 (partiel), voir « Reste incomplet » |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
@@ -71,48 +71,60 @@ Mode Édition, Mode Spectacle (fusionné avec l'ancien « Mode Live »), interfa
 
 ### Critères d'acceptation (chacun associé à un test ou une procédure)
 
-Seuls les critères du glisser-déposer sont cochés pour l'instant. Les autres seront vérifiés et cochés à l'étape 11 (fin de phase).
+Vérifiés le 2026-11-22 (Linux Mint 22, X11). Un critère n'est coché que s'il est prouvé par un test automatique ou par une procédure manuelle réussie par l'utilisateur.
 
 **Moteur**
-- [ ] F1. Les règles R1 à R9 sont respectées sur horloge injectée, avec les instants exacts.
-- [ ] F2. Les tests du moteur de la phase 1 passent sans modification.
-- [ ] F3. STOP pendant une post-attente annule la continuation.
-- [ ] F4. PANIC arrête tout, et plus aucune échéance ne reste programmée.
+- [x] F1. *(`tst_engine` : `autoContinueStartsNextFromActionStart`, `autoFollowStartsNextAfterEndPlusPostWait`, `mixedChainExactTimes`, `stopCancelsContinuation`, `failedCueDoesNotContinue`, `chainSkipsDisabledCue`, `goSkipsTheChain`, `startCueTriggerFollowsContinuation`, `continuationCyclesAreBounded`, `sequentialGroupWithAutoContinueChild`, `parallelGroupIgnoresChildContinuation`)* Les règles R1 à R9 sont respectées sur horloge injectée, avec les instants exacts. Le cas « cue en erreur » de R4 a été ajouté à l'étape 11.
+- [x] F2. *(`git diff 70c8644..HEAD -- tests/engine/` : uniquement des ajouts, aucune ligne de test de phase 1 modifiée ni retirée)* Les tests du moteur de la phase 1 passent sans modification.
+- [x] F3. *(`tst_engine::stopCancelsContinuation`)* STOP pendant une post-attente annule la continuation.
+- [x] F4. *(`tst_engine::panicStopsEverythingAndClearsSchedule`)* PANIC arrête tout, et plus aucune échéance ne reste programmée.
 
 **Commandes**
-- [ ] G1. Chaque nouvelle commande fait apply puis revert avec un JSON identique.
-- [ ] G2. Coller génère de nouveaux UUID et remappe les cibles internes ; les cibles externes cassées sont signalées.
-- [ ] G3. La renumérotation avec permutation passe, et l'unicité est vérifiée avant toute modification.
+- [x] G1. *(`tst_listcommands::everyListEditRoundTrips`, `tst_commands`)* Chaque nouvelle commande fait apply puis revert avec un JSON identique.
+- [x] G2. *(`tst_listcommands`, P2-3 étape 2)* Coller génère de nouveaux UUID et remappe les cibles internes ; les cibles externes cassées sont signalées.
+- [x] G3. *(`tst_listcommands`)* La renumérotation avec permutation passe, et l'unicité est vérifiée avant toute modification.
 
 **Modes**
-- [ ] H1. En Spectacle, chaque voie d'édition est refusée et le projet reste identique octet pour octet. Voies testées : menus, raccourcis, menu contextuel, édition directe, inspecteur, coller, dépôt.
-- [ ] H2. GO, STOP, Tout arrêter, PANIC et Précédente/Suivante restent actifs en Spectacle.
-- [ ] H3. Le changement de mode n'arrête aucune cue.
-- [ ] H4. Le mot de passe facultatif est vérifié et n'est jamais stocké en clair.
-- [ ] H5. Le Mode Spectacle est visuellement distinct : bandeau, cadre, titre (procédure manuelle).
+- [x] H1. *(`tst_mainwindow::showModeLocksEveryEditingPath`, `tst_inspector::showModeIsReadOnlyAndLocked`, `preferencesAreAppliedAndSaved` ; P2-1)* En Spectacle, chaque voie d'édition est refusée et le projet reste identique octet pour octet. Voies testées : menus, raccourcis, menu contextuel, édition directe, inspecteur, coller, dépôt ; et depuis l'étape 10, Monter / Descendre et Préférences.
+- [x] H2. *(`tst_mainwindow::operationsStayActiveInShowMode`, `showModeKeepsStopAllAndNavigation` ; P2-1 étape 4)* GO, STOP, Tout arrêter, PANIC et Précédente/Suivante restent actifs en Spectacle.
+- [x] H3. *(`tst_mainwindow::operationsStayActiveInShowMode` ; P2-1 étape 2)* Le changement de mode n'arrête aucune cue.
+- [x] H4. *(`tst_settings`, `tst_mainwindow::showPasswordProtectsLeaving`, `passwordChangeRequiresCurrentAndIsIndicated`, `passwordNeverReachesTheLog` ; P2-1 étape 6, P2-6)* Le mot de passe facultatif est vérifié et n'est jamais stocké en clair (ni écrit dans le journal).
+- [x] H5. *(P2-1 réussie)* Le Mode Spectacle est visuellement distinct : bandeau, cadre, titre.
 
 **Interface**
-- [ ] I1. Maj+Échap et F12 agissent même dans un champ de saisie ; Espace et Échap n'y agissent pas.
-- [ ] I2. Chaque bouton et chaque élément de menu, y compris le menu contextuel, a une action réelle.
-- [ ] I3. Les états prochaine, en cours, pré-attente, post-attente, terminée et échec sont distingués.
-- [ ] I4. Recherche, filtre par type, couleurs, regrouper/dissocier, renuméroter, copier/coller/dupliquer fonctionnent et s'annulent.
-- [ ] I5. L'inspecteur modifie chaque propriété pertinente par des commandes annulables.
+- [x] I1. *(`tst_mainwindow::globalStopAndPanicWorkEverywhere`, `spaceGoesOnlyOutsideTextFields`, `listShortcutsDoNothingInTextFields` ; P1-2, P2-6)* Maj+Échap et F12 agissent même dans un champ de saisie ; Espace et Échap n'y agissent pas.
+- [x] I2. *(`tst_mainwindow::everyMenuActionHasARealAction`, `controlPanelButtonsCarryRealActions` ; P2-2, P2-3)* Chaque bouton et chaque élément de menu, y compris le menu contextuel, a une action réelle.
+- [x] I3. *(`tst_mainwindow::outcomesAndPlayheadAreShown`, `preAndPostWaitStatesAreShown` ; P2-2)* Les états prochaine, en cours, pré-attente, post-attente, terminée et échec sont distingués. La pré-attente et la post-attente ont été ajoutées au test à l'étape 11.
+- [x] I4. *(`tst_mainwindow`, `tst_listcommands` ; P2-3)* Recherche, filtre par type, couleurs, regrouper/dissocier, renuméroter, copier/coller/dupliquer fonctionnent, et les modifications s'annulent. La recherche et le filtre ne modifient pas le projet : ils n'ont rien à annuler.
+- [x] I5. *(`tst_inspector` ; P2-4)* L'inspecteur modifie chaque propriété pertinente par des commandes annulables.
 
 **Glisser-déposer**
 - [x] K1. *(`tst_mainwindow`, `tst_inspector`, `tst_listcommands` ; P2-5 réussie)* Réordonner, entrer dans un groupe, sortir, dupliquer : une étape d'annulation par dépôt, y compris avec un filtre actif.
 - [x] K2. *(`tst_mainwindow`, `tst_listcommands` ; P2-5 étape 6)* Un dépôt de fichier média sans type compatible donne un message clair et ne crée aucune cue.
-- [ ] K3. Le dépôt de plusieurs fichiers propose 4 choix (testés avec un type de test). **Partiel** : les dispositions sont implémentées et testées dans la logique avec un type de test (`tst_listcommands`) ; la boîte de choix n'existe pas encore, elle n'aurait aucun usage avant le premier type média (phase 3).
-- [x] K4. *(`tst_mainwindow` ; P2-5 étape 9)* En Spectacle, le dépôt est refusé.
+- [ ] K3. Le dépôt de plusieurs fichiers propose 4 choix (testés avec un type de test). **Partiel, non coché** :
+  - les trois dispositions (cues indépendantes, groupe séquentiel, groupe parallèle) sont implémentées et testées dans la logique avec un type de test (`tst_listcommands::createFromFilesLayouts`) ;
+  - la boîte de choix n'existe pas, ni le quatrième choix (« ajouter au groupe existant ») ;
+  - sans type de cue qui lit un fichier, la boîte n'aurait aucun usage réel. **Reporté en phase 3**, avec le type Audio.
+- [x] K4. *(`tst_mainwindow::showModeLocksEveryEditingPath` ; P2-5 étape 9)* En Spectacle, le dépôt est refusé.
 
 **Préférences**
-- [ ] L1. Aller-retour du fichier ; version future et fichier corrompu sans écrasement.
-- [ ] L2. Raccourcis modifiables avec détection des conflits.
-- [ ] L3. Disposition des panneaux restaurée.
+- [x] L1. *(`tst_settings`, `tst_mainwindow::preferencesWriteFailureChangesNothing`)* Aller-retour du fichier ; version future et fichier corrompu sans écrasement.
+- [x] L2. *(`tst_shortcuts`, `tst_preferencesdialog`, `tst_mainwindow` ; P2-6 réussie)* Raccourcis modifiables avec détection des conflits.
+- [x] L3. *(`tst_mainwindow::panelLayoutIsRestored` ; P2-2 étape 4)* Disposition des panneaux restaurée.
 
 **Global**
-- [ ] M1. 0 avertissement, `ctest` à 100 % en Debug, en Release et sous ASan/UBSan.
-- [ ] M2. Modification ou filtre à 5 000 cues : médiane < 50 ms en Release.
-- [ ] M3. Documentation à jour et procédures P2 écrites.
+- [x] M1. *(2026-11-22 : compilation complète de chaque configuration, `ctest` 16/16 en Debug, en Release et sous ASan/UBSan, aucune erreur de sanitizer)* 0 avertissement, `ctest` à 100 % en Debug, en Release et sous ASan/UBSan.
+- [x] M2. *(mesures du 2026-11-22, Release, `TESTING.md`)* Modification ou filtre à 5 000 cues : médiane < 50 ms en Release. Mesuré : modification **8,9 ms**, filtre **4,2 ms**. Le seuil automatique des tests est plus large (500 ms) : il détecte les régressions grossières, la valeur fine est relevée à chaque fin de phase.
+- [x] M3. *(`FEATURES.md`, `TESTING.md`, `CHANGELOG.md`, `KNOWN_ISSUES.md`, `ARCHITECTURE.md`, `README.md`)* Documentation à jour et procédures P2-1 à P2-6 écrites et réussies.
+
+### Reste incomplet à la fin de la phase 2 (signalé, rien n'est retiré)
+- **K3** : boîte de choix pour un dépôt de plusieurs fichiers, et création de cues par dépôt de fichiers → phase 3, avec le type Audio.
+- **PAUSE ALL, RESUME ALL, RESTART** → phase 3, avec les médias.
+- **Listes de cues** : affichées, mais ni créées, ni renommées, ni supprimées dans l'interface (problème connu K9). Je propose la phase 7, avec le Cue Cart et les listes multiples : **à confirmer par vous**.
+- **Groupe séquentiel à avance manuelle** → phase 7, avec le Groupe manuel.
+- **Plusieurs dispositions nommées de l'espace de travail**, et interface de régie sur plusieurs écrans : seule la dernière disposition est restaurée.
+- **Mode Répétition** → phase 8.
+- **Windows et macOS** : ni compilés ni testés (problème connu K4) → phase 9.
 
 ## Phase 3 — Moteur audio et routage multi-périphériques
 Prototype de comparaison miniaudio/RtAudio (critères dans `ARCHITECTURE.md` §2.1), FFmpeg LGPL (si décision (a)), décodage, détection des périphériques, sorties multiples, matrice de routage, niveaux, fondus, boucles, pause/reprise, préchargement, Panic, mesure de dérive entre cartes.
