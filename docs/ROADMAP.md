@@ -7,7 +7,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée et validée** le 2026-11-22 : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf GD3 (partiel), voir « Reste incomplet » |
-| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étapes 0 à 5 faites (PipeWire natif ; cue Audio jouable) ; **point d'arrêt après l'étape 5 : procédure P5 réelle à exécuter par vous** |
+| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étapes 0 à 5 faites (PipeWire natif ; cue Audio jouable) ; point d'arrêt après l'étape 5 : procédure P3-1 (P5 réel) réussie, défauts corrigés ; **en attente de votre feu vert pour l'étape 6** |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
 | 6 | MIDI, OSC et Timecode | Non commencée |

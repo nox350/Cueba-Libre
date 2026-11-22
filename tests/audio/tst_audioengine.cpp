@@ -13,6 +13,15 @@ using namespace cueba::audio;
 
 namespace {
 
+StreamStatus makeStatus(StreamState state, const QString& error = {})
+{
+    StreamStatus st;
+    st.state = state;
+    st.error = error;
+    st.scheduling = QStringLiteral("test");
+    return st;
+}
+
 // Backend de test : sorties déclarées par le test, rendu piloté par le test (il joue le rôle du
 // thread temps réel). N'existe que dans les tests ; jamais présenté comme un périphérique.
 class TestBackend final : public IAudioBackend {
@@ -40,7 +49,7 @@ public:
         std::lock_guard l(mutex);
         ++opens;
         const int h = nextHandle++;
-        outputs[h] = {c, r, {StreamState::Running, {}, 0, 0, QStringLiteral("test")}};
+        outputs[h] = {c, r, makeStatus(StreamState::Running)};
         return h;
     }
     void closeOutput(int h) override
@@ -52,7 +61,7 @@ public:
     {
         std::lock_guard l(mutex);
         const auto it = outputs.find(h);
-        return it == outputs.end() ? StreamStatus{StreamState::Error, QStringLiteral("inconnu"), 0, 0, {}} : it->second.status;
+        return it == outputs.end() ? makeStatus(StreamState::Error, QStringLiteral("inconnu")) : it->second.status;
     }
     std::vector<DeviceEvent> takeDeviceEvents() override
     {
@@ -82,7 +91,7 @@ public:
         std::lock_guard l(mutex);
         for (auto& [h, o] : outputs)
             if (o.config.deviceId == deviceId)
-                o.status = {StreamState::Lost, QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(deviceId), 0, 0, {}};
+                o.status = makeStatus(StreamState::Lost);
         events.push_back({DeviceEvent::Type::Removed, deviceId, 0});
     }
     void comeBack(const QString& deviceId)
@@ -96,7 +105,7 @@ AudioDeviceInfo device(const char* id, int channels)
 {
     AudioDeviceInfo d;
     d.persistentId = QString::fromLatin1(id);
-    d.name = d.persistentId;
+    d.name = QStringLiteral("Nom lisible de %1").arg(d.persistentId); // différent de l'identifiant
     d.backend = QStringLiteral("test");
     d.maxOutputChannels = channels;
     d.connected = true;
@@ -296,10 +305,18 @@ private slots:
         auto p = std::move(r.engine->createInstance(spec)).value();
         QVERIFY(p->start(r.clock.now()).ok());
         QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
+        auto waiting = std::move(r.engine->createInstance(spec)).value(); // préparée, pas démarrée
+        QVERIFY(waiting->load().ok());
         const int opens = r.backend->opens.load();
         r.backend->lose(QStringLiteral("carte-a"));
         QTRY_COMPARE(p->snapshot().state, PlaybackState::Error);
-        QVERIFY(p->snapshot().error->message.contains(QStringLiteral("perdue")));
+        // P3-1 : l'instance en attente échoue aussi ; la démarrer renvoie la vraie cause.
+        QTRY_COMPARE(waiting->snapshot().state, PlaybackState::Error);
+        const auto refused = waiting->start(r.clock.now());
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().message, QStringLiteral("Sortie « Nom lisible de carte-a » perdue (débranchée ou retirée)."));
+        // Message en français avec le nom lisible de la sortie, jamais l'identifiant technique.
+        QCOMPARE(p->snapshot().error->message, QStringLiteral("Sortie « Nom lisible de carte-a » perdue (débranchée ou retirée)."));
         QVERIFY(!r.engine->createInstance(r.spec(m_tone)).ok()); // sortie perdue : refus clair
         // Retour : flux rouvert avec un mixeur neuf, silencieux ; l'ancienne cue reste arrêtée.
         r.backend->comeBack(QStringLiteral("carte-a"));

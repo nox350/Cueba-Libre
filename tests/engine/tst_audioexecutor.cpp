@@ -185,6 +185,25 @@ private slots:
         r.engine->setPlayhead(b); // déjà prête
         QCOMPARE(r.audio->played.size(), size_t(2));
 
+        // P3-1 : l'instance préparée est passée en échec pendant l'attente (sortie débranchée) :
+        // le GO ne la réutilise pas, il en crée une neuve qui joue.
+        Rig f;
+        const CueId y = f.audioCue("1");
+        f.build();
+        f.engine->setPlayhead(y);
+        QCOMPARE(f.audio->played.size(), size_t(1));
+        f.audio->played[0]->state = PlaybackState::Error;
+        f.audio->played[0]->error = Error{ErrorCode::IoError, QStringLiteral("Sortie « razer » perdue (débranchée ou retirée).")};
+        f.engine->setPlayhead(y); // la préparation la remplace aussi
+        QCOMPARE(f.audio->played.size(), size_t(2));
+        QVERIFY(f.audio->played[0]->destroyed);
+        f.audio->played[1]->state = PlaybackState::Error;
+        QVERIFY(f.engine->go().ok());
+        QCOMPARE(f.count(EngineEvent::Type::Error, y), 0);
+        QCOMPARE(f.engine->state(y), CueRunState::Running);
+        QCOMPARE(f.audio->played[2]->starts, 1);
+        QVERIFY(f.audio->played[1]->destroyed);
+
         // Paramètres changés après la préparation : l'instance périmée est abandonnée.
         Rig s;
         const CueId x = s.audioCue("1");

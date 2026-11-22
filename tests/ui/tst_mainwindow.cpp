@@ -1,3 +1,4 @@
+#include "ControlPanel.h"
 #include "CueTreeModel.h"
 #include "Inspector.h"
 #include "MainWindow.h"
@@ -21,6 +22,7 @@
 #include <QLoggingCategory>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QPointer>
 #include <QStandardPaths>
@@ -800,6 +802,61 @@ private slots:
         audio->played[0]->state = PlaybackState::Ended;
         QTRY_COMPARE(w.engine().state(cue), CueRunState::Idle);
         QTRY_COMPARE(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString(), QStringLiteral("Terminée"));
+    }
+
+    void pendingInspectorEditIsCommittedBeforeGo()
+    {
+        // P3-1 : « Lectures » réglé à ∞ au clavier, puis clic sur le bouton GO (qui ne prend pas
+        // le focus) : la saisie en cours est validée avant le GO, la cue joue en boucle infinie.
+        auto audio = std::make_shared<test::FakeAudio>();
+        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), cue, QStringLiteral("Fichier"),
+                                                   [](AudioParams& a) { a.file = QStringLiteral("/media/boucle.wav"); })
+                                           .value())
+                    .ok());
+        auto* loops = w.inspector()->findChild<QSpinBox*>(QStringLiteral("inspectorAudioLoops"));
+        QVERIFY(loops);
+        loops->setFocus();
+        QTRY_VERIFY(loops->hasFocus());
+        loops->selectAll();
+        QTest::keyClick(loops, Qt::Key_0);
+        QCOMPARE(loops->value(), 0);
+        QCOMPARE(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->loop.count, 1); // pas encore validée
+        auto* go = w.findChild<QToolButton*>(QStringLiteral("goButton"));
+        QTest::mouseClick(go, Qt::LeftButton);
+        w.engine().sync();
+        QCOMPARE(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->loop.count, 0);
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
+        QCOMPARE(audio->played.back()->spec.loop.count, 0);
+        QCOMPARE(audio->played.back()->starts, 1);
+    }
+
+    void lastErrorStaysOnOneLine()
+    {
+        // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
+        // seule ligne, tronquée par « … » ; le texte complet est dans l'infobulle.
+        MainWindow w;
+        w.resize(900, 600);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        auto* panel = w.findChild<ControlPanel*>();
+        auto* label = w.findChild<QLabel*>(QStringLiteral("lastErrorLabel"));
+        QVERIFY(panel && label);
+        const QString longMessage = QStringLiteral("Sortie « Razer BlackShark V2 X USB Stéréo analogique » perdue "
+                                                   "(débranchée ou retirée). ")
+                                        .repeated(4);
+        panel->setLastError(longMessage);
+        QVERIFY(!label->wordWrap());
+        QVERIFY(label->text().endsWith(QChar(0x2026))); // « … »
+        QCOMPARE(label->toolTip(), QStringLiteral("Dernière erreur : ") + longMessage);
+        QVERIFY(label->fontMetrics().horizontalAdvance(label->text()) <= label->width());
+        QVERIFY(label->height() < 2 * label->fontMetrics().height());
+        panel->setLastError({});
+        QVERIFY(label->text().isEmpty());
     }
 
     void audioWithoutEngineFailsClearly()

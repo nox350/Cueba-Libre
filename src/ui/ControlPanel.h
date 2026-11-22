@@ -27,10 +27,15 @@ public:
     void setRunningCount(int count);
     void setLastError(const QString& message); // vide : aucune
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
+    void updateErrorText();
     QLabel* m_next = nullptr;
     QLabel* m_running = nullptr;
     QLabel* m_error = nullptr;
+    QString m_errorText; // texte complet (l'étiquette en montre une ligne, l'infobulle tout)
 };
 
 } // namespace cueba::ui

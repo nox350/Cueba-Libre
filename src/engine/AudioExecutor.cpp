@@ -125,7 +125,7 @@ void AudioExecutor::prepare(const Cue& cue, const Project&) const
     if (!m_audio || !params || params->file.isEmpty())
         return;
     for (const Prepared& p : m_prepared)
-        if (p.cue == cue.id() && p.params == *params)
+        if (p.cue == cue.id() && p.params == *params && p.instance->snapshot().state == PlaybackState::Ready)
             return; // déjà prête
     std::erase_if(m_prepared, [&](const Prepared& p) { return p.cue == cue.id(); });
     auto created = m_audio->createInstance(audioSpecFor(cue, *params));
@@ -142,9 +142,11 @@ std::unique_ptr<IPlaybackInstance> AudioExecutor::takePrepared(const Cue& cue) c
     for (auto it = m_prepared.begin(); it != m_prepared.end(); ++it)
         if (it->cue == cue.id()) {
             std::unique_ptr<IPlaybackInstance> instance;
-            if (params && it->params == *params)
+            // Paramètres changés, ou instance qui n'est plus prête (sortie perdue pendant
+            // l'attente, P3-1) : elle est abandonnée, la cue en crée une neuve.
+            if (params && it->params == *params && it->instance->snapshot().state == PlaybackState::Ready)
                 instance = std::move(it->instance);
-            m_prepared.erase(it); // paramètres changés : l'instance périmée est abandonnée
+            m_prepared.erase(it);
             return instance;
         }
     return nullptr;

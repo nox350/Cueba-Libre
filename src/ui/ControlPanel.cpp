@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QResizeEvent>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -51,7 +52,10 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     m_error = new QLabel(this);
     m_error->setObjectName(QStringLiteral("lastErrorLabel"));
     m_error->setStyleSheet(QStringLiteral("color: #%1;").arg(theme::kFailure, 6, 16, QLatin1Char('0')));
-    m_error->setWordWrap(true);
+    // Une seule ligne, tronquée par « … » : un message long ne déborde jamais sur les boutons
+    // (constaté en P3-1). Le texte complet est dans l'infobulle et dans le journal.
+    m_error->setWordWrap(false);
+    m_error->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* info = new QHBoxLayout;
     info->addWidget(m_next, 2);
     info->addWidget(m_running, 1);
@@ -79,7 +83,20 @@ void ControlPanel::setRunningCount(int count)
 
 void ControlPanel::setLastError(const QString& message)
 {
-    m_error->setText(message.isEmpty() ? QString() : QStringLiteral("Dernière erreur : %1").arg(message));
+    m_errorText = message.isEmpty() ? QString() : QStringLiteral("Dernière erreur : %1").arg(message);
+    m_error->setToolTip(m_errorText);
+    updateErrorText();
+}
+
+void ControlPanel::updateErrorText()
+{
+    m_error->setText(m_error->fontMetrics().elidedText(m_errorText, Qt::ElideRight, std::max(m_error->width(), 40)));
+}
+
+void ControlPanel::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateErrorText();
 }
 
 } // namespace cueba::ui

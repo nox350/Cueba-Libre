@@ -3,6 +3,7 @@
 #include "SourceReader.h"
 #include "rt/Mixer.h"
 
+#include <QDebug>
 #include <QStringList>
 
 #include <atomic>
@@ -33,6 +34,7 @@ FadeCurve toCurve(FadeShape s)
 
 struct OutputDevice {
     QString id;
+    QString description; // nom lisible, relevé à l'ouverture (sinon l'identifiant)
     int channels = 2;
     // Mixeur courant. Remplacé (neuf) à chaque réouverture après une perte : aucune ancienne voix
     // ne peut repartir d'elle-même. Les instances gardent le mixeur sur lequel elles jouent.
@@ -196,6 +198,10 @@ struct AudioEngine::Impl {
         master.gain = dbToGain(masterDb);
         mixer->post(master); // personne d'autre ne connaît encore ce mixeur
         o.mixer = mixer;
+        o.description = o.id;
+        for (const AudioDeviceInfo& info : backend->devices())
+            if (info.persistentId == o.id && !info.name.isEmpty())
+                o.description = info.name;
         o.renderer.device = &o;
         o.renderer.clock = &clock;
         o.renderer.mixer = mixer.get();
@@ -275,8 +281,11 @@ struct AudioEngine::Impl {
         const auto lose = [&](OutputDevice& o) {
             o.lost = true;
             lostNow.emplace_back(&o, o.status.error.isEmpty()
-                                         ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(o.id)
+                                         ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(o.description)
                                          : o.status.error);
+            // Détail technique (identifiant du nœud, texte du système) : journal seulement.
+            qWarning().noquote() << "Sortie audio perdue :" << o.id
+                                 << (o.status.detail.isEmpty() ? QString() : QStringLiteral("— ") + o.status.detail);
         };
         {
             std::lock_guard lock(devicesMutex);
@@ -455,6 +464,10 @@ public:
         if (m_s->state == PlaybackState::Unloaded)
             if (auto r = load(); !r.ok())
                 return r;
+        if (m_s->state == PlaybackState::Error) {
+            std::lock_guard lock(m_s->errorMutex); // l'échec reçu pendant l'attente (sortie perdue…)
+            return m_s->error.value_or(Error{ErrorCode::IoError, QStringLiteral("Erreur de lecture audio.")});
+        }
         if (m_s->state != PlaybackState::Ready)
             return Error{ErrorCode::InvalidState, QStringLiteral("La lecture a déjà commencé.")};
         MixerCommand c;
@@ -646,7 +659,7 @@ Result<std::unique_ptr<IPlaybackInstance>> AudioEngine::createInstance(const Aud
         }
         OutputDevice& o = *d->outputs.at(first->devicePersistentId);
         if (o.lost)
-            return Error{ErrorCode::IoError, QStringLiteral("Sortie « %1 » absente ou perdue.").arg(o.id)};
+            return Error{ErrorCode::IoError, QStringLiteral("Sortie « %1 » absente ou perdue.").arg(o.description)};
         s->device = &o;
         s->mixer = o.mixer;
         s->outputFirst = first->firstChannel;

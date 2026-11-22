@@ -93,7 +93,8 @@ private slots:
         removeSink();
         QTRY_COMPARE_WITH_TIMEOUT(p->snapshot().state, PlaybackState::Error, 2000);
         qInfo("Perte signalée à la cue en %lld ms", static_cast<long long>(t.elapsed()));
-        QVERIFY(p->snapshot().error->message.contains(QStringLiteral("perdue")));
+        // Nom lisible (description du nœud), en français, sans le texte brut de PipeWire (P3-1).
+        QCOMPARE(p->snapshot().error->message, QStringLiteral("Sortie « Cueba-Test-Moteur » perdue (débranchée ou retirée)."));
 
         // Retour : rouverte (mixeur neuf) ; la cue ne repart pas ; une nouvelle cue joue.
         addSink();

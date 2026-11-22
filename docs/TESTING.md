@@ -255,7 +255,21 @@ Outils : `audio-probe` (miniaudio 0.11.26), `audio-probe-rtaudio` (RtAudio 6.0.1
    - la musique **ne passe pas** sur l'écran.
 4. Rebrancher la Razer. Attendu : l'ancienne cue reste en « Échec » et la musique ne reprend pas d'elle-même. Faire GO sur la même cue : la musique revient dans le casque.
 
-Résultat : à exécuter par l'utilisateur.
+Résultat (2026-11-22, Linux Mint 22, Razer BlackShark V2 X USB réelle, exécuté par l'utilisateur) : **réussi**.
+| Étape | Observé |
+|---|---|
+| 1 | Les 3 sorties réelles sont listées : « Family 17h/19h HD Audio Controller Stéréo numérique (IEC958) », « HDA NVidia Digital Stereo (HDMI 2) », « Razer BlackShark V2 X USB Stéréo analogique », chacune avec 2 canaux. Aucune erreur. |
+| 2 | Musique entendue dans la Razer ; État « En cours ». |
+| 3 | Débranchement : État « Échec », message de perte, aucun son ailleurs, aucun plantage. |
+| 4 | Rebranchement : pas de reprise automatique ; après GO, la musique revient et la cue repasse « En cours ». |
+
+Défauts relevés pendant l'essai, corrigés depuis, chacun avec un test qui le reproduit :
+- le message montrait l'identifiant technique du nœud et le texte brut de PipeWire (« target not found ») ; il affiche maintenant le nom lisible de la sortie, et le détail technique ne va plus qu'au journal (`tst_audioengine`, `tst_pipewire`) ;
+- « Dernière erreur » débordait sur les boutons ; le texte tient maintenant sur une ligne, coupé par « … », et le texte complet est dans l'infobulle (`tst_mainwindow::lastErrorStaysOnOneLine`) ;
+- journal, 22:20:56 : un GO juste après le rebranchement a échoué (« La lecture a déjà commencé »). L'instance préparée d'avance avait échoué avec la sortie, et elle était quand même réutilisée. Désormais, seule une instance encore prête est réutilisée ; une instance en échec renvoie sa vraie cause (`tst_audioexecutor::playheadPreloadsAndGoReusesIt`, `tst_audioengine::lostOutputStopsItsCuesAndComesBackEmpty`) ;
+- journal, 22:21:30 à 22:22:09 : la cue réglée à ∞ s'est arrêtée au bout de 38,2 s, la durée exacte de Wozzie.mp3. La valeur tapée dans « Lectures » ne se validait qu'en quittant le champ, et le bouton GO ne prend pas le focus. Désormais, GO, Redémarrer, Enregistrer et Enregistrer sous valident d'abord la saisie en cours de l'inspecteur (`tst_mainwindow::pendingInspectorEditIsCommittedBeforeGo`). Le décodeur, lui, boucle correctement (`tst_audiodecode::infiniteLoopOverWholeFile`, WAV et MP3).
+
+Non vérifié sur matériel après ces corrections : l'affichage du message corrigé et la boucle infinie entendue (à revérifier à la main, voir la réponse de Claude).
 
 ## Procédures de secours
 

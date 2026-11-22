@@ -36,6 +36,11 @@ public:
     }
     Result<void> start(ClockTime at) override
     {
+        // Comme le vrai moteur : seule une instance prête (ou non chargée) démarre.
+        if (m_p->state == PlaybackState::Error)
+            return m_p->error.value_or(Error{ErrorCode::IoError, QStringLiteral("échec")});
+        if (m_p->state != PlaybackState::Unloaded && m_p->state != PlaybackState::Ready)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La lecture a déjà commencé.")};
         ++m_p->starts;
         m_p->startedAt = at;
         m_p->state = PlaybackState::Running;

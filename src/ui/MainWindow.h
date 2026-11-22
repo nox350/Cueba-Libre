@@ -152,6 +152,7 @@ private:
     CueListId listAtView(const QModelIndex& index) const;
     bool confirmStopRunningCues(const QString& action);
 
+    void commitPendingEdit();
     void actNew();
     void actOpen();
     bool actSave();

@@ -219,6 +219,23 @@ private slots:
         QVERIFY(!inf.finished());
     }
 
+    void infiniteLoopOverWholeFile()
+    {
+        // Boucle infinie sur le fichier entier (sans fin de zone) : WAV et MP3. Constat de P3-1 :
+        // une cue réglée à l'infini s'est terminée au bout de la durée du fichier.
+        ToneSpec spec{file("whole.wav"), "wav", "pcm_s16le", 48000, 2, 4800, {440.0, 660.0}, 0.3};
+        QVERIFY(writeTones(spec).isEmpty());
+        for (const QString& path : {spec.path, dataFile("sine1k_44k1_stereo_0s5.mp3")}) {
+            SourceReader r;
+            QVERIFY(r.open(path, 48000).ok());
+            r.setRegion(MediaTime(0), std::nullopt, 0);
+            const auto all = readAll(r, 200000); // plus de 4 fois la durée du fichier
+            QVERIFY2(long(all.size() / 2) == 200000, qPrintable(QStringLiteral("%1 : %2 trames").arg(path).arg(all.size() / 2)));
+            QVERIFY2(!r.finished(), qPrintable(path));
+            QVERIFY(r.loopIndex() >= 3);
+        }
+    }
+
     void seekIsSampleExact()
     {
         ToneSpec spec{file("seek.wav"), "wav", "pcm_f32le", 48000, 1, 48000, {1234.0}, 0.5};

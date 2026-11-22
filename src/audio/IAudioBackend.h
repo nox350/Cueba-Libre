@@ -32,7 +32,8 @@ enum class StreamState { Starting, Running, Lost, Error };
 
 struct StreamStatus {
     StreamState state = StreamState::Starting;
-    QString error;          // message en français si Lost ou Error
+    QString error;          // message en français si Lost ou Error (nom lisible de la sortie)
+    QString detail;         // détail technique du système (anglais possible) : pour le journal seulement
     std::int64_t changedNs = 0; // instant (horloge monotone) du dernier changement d'état
     long dataThread = 0;    // identifiant noyau du thread temps réel (0 : pas encore de rappel)
     QString scheduling;     // ordonnancement réel de ce thread (« SCHED_RR 20 »…)

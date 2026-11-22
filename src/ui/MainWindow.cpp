@@ -985,6 +985,7 @@ void MainWindow::actOpen()
 
 bool MainWindow::actSave()
 {
+    commitPendingEdit();
     if (m_filePath.isEmpty())
         return actSaveAs();
     if (auto r = saveToFile(m_filePath); !r.ok()) {
@@ -997,6 +998,7 @@ bool MainWindow::actSave()
 
 bool MainWindow::actSaveAs()
 {
+    commitPendingEdit();
     const QString suggested = m_filePath.isEmpty() ? m_dispatcher->project().name() + QStringLiteral(".cueba") : m_filePath;
     QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer le projet sous"), suggested, kFileFilter);
     if (path.isEmpty())
@@ -1175,8 +1177,19 @@ void MainWindow::actSetShowPassword()
     openPreferences(static_cast<int>(PreferencesDialog::Page::ShowMode));
 }
 
+void MainWindow::commitPendingEdit()
+{
+    // Un champ de l'inspecteur en cours de saisie n'est validé qu'en le quittant ; les boutons du
+    // transport ne prennent pas le focus. Sans cela, GO jouerait l'ancienne valeur (P3-1 : « ∞ »
+    // tapé dans Lectures, puis clic sur GO : une seule lecture).
+    QWidget* focus = QApplication::focusWidget();
+    if (focus && m_inspector->isAncestorOf(focus))
+        focus->clearFocus(); // émet editingFinished : la commande passe avant l'action
+}
+
 void MainWindow::actGo()
 {
+    commitPendingEdit();
     // La tête de lecture a été transmise au moteur à chaque changement de sélection (même file
     // d'opérations, donc avant ce GO) ; après un GO, c'est le moteur qui la fait avancer.
     m_engine->go();
@@ -1201,6 +1214,7 @@ void MainWindow::actResumeAll() { m_engine->resumeAll(); }
 
 void MainWindow::actRestart()
 {
+    commitPendingEdit();
     for (const CueId& id : selectedCues())
         m_engine->restart(id);
 }

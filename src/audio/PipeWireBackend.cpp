@@ -91,6 +91,7 @@ struct PipeWireBackend::Impl {
         Impl* owner = nullptr;
         int handle = 0;
         OutputConfig config;
+        QString description; // nom lisible de la sortie (« Razer BlackShark V2 X USB Stéréo analogique »)
         IRenderer* renderer = nullptr;
         pw_stream* stream = nullptr;
         spa_hook listener{};
@@ -98,6 +99,7 @@ struct PipeWireBackend::Impl {
         // États : écrits dans la boucle PipeWire, lus sous son verrou.
         StreamState state = StreamState::Starting;
         QString error;
+        QString detail;
         std::int64_t changedNs = 0;
         bool realtimeRequested = false;
         QString scheduling;
@@ -148,11 +150,13 @@ struct PipeWireBackend::Impl {
         } else if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
             if (s->state != StreamState::Lost && s->state != StreamState::Error) {
                 s->state = s->state == StreamState::Running ? StreamState::Lost : StreamState::Error;
+                // Message en français, avec le nom lisible ; le texte brut de PipeWire (anglais,
+                // « target not found »…) n'est gardé que comme détail technique pour le journal.
                 s->error = s->state == StreamState::Lost
-                               ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée)%2.")
-                                     .arg(s->config.deviceId, error ? QStringLiteral(" : ") + QString::fromUtf8(error) : QString())
-                               : QStringLiteral("Ouverture de la sortie « %1 » impossible%2.")
-                                     .arg(s->config.deviceId, error ? QStringLiteral(" : ") + QString::fromUtf8(error) : QString());
+                               ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(s->description)
+                               : QStringLiteral("Ouverture de la sortie « %1 » impossible.").arg(s->description);
+                s->detail = QStringLiteral("PipeWire, nœud %1 : %2")
+                                .arg(s->config.deviceId, error ? QString::fromUtf8(error) : QStringLiteral("(aucun détail)"));
                 s->changedNs = nowNs();
             }
         }
@@ -306,7 +310,10 @@ Result<int> PipeWireBackend::openOutput(const OutputConfig& config, IRenderer* r
     pw_thread_loop_lock(d->loop);
     bool present = false;
     for (const auto& [id, n] : d->nodes)
-        present = present || n->info.persistentId == config.deviceId;
+        if (n->info.persistentId == config.deviceId) {
+            present = true;
+            s->description = n->info.name;
+        }
     if (!present) {
         pw_thread_loop_unlock(d->loop);
         return Error{ErrorCode::NotFound, QStringLiteral("Sortie « %1 » absente.").arg(config.deviceId)};
@@ -397,6 +404,7 @@ StreamStatus PipeWireBackend::status(int handle)
             s2.scheduling = schedulingOf(tid) + (rtError.isEmpty() ? QString() : QStringLiteral(" (") + rtError + QLatin1Char(')'));
         st.state = s2.state;
         st.error = s2.error;
+        st.detail = s2.detail;
         st.changedNs = s2.changedNs;
         st.dataThread = tid;
         st.scheduling = s2.scheduling;
