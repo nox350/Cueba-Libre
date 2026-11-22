@@ -46,14 +46,21 @@ struct AudioPatchEntry {
 };
 using AudioPatch = std::vector<AudioPatchEntry>;
 
+// Forme d'un fondu (l'implémentation est dans cueba_audio).
+enum class FadeShape { Linear, EqualPower, SCurve };
+
 struct AudioSourceSpec {
     CueId cue;
     MediaSource media;
     MediaTime in{0};
     std::optional<MediaTime> out; // vide : jusqu'à la fin réelle du média
     PlaybackLoop loop;
-    RoutingMatrix routing;
+    RoutingMatrix routing;        // vide : canaux de la source vers la première sortie logique, dans l'ordre
     double levelDb = 0.0;
+    double balance = 0.0;         // −1 gauche … +1 droite (sources de 2 canaux ou plus)
+    Duration fadeIn{0};
+    Duration fadeOut{0};          // fondu appliqué par un STOP en mode Fade sans durée explicite
+    FadeShape fadeShape = FadeShape::EqualPower;
 };
 
 struct AudioDeviceDiagnostics {

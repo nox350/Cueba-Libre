@@ -1,0 +1,753 @@
+#include "AudioEngine.h"
+
+#include "SourceReader.h"
+#include "rt/Mixer.h"
+
+#include <QStringList>
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <thread>
+
+namespace cueba::audio {
+
+namespace {
+
+FadeCurve toCurve(FadeShape s)
+{
+    switch (s) {
+    case FadeShape::Linear: return FadeCurve::Linear;
+    case FadeShape::EqualPower: return FadeCurve::EqualPower;
+    case FadeShape::SCurve: return FadeCurve::SCurve;
+    }
+    return FadeCurve::EqualPower;
+}
+
+} // namespace
+
+// ---- Sortie ouverte -------------------------------------------------------------------------
+
+struct OutputDevice {
+    QString id;
+    int channels = 2;
+    // Mixeur courant. Remplacé (neuf) à chaque réouverture après une perte : aucune ancienne voix
+    // ne peut repartir d'elle-même. Les instances gardent le mixeur sur lequel elles jouent.
+    std::shared_ptr<Mixer> mixer;
+    int handle = -1;
+    bool lost = false;
+    StreamStatus status;
+    // Couple (trame, instant d'horloge) relevé au début de chaque rendu, publié sans verrou.
+    std::atomic<std::uint64_t> seq{0};
+    std::atomic<std::uint64_t> pairFrame{0};
+    std::atomic<std::int64_t> pairTimeUs{0};
+    std::atomic<std::uint64_t> renders{0};
+
+    struct Renderer final : IRenderer {
+        OutputDevice* device = nullptr;
+        const IClock* clock = nullptr;
+        Mixer* mixer = nullptr; // fixé avant l'ouverture du flux
+        void render(float* out, std::uint32_t frames) noexcept override
+        {
+            const std::int64_t t = std::chrono::duration_cast<std::chrono::microseconds>(clock->now().time_since_epoch()).count();
+            const std::uint64_t frame = mixer->framePosition();
+            device->seq.fetch_add(1, std::memory_order_release);
+            device->pairFrame.store(frame, std::memory_order_relaxed);
+            device->pairTimeUs.store(t, std::memory_order_relaxed);
+            device->seq.fetch_add(1, std::memory_order_release);
+            mixer->render(out, frames);
+            device->renders.fetch_add(1, std::memory_order_relaxed);
+        }
+    };
+    Renderer renderer;
+
+    // Trame du périphérique qui sera jouée à l'instant « at » (même horloge que le moteur de cues).
+    std::uint64_t frameAt(ClockTime at, int rate) const
+    {
+        std::uint64_t frame = 0;
+        std::int64_t t = 0;
+        for (int tries = 0; tries < 100; ++tries) {
+            const std::uint64_t a = seq.load(std::memory_order_acquire);
+            if (a & 1)
+                continue;
+            frame = pairFrame.load(std::memory_order_relaxed);
+            t = pairTimeUs.load(std::memory_order_relaxed);
+            if (seq.load(std::memory_order_acquire) == a)
+                break;
+        }
+        if (t == 0)
+            return mixer->framePosition(); // aucun rendu encore : dès que possible
+        const std::int64_t atUs = std::chrono::duration_cast<std::chrono::microseconds>(at.time_since_epoch()).count();
+        const std::int64_t delta = (atUs - t) * rate / 1000000;
+        return delta <= 0 ? frame : frame + static_cast<std::uint64_t>(delta);
+    }
+};
+
+// ---- Source chargée ------------------------------------------------------------------------
+
+struct Source {
+    InstanceId id = 0;
+    AudioSourceSpec spec;
+    OutputDevice* device = nullptr;
+    std::shared_ptr<Mixer> mixer; // celui de la voix
+    int voice = -1;
+    int sourceChannels = 0;
+    std::unique_ptr<SourceReader> reader;
+    std::unique_ptr<SpscRing> ring;
+    std::atomic<bool> endOfStream{false};
+    std::vector<float> matrix;       // source × sortie (stable pendant la lecture)
+    std::vector<float> decodeBuffer; // thread de décodage
+    std::atomic<PlaybackState> state{PlaybackState::Unloaded};
+    std::atomic<std::int64_t> delivered{0}; // trames écrites dans l'anneau
+    std::atomic<int> loopIndex{0};          // copie publiée par le décodage (le lecteur n'est lu que par lui)
+    std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
+    std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
+    std::atomic<bool> retired{false};       // l'instance (le handle) a été détruite
+    std::optional<MediaTime> duration;
+    mutable std::mutex errorMutex;
+    std::optional<Error> error;
+
+    void fail(Error e)
+    {
+        std::lock_guard lock(errorMutex);
+        error = std::move(e);
+        state = PlaybackState::Error;
+    }
+};
+
+// ---- Moteur --------------------------------------------------------------------------------
+
+struct AudioEngine::Impl {
+    std::unique_ptr<IAudioBackend> backend;
+    const IClock& clock;
+    Config config;
+
+    mutable std::mutex devicesMutex; // sorties et patch (jamais pris par le temps réel)
+    std::map<QString, std::unique_ptr<OutputDevice>> outputs;
+    // Sorties remplacées par un nouveau patch : gardées, car des sources peuvent encore les désigner.
+    std::vector<std::unique_ptr<OutputDevice>> replacedOutputs;
+    AudioPatch patch;
+    double masterDb = 0.0;
+
+    mutable std::mutex sourcesMutex; // liste des sources (contrôle, décodage, propriétaire)
+    std::vector<std::shared_ptr<Source>> sources;
+    std::atomic<InstanceId> nextId{1};
+
+    std::mutex eventsMutex;
+    std::vector<PlaybackEvent> pending;
+    std::map<int, std::function<void(const PlaybackEvent&)>> subscribers;
+    int nextSubscriber = 1;
+
+    std::atomic<bool> running{true};
+    std::thread control, decoder;
+    std::atomic<std::thread::id> owner{};
+
+    Impl(std::unique_ptr<IAudioBackend> b, const IClock& c, Config cfg) : backend(std::move(b)), clock(c), config(cfg) {}
+
+    void checkOwner()
+    {
+        std::thread::id expected{};
+        const auto self = std::this_thread::get_id();
+        if (!owner.compare_exchange_strong(expected, self))
+            assert(expected == self && "AudioEngine : un seul thread propriétaire (moteur de cues)");
+    }
+
+    PlaybackSnapshot snapshotOf(const Source& s)
+    {
+        PlaybackSnapshot snap;
+        snap.id = s.id;
+        snap.cue = s.spec.cue;
+        snap.state = s.state.load();
+        snap.duration = s.duration;
+        snap.levelDb = s.spec.levelDb;
+        if (s.ring && s.sourceChannels > 0) {
+            const auto inRing = static_cast<std::int64_t>(s.ring->readable()) / s.sourceChannels;
+            const std::int64_t played = std::max<std::int64_t>(s.delivered.load() - inRing, 0);
+            snap.position = MediaTime(played * 1000000 / config.sampleRate);
+        }
+        snap.loopIndex = s.loopIndex.load();
+        {
+            std::lock_guard lock(s.errorMutex);
+            snap.error = s.error;
+        }
+        return snap;
+    }
+
+    void queueEvent(PlaybackEvent::Type type, const Source& s)
+    {
+        std::lock_guard lock(eventsMutex);
+        pending.push_back({type, snapshotOf(s)});
+    }
+
+    // Ouvre (ou rouvre) une sortie avec un mixeur neuf. devicesMutex tenu.
+    Result<void> openOutputLocked(OutputDevice& o)
+    {
+        Mixer::Config mc;
+        mc.outputChannels = o.channels;
+        mc.sampleRate = config.sampleRate;
+        mc.maxVoices = config.maxVoicesPerDevice;
+        auto mixer = std::make_shared<Mixer>(mc);
+        MixerCommand master;
+        master.type = MixerCommand::Type::Master;
+        master.gain = dbToGain(masterDb);
+        mixer->post(master); // personne d'autre ne connaît encore ce mixeur
+        o.mixer = mixer;
+        o.renderer.device = &o;
+        o.renderer.clock = &clock;
+        o.renderer.mixer = mixer.get();
+        o.seq = 0;
+        o.pairTimeUs = 0;
+        auto handle = backend->openOutput({o.id, o.channels, config.sampleRate, config.periodFrames}, &o.renderer);
+        if (!handle.ok()) {
+            o.lost = true;
+            return handle.error();
+        }
+        o.handle = handle.value();
+        o.lost = false;
+        return {};
+    }
+
+    void controlLoop()
+    {
+        int tick = 0;
+        while (running) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // Événements des mixeurs (un seul consommateur : ce thread).
+            std::vector<std::shared_ptr<Mixer>> mixers;
+            {
+                std::lock_guard lock(devicesMutex);
+                for (auto& [id, o] : outputs)
+                    if (o->mixer)
+                        mixers.push_back(o->mixer);
+            }
+            for (const auto& m : mixers) {
+                MixerEvent e;
+                while (m->pollEvent(e))
+                    onMixerEvent(*m, e);
+            }
+            if (++tick % 25 == 0) // toutes les 50 ms
+                watchOutputs();
+            dropFinished();
+        }
+    }
+
+    void onMixerEvent(const Mixer& m, const MixerEvent& e)
+    {
+        std::shared_ptr<Source> s;
+        {
+            std::lock_guard lock(sourcesMutex);
+            for (auto& x : sources)
+                if (x->mixer.get() == &m && x->voice == e.voice && !x->voiceDone)
+                    s = x;
+        }
+        if (!s)
+            return;
+        switch (e.type) {
+        case MixerEvent::Type::Started:
+            if (s->state == PlaybackState::Ready)
+                s->state = PlaybackState::Running;
+            queueEvent(PlaybackEvent::Type::StateChanged, *s);
+            break;
+        case MixerEvent::Type::Ended:
+        case MixerEvent::Type::Stopped:
+            if (s->state != PlaybackState::Error)
+                s->state = e.type == MixerEvent::Type::Ended ? PlaybackState::Ended : PlaybackState::Stopped;
+            s->decoding = false;
+            s->mixer->releaseVoice(s->voice);
+            s->voiceDone = true;
+            queueEvent(e.type == MixerEvent::Type::Ended ? PlaybackEvent::Type::Ended : PlaybackEvent::Type::StateChanged, *s);
+            break;
+        case MixerEvent::Type::Paused:
+        case MixerEvent::Type::Resumed: queueEvent(PlaybackEvent::Type::StateChanged, *s); break;
+        }
+    }
+
+    // Sorties perdues (les cues qui y jouent passent en erreur) et sorties revenues (rouvertes
+    // avec un mixeur neuf ; les cues ne reprennent pas d'elles-mêmes).
+    void watchOutputs()
+    {
+        const std::vector<DeviceEvent> events = backend->takeDeviceEvents();
+        std::vector<std::pair<OutputDevice*, QString>> lostNow;
+        const auto lose = [&](OutputDevice& o) {
+            o.lost = true;
+            lostNow.emplace_back(&o, o.status.error.isEmpty()
+                                         ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(o.id)
+                                         : o.status.error);
+        };
+        {
+            std::lock_guard lock(devicesMutex);
+            for (auto& [id, o] : outputs) {
+                if (o->handle < 0)
+                    continue;
+                o->status = backend->status(o->handle);
+                if (!o->lost && (o->status.state == StreamState::Lost || o->status.state == StreamState::Error))
+                    lose(*o);
+            }
+            for (const DeviceEvent& ev : events) {
+                const auto it = outputs.find(ev.deviceId);
+                if (it == outputs.end())
+                    continue;
+                OutputDevice& o = *it->second;
+                if (ev.type == DeviceEvent::Type::Removed && !o.lost) {
+                    lose(o);
+                } else if (ev.type == DeviceEvent::Type::Added && o.lost) {
+                    if (o.handle >= 0)
+                        backend->closeOutput(o.handle);
+                    o.handle = -1;
+                    (void)openOutputLocked(o);
+                }
+            }
+        }
+        for (const auto& [o, message] : lostNow) {
+            std::lock_guard lock(sourcesMutex);
+            for (auto& s : sources)
+                if (s->device == o && !s->voiceDone) {
+                    s->fail(Error{ErrorCode::IoError, message});
+                    s->decoding = false;
+                    s->voiceDone = true; // le mixeur perdu ne rend plus rien : la voix ne reviendra pas
+                    queueEvent(PlaybackEvent::Type::Error, *s);
+                }
+        }
+    }
+
+    void dropFinished()
+    {
+        std::lock_guard lock(sourcesMutex);
+        std::erase_if(sources, [](const std::shared_ptr<Source>& s) { return s->retired && s->voiceDone; });
+    }
+
+    void decodeLoop()
+    {
+        while (running) {
+            std::vector<std::shared_ptr<Source>> work;
+            {
+                std::lock_guard lock(sourcesMutex);
+                for (auto& s : sources)
+                    if (s->decoding)
+                        work.push_back(s);
+            }
+            bool busy = false;
+            for (auto& s : work)
+                busy = fill(*s) || busy;
+            if (!busy)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+
+    // Remplit l'anneau d'une source ; vrai si quelque chose a été décodé.
+    bool fill(Source& s)
+    {
+        if (!s.reader || s.endOfStream)
+            return false;
+        const auto ch = static_cast<size_t>(s.sourceChannels);
+        // Seulement des trames entières (le mixeur lit des trames).
+        const size_t room = s.ring->writable() / ch;
+        const size_t chunk = std::min<size_t>(room, 4096);
+        if (chunk < 256 && !s.reader->finished())
+            return false;
+        const size_t n = s.reader->read(s.decodeBuffer.data(), chunk);
+        if (n)
+            s.ring->write(s.decodeBuffer.data(), n * ch);
+        s.delivered += static_cast<std::int64_t>(n);
+        s.loopIndex = s.reader->loopIndex();
+        if (s.reader->finished()) {
+            if (s.reader->error())
+                s.fail(*s.reader->error());
+            s.endOfStream.store(true, std::memory_order_release);
+        }
+        return n > 0;
+    }
+};
+
+// ---- Instance de lecture (handle remis au moteur de cues) ----------------------------------
+
+namespace {
+
+class AudioInstance final : public IPlaybackInstance {
+public:
+    AudioInstance(AudioEngine::Impl& e, std::shared_ptr<Source> s) : m_e(e), m_s(std::move(s)) {}
+    ~AudioInstance() override
+    {
+        // Une voix encore active est arrêtée immédiatement ; la source est libérée quand la voix a fini.
+        if (!m_s->voiceDone && m_s->voice >= 0)
+            post(MixerCommand::Type::Stop, 0);
+        if (m_s->voice < 0)
+            m_s->voiceDone = true;
+        m_s->decoding = false;
+        m_s->retired = true;
+    }
+
+    InstanceId id() const override { return m_s->id; }
+
+    Result<void> load() override
+    {
+        m_e.checkOwner();
+        Source& s = *m_s;
+        if (s.state != PlaybackState::Unloaded)
+            return {};
+        s.state = PlaybackState::Loading;
+        s.reader = std::make_unique<SourceReader>();
+        auto info = s.reader->open(s.spec.media.absolutePath, m_e.config.sampleRate);
+        if (!info.ok()) {
+            s.fail(info.error());
+            return info.error();
+        }
+        s.duration = info.value().duration;
+        s.sourceChannels = s.reader->channels();
+        s.reader->setRegion(s.spec.in, s.spec.out, s.spec.loop.count);
+        const size_t frames = static_cast<size_t>(m_e.config.bufferSeconds * m_e.config.sampleRate);
+        s.ring = std::make_unique<SpscRing>(frames * static_cast<size_t>(s.sourceChannels));
+        s.decodeBuffer.assign(4096 * static_cast<size_t>(s.sourceChannels), 0.0f);
+        // Préchargement : l'anneau est rempli avant le démarrage (une demi-seconde au moins).
+        while (s.delivered < m_e.config.sampleRate / 2 && !s.endOfStream)
+            if (!m_e.fill(s))
+                break;
+        if (s.state == PlaybackState::Error) {
+            std::lock_guard lock(s.errorMutex);
+            return *s.error;
+        }
+        s.voice = s.mixer->allocateVoice();
+        if (s.voice < 0) {
+            const Error e{ErrorCode::InvalidState, QStringLiteral("Trop de cues audio en même temps sur « %1 ».").arg(s.device->id)};
+            s.fail(e);
+            return e;
+        }
+        MixerCommand setup;
+        setup.type = MixerCommand::Type::Setup;
+        setup.voice = s.voice;
+        setup.ring = s.ring.get();
+        setup.endOfStream = &s.endOfStream;
+        setup.sourceChannels = s.sourceChannels;
+        s.mixer->post(setup);
+        if (!s.spec.routing.empty() && !s.matrix.empty()) {
+            MixerCommand r;
+            r.type = MixerCommand::Type::Routing;
+            r.voice = s.voice;
+            r.matrix = s.matrix.data();
+            s.mixer->post(r);
+        }
+        post(MixerCommand::Type::Level, 0, dbToGain(s.spec.levelDb));
+        post(MixerCommand::Type::Balance, 0, static_cast<float>(s.spec.balance));
+        s.decoding = true;
+        s.state = PlaybackState::Ready;
+        return {};
+    }
+
+    Result<void> start(ClockTime at) override
+    {
+        m_e.checkOwner();
+        if (m_s->state == PlaybackState::Unloaded)
+            if (auto r = load(); !r.ok())
+                return r;
+        if (m_s->state != PlaybackState::Ready)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La lecture a déjà commencé.")};
+        MixerCommand c;
+        c.type = MixerCommand::Type::Start;
+        c.voice = m_s->voice;
+        c.frame = m_s->device->frameAt(at, m_e.config.sampleRate);
+        c.frames = frames(m_s->spec.fadeIn);
+        c.curve = toCurve(m_s->spec.fadeShape);
+        m_s->mixer->post(c);
+        return {};
+    }
+
+    void pause() override
+    {
+        m_e.checkOwner();
+        if (m_s->state == PlaybackState::Running) {
+            post(MixerCommand::Type::Pause, 0);
+            m_s->state = PlaybackState::Paused;
+            m_e.queueEvent(PlaybackEvent::Type::StateChanged, *m_s);
+        }
+    }
+
+    void resume() override
+    {
+        m_e.checkOwner();
+        if (m_s->state == PlaybackState::Paused) {
+            post(MixerCommand::Type::Resume, 0);
+            m_s->state = PlaybackState::Running;
+            m_e.queueEvent(PlaybackEvent::Type::StateChanged, *m_s);
+        }
+    }
+
+    void stop(StopMode mode, Duration fade) override
+    {
+        m_e.checkOwner();
+        const PlaybackState st = m_s->state;
+        if (m_s->voice < 0 || m_s->voiceDone || st == PlaybackState::Stopped || st == PlaybackState::Ended ||
+            st == PlaybackState::Error)
+            return;
+        const Duration f = mode == StopMode::Immediate ? Duration(0) : (fade.count() > 0 ? fade : m_s->spec.fadeOut);
+        MixerCommand c;
+        c.type = MixerCommand::Type::Stop;
+        c.voice = m_s->voice;
+        c.frames = frames(f);
+        c.curve = toCurve(m_s->spec.fadeShape);
+        m_s->mixer->post(c);
+        m_s->state = f.count() > 0 ? PlaybackState::Fading : PlaybackState::Stopping;
+    }
+
+    Result<void> seek(MediaTime position) override
+    {
+        m_e.checkOwner();
+        // Positionnement seulement avant la lecture (Ready) : pendant la lecture, il faudrait
+        // vider l'anneau que lit le temps réel ; prévu avec le transport (phase 4).
+        if (m_s->state != PlaybackState::Ready)
+            return Error{ErrorCode::InvalidState,
+                         QStringLiteral("Le positionnement pendant la lecture n'est pas encore disponible.")};
+        m_s->decoding = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10)); // le thread de décodage lâche la source
+        if (auto r = m_s->reader->seek(position); !r.ok())
+            return r;
+        m_s->ring->reset(); // la voix est prête mais ne lit pas encore l'anneau
+        m_s->delivered = 0;
+        m_s->endOfStream = false;
+        m_s->decoding = true;
+        return {};
+    }
+
+    void setLevel(double db, Duration ramp) override
+    {
+        m_e.checkOwner();
+        m_s->spec.levelDb = db;
+        if (m_s->voice >= 0 && !m_s->voiceDone)
+            post(MixerCommand::Type::Level, frames(ramp), dbToGain(db));
+    }
+
+    void setLoop(PlaybackLoop loop) override
+    {
+        m_e.checkOwner();
+        if (m_s->state == PlaybackState::Unloaded)
+            m_s->spec.loop = loop; // après le chargement : sans effet (lecture déjà préparée)
+    }
+
+    PlaybackSnapshot snapshot() const override { return m_e.snapshotOf(*m_s); }
+
+private:
+    std::uint32_t frames(Duration d) const
+    {
+        return static_cast<std::uint32_t>(std::max<std::int64_t>(d.count(), 0) * m_e.config.sampleRate / 1000000);
+    }
+    void post(MixerCommand::Type type, std::uint32_t frames, float gain = 1.0f)
+    {
+        MixerCommand c;
+        c.type = type;
+        c.voice = m_s->voice;
+        c.frames = frames;
+        c.gain = gain;
+        m_s->mixer->post(c);
+    }
+
+    AudioEngine::Impl& m_e;
+    std::shared_ptr<Source> m_s;
+};
+
+} // namespace
+
+// ---- AudioEngine ----------------------------------------------------------------------------
+
+AudioEngine::AudioEngine(std::unique_ptr<IAudioBackend> backend, const IClock& clock, Config config)
+    : d(std::make_unique<Impl>(std::move(backend), clock, config))
+{
+    d->control = std::thread([this] { d->controlLoop(); });
+    d->decoder = std::thread([this] { d->decodeLoop(); });
+}
+
+AudioEngine::~AudioEngine()
+{
+    d->running = false;
+    d->control.join();
+    d->decoder.join();
+    std::lock_guard lock(d->devicesMutex);
+    for (auto& [id, o] : d->outputs)
+        if (o->handle >= 0)
+            d->backend->closeOutput(o->handle);
+}
+
+const AudioEngine::Config& AudioEngine::config() const { return d->config; }
+
+std::vector<AudioDeviceInfo> AudioEngine::devices() const { return d->backend->devices(); }
+
+Result<void> AudioEngine::applyPatch(const AudioPatch& patch)
+{
+    std::lock_guard lock(d->devicesMutex);
+    std::map<QString, int> channels;
+    for (const auto& e : patch)
+        channels[e.devicePersistentId] = std::max({channels[e.devicePersistentId], e.firstChannel + e.channelCount, 2});
+    QStringList errors;
+    for (const auto& [id, ch] : channels) {
+        auto& o = d->outputs[id];
+        if (o && o->channels >= ch && !o->lost)
+            continue;
+        if (o) {
+            if (o->handle >= 0)
+                d->backend->closeOutput(o->handle);
+            o->handle = -1;
+            o->lost = true;
+            d->replacedOutputs.push_back(std::move(o));
+        }
+        o = std::make_unique<OutputDevice>();
+        o->id = id;
+        o->channels = ch;
+        if (auto r = d->openOutputLocked(*o); !r.ok())
+            errors << r.error().message;
+    }
+    d->patch = patch;
+    if (!errors.isEmpty())
+        return Error{ErrorCode::IoError, errors.join(QLatin1Char(' '))};
+    return {};
+}
+
+Result<std::unique_ptr<IPlaybackInstance>> AudioEngine::createInstance(const AudioSourceSpec& spec)
+{
+    d->checkOwner();
+    auto s = std::make_shared<Source>();
+    s->id = d->nextId++;
+    s->spec = spec;
+    {
+        std::lock_guard lock(d->devicesMutex);
+        if (d->patch.empty())
+            return Error{ErrorCode::InvalidState, QStringLiteral("Aucune sortie audio n'est reliée à un périphérique.")};
+        // Sorties visées : celles du routage, ou la première sortie logique.
+        std::vector<AudioOutputId> wanted;
+        for (const auto& g : spec.routing)
+            if (std::find(wanted.begin(), wanted.end(), g.output) == wanted.end())
+                wanted.push_back(g.output);
+        if (wanted.empty())
+            wanted.push_back(d->patch.front().output);
+        const AudioPatchEntry* first = nullptr;
+        for (const auto& w : wanted) {
+            const auto it = std::find_if(d->patch.begin(), d->patch.end(), [&](const AudioPatchEntry& e) { return e.output == w; });
+            if (it == d->patch.end())
+                return Error{ErrorCode::NotFound, QStringLiteral("Sortie audio « %1 » non reliée à un périphérique.").arg(w.value)};
+            if (first && it->devicePersistentId != first->devicePersistentId)
+                return Error{ErrorCode::InvalidArgument,
+                             QStringLiteral("Une cue ne peut viser qu'un seul périphérique : « %1 » et « %2 » sont sur deux "
+                                            "périphériques différents.")
+                                 .arg(first->output.value, it->output.value)};
+            first = first ? first : &*it;
+        }
+        OutputDevice& o = *d->outputs.at(first->devicePersistentId);
+        if (o.lost)
+            return Error{ErrorCode::IoError, QStringLiteral("Sortie « %1 » absente ou perdue.").arg(o.id)};
+        s->device = &o;
+        s->mixer = o.mixer;
+        // Matrice source × canaux du périphérique (le nombre de canaux de la source est inconnu
+        // avant le chargement : on prévoit le maximum).
+        if (!spec.routing.empty()) {
+            s->matrix.assign(static_cast<size_t>(kMaxChannels * o.channels), 0.0f);
+            for (const auto& g : spec.routing) {
+                const auto it = std::find_if(d->patch.begin(), d->patch.end(), [&](const AudioPatchEntry& e) { return e.output == g.output; });
+                const int devCh = it->firstChannel + g.outputChannel;
+                if (g.sourceChannel >= 0 && g.sourceChannel < kMaxChannels && devCh >= 0 && devCh < o.channels &&
+                    g.outputChannel < it->channelCount)
+                    s->matrix[static_cast<size_t>(g.sourceChannel * o.channels + devCh)] = dbToGain(g.gainDb);
+            }
+        }
+    }
+    {
+        std::lock_guard lock(d->sourcesMutex);
+        d->sources.push_back(s);
+    }
+    return std::unique_ptr<IPlaybackInstance>(std::make_unique<AudioInstance>(*d, s));
+}
+
+void AudioEngine::setMasterLevel(double db)
+{
+    d->checkOwner();
+    std::lock_guard lock(d->devicesMutex);
+    d->masterDb = db;
+    for (auto& [id, o] : d->outputs)
+        if (o->mixer) {
+            MixerCommand c;
+            c.type = MixerCommand::Type::Master;
+            c.gain = dbToGain(db);
+            c.frames = static_cast<std::uint32_t>(d->config.sampleRate / 100); // rampe de 10 ms
+            o->mixer->post(c);
+        }
+}
+
+void AudioEngine::panic(Duration fade)
+{
+    d->checkOwner();
+    std::lock_guard lock(d->devicesMutex);
+    for (auto& [id, o] : d->outputs)
+        if (o->mixer) {
+            MixerCommand c;
+            c.type = MixerCommand::Type::StopAll;
+            c.frames = static_cast<std::uint32_t>(std::max<std::int64_t>(fade.count(), 0) * d->config.sampleRate / 1000000);
+            o->mixer->post(c);
+        }
+}
+
+AudioDiagnostics AudioEngine::diagnostics() const
+{
+    AudioDiagnostics diag;
+    std::lock_guard lock(d->devicesMutex);
+    for (const auto& [id, o] : d->outputs) {
+        AudioDeviceDiagnostics x;
+        x.persistentId = id;
+        x.sampleRate = d->config.sampleRate;
+        x.bufferFrames = d->config.periodFrames;
+        diag.devices.push_back(x);
+    }
+    return diag;
+}
+
+std::optional<StreamStatus> AudioEngine::outputStatus(const QString& deviceId) const
+{
+    std::lock_guard lock(d->devicesMutex);
+    const auto it = d->outputs.find(deviceId);
+    if (it == d->outputs.end() || it->second->handle < 0)
+        return std::nullopt;
+    return d->backend->status(it->second->handle);
+}
+
+std::vector<PlaybackSnapshot> AudioEngine::active() const
+{
+    std::vector<PlaybackSnapshot> list;
+    std::lock_guard lock(d->sourcesMutex);
+    for (const auto& s : d->sources)
+        if (!s->retired)
+            list.push_back(d->snapshotOf(*s));
+    return list;
+}
+
+IPlaybackInstance* AudioEngine::find(InstanceId)
+{
+    // Les instances appartiennent aux exécuteurs de cues (unique_ptr) : le transport déporté
+    // (phase 4) passera par un accès dédié. Rien n'est renvoyé pour l'instant.
+    return nullptr;
+}
+
+Subscription AudioEngine::subscribe(std::function<void(const PlaybackEvent&)> handler)
+{
+    std::lock_guard lock(d->eventsMutex);
+    const int key = d->nextSubscriber++;
+    d->subscribers[key] = std::move(handler);
+    return Subscription([this, key] {
+        std::lock_guard l(d->eventsMutex);
+        d->subscribers.erase(key);
+    });
+}
+
+void AudioEngine::deliverPendingEvents()
+{
+    std::vector<PlaybackEvent> events;
+    std::vector<std::function<void(const PlaybackEvent&)>> handlers;
+    {
+        std::lock_guard lock(d->eventsMutex);
+        events.swap(d->pending);
+        for (const auto& [k, h] : d->subscribers)
+            handlers.push_back(h);
+    }
+    for (const auto& e : events)
+        for (const auto& h : handlers)
+            h(e);
+}
+
+} // namespace cueba::audio

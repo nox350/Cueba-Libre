@@ -16,7 +16,7 @@ endif()
 
 # Qt 6.12 LTS, liée dynamiquement (obligation LGPL). Indiquer son emplacement par
 # -DCMAKE_PREFIX_PATH=<chemin>/Qt/6.12.x/gcc_64
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Test)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Test DBus)
 qt_standard_project_setup()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

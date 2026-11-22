@@ -41,11 +41,13 @@ float Mixer::Ramp::next()
 
 Mixer::Mixer(const Config& config)
     : m_config(config),
-      m_allocated(static_cast<size_t>(config.maxVoices), false),
+      m_allocated(new std::atomic<bool>[static_cast<size_t>(config.maxVoices)]),
       m_commands(static_cast<size_t>(config.queueCapacity)),
       m_events(static_cast<size_t>(config.queueCapacity)),
       m_pauseFadeFrames(static_cast<std::uint32_t>(std::lround(kPauseFadeSeconds * config.sampleRate)))
 {
+    for (int i = 0; i < config.maxVoices; ++i)
+        m_allocated[static_cast<size_t>(i)].store(false);
     m_voices.reserve(static_cast<size_t>(config.maxVoices));
     for (int i = 0; i < config.maxVoices; ++i) {
         auto v = std::make_unique<Voice>();
@@ -57,18 +59,18 @@ Mixer::Mixer(const Config& config)
 
 int Mixer::allocateVoice()
 {
-    for (size_t i = 0; i < m_allocated.size(); ++i)
-        if (!m_allocated[i]) {
-            m_allocated[i] = true;
-            return static_cast<int>(i);
-        }
+    for (int i = 0; i < m_config.maxVoices; ++i) {
+        bool expected = false;
+        if (m_allocated[static_cast<size_t>(i)].compare_exchange_strong(expected, true))
+            return i;
+    }
     return -1;
 }
 
 void Mixer::releaseVoice(int voice)
 {
-    if (voice >= 0 && static_cast<size_t>(voice) < m_allocated.size())
-        m_allocated[static_cast<size_t>(voice)] = false;
+    if (voice >= 0 && voice < m_config.maxVoices)
+        m_allocated[static_cast<size_t>(voice)].store(false);
 }
 
 float Mixer::takeOutputPeak(int channel)
@@ -91,7 +93,7 @@ std::uint64_t Mixer::underruns(int voice) const
     return voice >= 0 && voice < m_config.maxVoices ? m_voices[static_cast<size_t>(voice)]->underruns.load() : 0;
 }
 
-void Mixer::emit(MixerEvent::Type type, int voice, std::uint64_t frame)
+void Mixer::pushEvent(MixerEvent::Type type, int voice, std::uint64_t frame)
 {
     MixerEvent e;
     e.type = type;
@@ -159,7 +161,7 @@ void Mixer::apply(const MixerCommand& c, std::uint64_t bufferStart)
             break;
         if (c.frames == 0 || v.state == State::Ready || v.state == State::Waiting || v.state == State::Paused) {
             v.state = State::Idle;
-            emit(MixerEvent::Type::Stopped, c.voice, bufferStart);
+            pushEvent(MixerEvent::Type::Stopped, c.voice, bufferStart);
         } else {
             beginFade(v, c.frames, c.curve, true);
             v.state = State::Stopping;
@@ -222,7 +224,7 @@ void Mixer::mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std:
             return;
         offset = v.startFrame > bufferStart ? static_cast<std::uint32_t>(v.startFrame - bufferStart) : 0;
         v.state = State::Playing;
-        emit(MixerEvent::Type::Started, index, bufferStart + offset);
+        pushEvent(MixerEvent::Type::Started, index, bufferStart + offset);
     }
     const int src = v.sourceChannels;
     const int outCh = m_config.outputChannels;
@@ -257,7 +259,7 @@ void Mixer::mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std:
             v.fadeFrames = 0;
             v.currentFade = 1.0f;
             v.state = State::Playing;
-            emit(MixerEvent::Type::Resumed, index, bufferStart + offset + f + 1);
+            pushEvent(MixerEvent::Type::Resumed, index, bufferStart + offset + f + 1);
         } else if (v.state == State::Playing && v.fadeFrames > 0 && !v.fadingOut && v.fadePos >= v.fadeFrames) {
             v.fadeFrames = 0; // fondu d'entrée terminé
             v.currentFade = 1.0f;
@@ -269,17 +271,17 @@ void Mixer::mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std:
     if (closing && v.fadePos >= v.fadeFrames) {
         if (v.state == State::Pausing) {
             v.state = State::Paused;
-            emit(MixerEvent::Type::Paused, index, endFrame);
+            pushEvent(MixerEvent::Type::Paused, index, endFrame);
         } else {
             v.state = State::Idle;
-            emit(MixerEvent::Type::Stopped, index, endFrame);
+            pushEvent(MixerEvent::Type::Stopped, index, endFrame);
         }
         return;
     }
     const bool finished = v.endOfStream && v.endOfStream->load(std::memory_order_acquire) && v.ring->readable() == 0;
     if (finished) {
         v.state = State::Idle;
-        emit(MixerEvent::Type::Ended, index, endFrame);
+        pushEvent(MixerEvent::Type::Ended, index, endFrame);
     } else if (gotFrames < want) {
         v.underruns.fetch_add(1, std::memory_order_relaxed); // silence : le décodage n'a pas suivi
     }

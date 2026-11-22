@@ -90,11 +90,12 @@ public:
 
     const Config& config() const { return m_config; }
 
-    // --- Thread de contrôle ---
-    // Réserve une voix libre (−1 si toutes sont prises). Une voix est rendue par releaseVoice,
-    // après réception de son événement Ended ou Stopped.
+    // Réserve une voix libre (−1 si toutes sont prises) ; sans verrou, depuis n'importe quel
+    // thread. Une voix est rendue par releaseVoice après son événement Ended ou Stopped.
     int allocateVoice();
     void releaseVoice(int voice);
+    // Un seul thread producteur des commandes (le thread du moteur de cues), un seul thread
+    // consommateur des événements (le thread de contrôle audio).
     bool post(const MixerCommand& command) { return m_commands.push(command); }
     bool pollEvent(MixerEvent& event) { return m_events.pop(event); }
 
@@ -140,14 +141,14 @@ private:
     };
 
     void apply(const MixerCommand& c, std::uint64_t bufferStart);
-    void emit(MixerEvent::Type type, int voice, std::uint64_t frame);
+    void pushEvent(MixerEvent::Type type, int voice, std::uint64_t frame);
     void mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std::uint64_t bufferStart);
     float envelope(Voice& v);
     void beginFade(Voice& v, std::uint32_t frames, FadeCurve curve, bool out);
 
     Config m_config;
     std::vector<std::unique_ptr<Voice>> m_voices;
-    std::vector<bool> m_allocated; // thread de contrôle seulement
+    std::unique_ptr<std::atomic<bool>[]> m_allocated;
     SpscQueue<MixerCommand> m_commands;
     SpscQueue<MixerEvent> m_events;
     Ramp m_master;

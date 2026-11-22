@@ -22,8 +22,13 @@
 | K15 | Le dépôt de fichiers du système dans la liste est refusé (message en français) : aucun type de cue ne lit encore de fichier | Pas de création de cues par glisser-déposer de médias | Phase 3 (types Audio et Vidéo, boîte de choix de disposition) |
 | K16 | Le glisser-déposer n'est testé automatiquement que par le modèle de la vue : un vrai geste de souris (`QDrag`) n'est pas simulable de façon fiable sur la plateforme offscreen | Rendu du curseur et de l'indicateur non couverts par `ctest` | Procédure manuelle P2-5, réussie le 2026-11-22 (Linux Mint 22, X11) ; à refaire sous Windows et macOS en phase 9 |
 | K20 | miniaudio 0.11.26, backend PulseAudio : après la disparition d'une sortie, `ma_device_uninit` ne rend jamais la main et aucune notification d'arrêt n'est envoyée ; par défaut, 8 canaux sont remixés (carte « AIFF ») ; le backend JACK n'expose que le périphérique par défaut ; le backend ALSA liste 6 entrées HDMI qui n'existent pas | Bloquant pour le critère P5 (débranchement) | Mesuré le 2026-11-22 (P3-0). RtAudio prototypé ensuite ; choix de la bibliothèque à faire par l'utilisateur |
-| K21 | Priorité temps réel du thread audio. **Vérifié le 2026-11-22**, voir le détail sous le tableau | Sans elle, un callback peut être retardé de plusieurs périodes (trou de 78 ms en P2) | **Contournement validé dans le prototype, à intégrer au backend PipeWire (étape 4)** ; la cause exacte de l'échec du module-rt reste inconnue. P2 reste « non concluant » jusqu'à une nouvelle mesure avec le moteur |
+| K21 | Priorité temps réel du thread audio. **Vérifié le 2026-11-22**, voir le détail sous le tableau | Sans elle, un callback peut être retardé de plusieurs périodes (trou de 78 ms en P2) | **Contourné dans le moteur** (étape 4) : `PipeWireBackend` demande lui-même la priorité à rtkit, et `tst_pipewire` mesure `SCHED_RR` 20. La cause exacte de l'échec du module-rt de PipeWire reste inconnue. P2 reste « non concluant » jusqu'à une nouvelle mesure avec le moteur |
 | K22 | Un Linux **sans PipeWire** (ALSA seul, PulseAudio d'origine, JACK seul) n'est pas pris en charge : le backend audio Linux est PipeWire natif | Pas de son sur ces systèmes | Décision du 2026-11-22 pour la phase 3 ; à réévaluer en phase 9 |
+| K23 | Moteur audio (étape 4) :
+- un seul thread de décodage pour toutes les cues ;
+- positionnement (`seek`) seulement avant le démarrage ;
+- `start(at)` vise la trame rendue à cet instant, sans compenser la latence du périphérique (identique pour toutes les cues d'une sortie) ;
+- `IPlaybackRegistry::find` ne renvoie rien pour l'instant | Décodage partagé entre beaucoup de cues ; pas de déplacement dans une cue en cours | À mesurer en fin de phase (nombre de voix sans sous-alimentation) ; transport en phase 4 |
 
 ### Détail de K21 (vérifications du 2026-11-22)
 1. **Thread par thread** (`ps -L -o tid,cls,rtprio,comm` et `chrt -p` sur chaque TID) :
@@ -34,4 +39,3 @@
 4. **Module rt de PipeWire 1.0.5** : `client.conf` ne le charge pas pour les clients ; `client-rt.conf` le charge. Dans les deux cas, le thread de données reste `TS`. Cause non trouvée.
 5. **Défaut de mesure trouvé** : `pthread_getschedparam` renvoie une valeur en cache dans la glibc, qui ignore un changement fait par rtkit. Les outils utilisent désormais `sched_getscheduler(0)`. Les relevés « normal » antérieurs de miniaudio et RtAudio restent justes, puisqu'ils ne demandent aucune priorité.
 6. **Contournement validé** : l'application demande elle-même la priorité à rtkit (`MakeThreadRealtimeWithPID`, priorité 20) pour le numéro du thread de données PipeWire. Résultat : `RR` 20, vu par `ps` et dans le rappel, pendant toute la lecture.
-

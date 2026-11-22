@@ -8,6 +8,7 @@
 - Étape 1 (suite) : RtAudio 6.0.1 intégrée (`third_party/rtaudio/`) et outils `audio-probe-rtaudio` et `audio-probe-pipewire` (libpipewire 1.0.5), mêmes mesures silencieuses P1, P3, P5 ; relevé de l'ordonnancement réel du callback dans les trois outils ; analyse commune (`probe_common.h`).
 - Étape 2 : cœur temps réel `cueba_audio_rt` (files sans verrou, mixeur), `tst_mixer`, configuration TSan.
 - Étape 3 : décodage FFmpeg (`SourceReader`, `probe`, `countFrames`), `tst_audiodecode` ; MP3 de test dans `tests/data` (provenance documentée).
+- Étape 4 : backend PipeWire natif et moteur audio (`PipeWireBackend`, `AudioEngine`), priorité temps réel par rtkit (K21 contourné), `tst_audioengine`, `tst_pipewire` (avec `CUEBA_TEST_PIPEWIRE=1`).
 ### Résolu
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 ### Vérifié

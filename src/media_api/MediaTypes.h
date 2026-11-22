@@ -28,7 +28,8 @@ struct MediaSource {
     QString absolutePath;
 };
 
-enum class PlaybackState { Unloaded, Loading, Ready, Running, Paused, Fading, Stopping, Stopped, Error };
+// Ended : fin normale du média (dernière boucle terminée) ; Stopped : arrêt demandé.
+enum class PlaybackState { Unloaded, Loading, Ready, Running, Paused, Fading, Stopping, Stopped, Ended, Error };
 
 enum class StopMode {
     Immediate, // coupe immédiatement
