@@ -2,6 +2,7 @@
 
 #include "model/Validation.h"
 
+#include <map>
 #include <unordered_set>
 
 namespace cueba {
@@ -19,17 +20,24 @@ public:
 
     TaskId schedule(Duration delay, std::function<void()> task) override
     {
+        return scheduleShared(delay, std::make_shared<std::function<void()>>(std::move(task)));
+    }
+    // La fonction est partagée avec le planificateur : une pause peut la retirer puis la
+    // reprogrammer avec son temps restant.
+    TaskId scheduleShared(Duration delay, std::shared_ptr<std::function<void()>> fn)
+    {
         const RunId self = id;
         CueEngine& e = engine;
         auto holder = std::make_shared<TaskId>(0);
-        const TaskId t = e.m_scheduler.schedule(e.m_now + delay, [&e, self, holder, task = std::move(task)] {
+        const ClockTime due = e.m_now + std::max(delay, Duration(0));
+        const TaskId t = e.m_scheduler.schedule(due, [&e, self, holder, fn] {
             if (Record* r = e.find(self)) {
                 r->tasks.erase(*holder);
-                task();
+                (*fn)();
             }
         });
         *holder = t;
-        tasks.insert(t);
+        tasks.emplace(t, PendingTask{due, fn});
         return t;
     }
     void cancel(TaskId t) override
@@ -48,6 +56,12 @@ public:
         e.m_scheduler.schedule(e.m_now, [&e, target] { e.stopNow(target); });
     }
     void warn(const QString& message) override { engine.emitEvent(EngineEvent::Type::Warning, cueRef.id(), message); }
+    void fail(const QString& message) override
+    {
+        if (failure.isEmpty())
+            failure = message;
+        engine.requestEnd(id, EngineEvent::Type::Error);
+    }
 
     CueEngine& engine;
     const RunId id;
@@ -56,7 +70,21 @@ public:
     const Cue& cueRef; // dans snapshot, donc stable
     CueRunState state = CueRunState::PreWait;
     std::unique_ptr<ICueRun> run;
-    std::unordered_set<TaskId> tasks;
+    struct PendingTask {
+        ClockTime due;
+        std::shared_ptr<std::function<void()>> fn;
+    };
+    std::map<TaskId, PendingTask> tasks;
+    // Pause : tâches retirées du planificateur, avec leur temps restant.
+    struct SuspendedTask {
+        Duration remaining;
+        std::shared_ptr<std::function<void()>> fn;
+        bool isContinue;
+    };
+    std::vector<SuspendedTask> suspended;
+    bool paused = false;
+    CueRunState stateBeforePause = CueRunState::Running;
+    QString failure; // message d'un échec (RunContext::fail)
     bool finishing = false;
     bool ending = false;
     ContinueMode continuation = ContinueMode::DoNotContinue; // continuation effective (voir trigger)
@@ -74,7 +102,14 @@ CueEngine::~CueEngine() = default;
 
 void CueEngine::setProject(std::shared_ptr<const Project> project) { m_project = std::move(project); }
 void CueEngine::setEventHandler(std::function<void(const EngineEvent&)> handler) { m_handler = std::move(handler); }
-void CueEngine::setPlayhead(CueId cue) { m_playhead = cue; }
+void CueEngine::setPlayhead(CueId cue)
+{
+    m_playhead = cue;
+    // Préparation (préchargement d'un média) de la cue qui partira au prochain GO.
+    if (const Cue* c = m_project && !cue.isNull() ? m_project->findCue(cue) : nullptr)
+        if (const ICueExecutor* e = m_executors->find(c->type()))
+            e->prepare(*c, *m_project);
+}
 
 CueEngine::Record* CueEngine::find(RunId id) const
 {
@@ -162,9 +197,99 @@ void CueEngine::panic()
 {
     // Pas de pump() d'abord : rien de ce qui était dû ne doit encore partir.
     m_now = std::max(m_now, m_clock.now());
+    m_executors->forEach([](const ICueExecutor& e) { e.panic(); }); // médias coupés d'abord, sans fondu
     stopAllNow();
     m_scheduler.clear();
     emitEvent(EngineEvent::Type::Panic, {}, QStringLiteral("PANIC : toutes les cues sont arrêtées."));
+}
+
+void CueEngine::pause(CueId cue)
+{
+    pump();
+    if (const auto it = m_byCue.find(cue); it != m_byCue.end())
+        setPaused(it->second, true);
+}
+
+void CueEngine::resume(CueId cue)
+{
+    pump();
+    if (const auto it = m_byCue.find(cue); it != m_byCue.end())
+        setPaused(it->second, false);
+    pump();
+}
+
+void CueEngine::pauseAll()
+{
+    pump();
+    std::vector<RunId> roots;
+    for (const auto& [id, rec] : m_runs)
+        if (rec->parent == 0)
+            roots.push_back(id);
+    for (RunId id : roots)
+        setPaused(id, true);
+}
+
+void CueEngine::resumeAll()
+{
+    pump();
+    std::vector<RunId> roots;
+    for (const auto& [id, rec] : m_runs)
+        if (rec->parent == 0)
+            roots.push_back(id);
+    for (RunId id : roots)
+        setPaused(id, false);
+    pump();
+}
+
+void CueEngine::restart(CueId cue)
+{
+    pump();
+    stopNow(cue);
+    pump(); // interruption éventuelle des parents, au même instant
+    if (m_project)
+        trigger(cue, m_project, 0);
+    pump();
+}
+
+void CueEngine::setPaused(RunId id, bool paused)
+{
+    Record* rec = find(id);
+    if (!rec || rec->paused == paused || rec->ending)
+        return;
+    std::vector<RunId> children;
+    for (const auto& [childId, child] : m_runs)
+        if (child->parent == id)
+            children.push_back(childId);
+    for (RunId c : children)
+        setPaused(c, paused);
+    rec = find(id);
+    if (!rec)
+        return;
+    if (paused) {
+        for (const auto& [t, task] : rec->tasks) {
+            m_scheduler.cancel(t);
+            rec->suspended.push_back({task.due - m_now, task.fn, t == rec->continueTask});
+        }
+        rec->tasks.clear();
+        rec->paused = true;
+        rec->stateBeforePause = rec->state;
+        rec->state = CueRunState::Paused;
+        if (rec->run)
+            rec->run->pause();
+        emitEvent(EngineEvent::Type::Paused, rec->cueRef.id());
+    } else {
+        rec->paused = false;
+        rec->state = rec->stateBeforePause;
+        std::vector<Record::SuspendedTask> tasks = std::exchange(rec->suspended, {});
+        for (const auto& task : tasks) {
+            const Scheduler::TaskId t = rec->scheduleShared(task.remaining, task.fn);
+            if (task.isContinue)
+                rec->continueTask = t;
+        }
+        if (rec->run)
+            rec->run->resume();
+        emitEvent(EngineEvent::Type::Resumed, rec->cueRef.id());
+    }
 }
 
 void CueEngine::stopAllNow()
@@ -308,12 +433,16 @@ void CueEngine::endRun(RunId id, EngineEvent::Type outcome)
         if (follow || continuePending) {
             stopChildren(id);
             // Les tâches de l'action sont annulées ; seule reste la tâche Auto-Continue en attente.
-            for (Scheduler::TaskId t : rec->tasks)
-                if (!continuePending || t != rec->continueTask)
+            std::optional<Record::PendingTask> keep;
+            for (const auto& [t, task] : rec->tasks) {
+                if (continuePending && t == rec->continueTask)
+                    keep = task;
+                else
                     m_scheduler.cancel(t);
+            }
             rec->tasks.clear();
-            if (continuePending)
-                rec->tasks.insert(rec->continueTask);
+            if (continuePending && keep)
+                rec->tasks.emplace(rec->continueTask, *keep);
             const CueId cue = rec->cueRef.id();
             emitEvent(EngineEvent::Type::Finished, cue);
             if (continuePending) {
@@ -354,9 +483,10 @@ void CueEngine::stopChildren(RunId id)
 
 void CueEngine::cancelTasks(Record& rec)
 {
-    for (Scheduler::TaskId t : rec.tasks)
+    for (const auto& [t, task] : rec.tasks)
         m_scheduler.cancel(t);
     rec.tasks.clear();
+    rec.suspended.clear();
 }
 
 void CueEngine::removeRun(RunId id, ChildOutcome outcome, std::optional<EngineEvent::Type> event)
@@ -368,11 +498,12 @@ void CueEngine::removeRun(RunId id, ChildOutcome outcome, std::optional<EngineEv
     cancelTasks(*rec);
     const CueId cue = rec->cueRef.id();
     const RunId parent = rec->parent;
+    const QString failure = rec->failure;
     std::unique_ptr<Record> owned = std::move(m_runs.at(id));
     m_runs.erase(id);
     m_byCue.erase(cue);
     if (event)
-        emitEvent(*event, cue);
+        emitEvent(*event, cue, *event == EngineEvent::Type::Error ? failure : QString());
 
     if (Record* p = find(parent)) {
         --p->children;

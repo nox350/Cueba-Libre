@@ -37,6 +37,9 @@ public:
     // Arrête une cue et ses descendants (Arrêter), de façon différée au même instant logique.
     virtual void stop(CueId target) = 0;
     virtual void warn(const QString& message) = 0;
+    // Échec de l'action (fichier illisible, sortie perdue…) : la cue se termine en erreur, avec
+    // ce message, de façon différée au même instant logique.
+    virtual void fail(const QString& message) = 0;
 };
 
 // Issue d'un enfant, telle que vue par son parent.
@@ -65,18 +68,35 @@ public:
         (void)child;
         (void)outcome;
     }
+    // Pause et reprise de l'action (les échéances programmées par la cue sont suspendues par le
+    // moteur lui-même, avec leur temps restant). Rien à faire pour une cue sans média.
+    virtual void pause() {}
+    virtual void resume() {}
 };
 
 class ICueExecutor {
 public:
     virtual ~ICueExecutor() = default;
     virtual std::unique_ptr<ICueRun> createRun(RunContext& context) const = 0;
+    // La cue vient sous la tête de lecture : l'exécuteur peut la préparer (préchargement).
+    virtual void prepare(const Cue& cue, const Project& project) const
+    {
+        (void)cue;
+        (void)project;
+    }
+    // PANIC : couper immédiatement tout ce que cet exécuteur fait sortir (médias).
+    virtual void panic() const {}
 };
 
 class ExecutorRegistry {
 public:
     bool add(const CueTypeId& type, std::unique_ptr<ICueExecutor> executor);
     const ICueExecutor* find(const CueTypeId& type) const;
+    void forEach(const std::function<void(const ICueExecutor&)>& fn) const
+    {
+        for (const auto& [type, e] : m_executors)
+            fn(*e);
+    }
 
 private:
     std::unordered_map<QString, std::unique_ptr<ICueExecutor>> m_executors;

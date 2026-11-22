@@ -22,6 +22,8 @@ const char* eventName(EngineEvent::Type type)
     case EngineEvent::Type::Warning: return "avertissement";
     case EngineEvent::Type::Error: return "erreur";
     case EngineEvent::Type::Panic: return "PANIC";
+    case EngineEvent::Type::Paused: return "en pause";
+    case EngineEvent::Type::Resumed: return "reprise";
     }
     return "?";
 }
@@ -32,8 +34,9 @@ const char* eventName(EngineEvent::Type type)
 // il ne rappelle jamais le moteur. Les événements collectés partent après chaque opération.
 class EngineHost::Worker final : public QObject {
 public:
-    Worker(EngineHost* host, std::shared_ptr<const ExecutorRegistry> executors)
-        : m_host(host), m_engine(m_clock, std::move(executors)), m_timer(this)
+    Worker(EngineHost* host, std::shared_ptr<const ExecutorRegistry> executors, std::shared_ptr<const IClock> clock)
+        : m_host(host), m_clockHolder(clock ? std::move(clock) : std::make_shared<SteadyClock>()), m_clock(*m_clockHolder),
+          m_engine(m_clock, std::move(executors)), m_timer(this)
     {
         m_timer.setSingleShot(true);
         m_timer.setTimerType(Qt::PreciseTimer);
@@ -114,17 +117,24 @@ private:
     }
 
     EngineHost* m_host;
-    SteadyClock m_clock;
+    std::shared_ptr<const IClock> m_clockHolder;
+    const IClock& m_clock;
     CueEngine m_engine;
     QTimer m_timer;
     std::vector<EngineEvent> m_pending;
     std::shared_ptr<const Project> m_project; // pour nommer les cues dans le journal
 };
 
-EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObject* parent) : QObject(parent)
+EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObject* parent)
+    : EngineHost(std::move(executors), nullptr, parent)
+{
+}
+
+EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, std::shared_ptr<const IClock> clock, QObject* parent)
+    : QObject(parent)
 {
     m_thread.setObjectName(QStringLiteral("cueba-engine"));
-    m_worker = new Worker(this, std::move(executors));
+    m_worker = new Worker(this, std::move(executors), std::move(clock));
     m_worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     m_thread.start(QThread::TimeCriticalPriority);
@@ -192,6 +202,31 @@ void EngineHost::stopAll()
 void EngineHost::panic()
 {
     post([](CueEngine& e) { e.panic(); });
+}
+
+void EngineHost::pause(CueId cue)
+{
+    post([cue](CueEngine& e) { e.pause(cue); });
+}
+
+void EngineHost::resume(CueId cue)
+{
+    post([cue](CueEngine& e) { e.resume(cue); });
+}
+
+void EngineHost::pauseAll()
+{
+    post([](CueEngine& e) { e.pauseAll(); });
+}
+
+void EngineHost::resumeAll()
+{
+    post([](CueEngine& e) { e.resumeAll(); });
+}
+
+void EngineHost::restart(CueId cue)
+{
+    post([cue](CueEngine& e) { e.restart(cue); });
 }
 
 CueRunState EngineHost::state(CueId cue) const

@@ -24,6 +24,9 @@ class EngineHost : public QObject {
     Q_OBJECT
 public:
     explicit EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObject* parent = nullptr);
+    // clock : horloge partagée avec les moteurs média (mêmes instants) ; nulle : SteadyClock propre.
+    EngineHost(std::shared_ptr<const ExecutorRegistry> executors, std::shared_ptr<const IClock> clock,
+               QObject* parent = nullptr);
     // Arrête toutes les cues, puis le thread moteur.
     ~EngineHost() override;
 
@@ -34,6 +37,11 @@ public:
     void stop(CueId cue);
     void stopAll();
     void panic();
+    void pause(CueId cue);
+    void resume(CueId cue);
+    void pauseAll();
+    void resumeAll();
+    void restart(CueId cue);
 
     // Dernier état reçu du thread moteur.
     const EngineStatus& status() const { return m_status; }

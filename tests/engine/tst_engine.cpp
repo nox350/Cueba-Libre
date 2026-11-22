@@ -26,6 +26,8 @@ QString typeName(EngineEvent::Type t)
     case EngineEvent::Type::Warning: return QStringLiteral("Warn");
     case EngineEvent::Type::Error: return QStringLiteral("Error");
     case EngineEvent::Type::Panic: return QStringLiteral("Panic");
+    case EngineEvent::Type::Paused: return QStringLiteral("Pause");
+    case EngineEvent::Type::Resumed: return QStringLiteral("Resume");
     }
     return {};
 }
@@ -151,6 +153,50 @@ private:
 class CounterExecutor final : public ICueExecutor {
 public:
     std::unique_ptr<ICueRun> createRun(RunContext& c) const override { return std::make_unique<CounterRun>(c); }
+};
+
+// Type « sonde », défini uniquement ici (phase 3, étape 5) : compte les préparations, les PANIC,
+// les pauses et les reprises transmises à l'exécution ; échoue au démarrage si la cue s'appelle
+// « échec » ; sinon reste en cours jusqu'à son arrêt.
+struct ProbeParams final : CueParamsBase<ProbeParams> {
+    friend bool operator==(const ProbeParams&, const ProbeParams&) = default;
+};
+class ProbeType final : public ICueType {
+public:
+    CueTypeId id() const override { return QStringLiteral("test.probe"); }
+    CueCategory category() const override { return CueCategory::Control; }
+    QString displayName() const override { return QStringLiteral("Sonde"); }
+    std::unique_ptr<CueParams> createParams() const override { return std::make_unique<ProbeParams>(); }
+    Result<std::unique_ptr<CueParams>> readParams(const QJsonObject&) const override
+    {
+        return std::unique_ptr<CueParams>(std::make_unique<ProbeParams>());
+    }
+    QJsonObject writeParams(const CueParams&) const override { return {}; }
+};
+struct ProbeCounts {
+    std::vector<CueId> prepared;
+    int panics = 0, pauses = 0, resumes = 0;
+};
+ProbeCounts g_probe;
+class ProbeRun final : public ICueRun {
+public:
+    explicit ProbeRun(RunContext& c) : m_c(c) {}
+    void start() override
+    {
+        if (m_c.cue().name == QStringLiteral("échec"))
+            m_c.fail(QStringLiteral("fichier illisible"));
+    }
+    void pause() override { ++g_probe.pauses; }
+    void resume() override { ++g_probe.resumes; }
+
+private:
+    RunContext& m_c;
+};
+class ProbeExecutor final : public ICueExecutor {
+public:
+    std::unique_ptr<ICueRun> createRun(RunContext& c) const override { return std::make_unique<ProbeRun>(c); }
+    void prepare(const Cue& cue, const Project&) const override { g_probe.prepared.push_back(cue.id()); }
+    void panic() const override { ++g_probe.panics; }
 };
 
 } // namespace
@@ -919,6 +965,151 @@ private slots:
         b.advance(30s);
         QCOMPARE(b.count(EngineEvent::Type::Started, pre), 0);
         QCOMPARE(b.count(EngineEvent::Type::Started, afterPost), 0);
+    }
+
+    // ---- Phase 3, étape 5 : pause, reprise, redémarrage, échec, PANIC, préparation ----
+
+    void pauseSuspendsRemainingTime()
+    {
+        // Attente de 1 s : pause à 300 ms pendant 5 s ; elle finit 700 ms après la reprise (6,0 s).
+        Bench b;
+        const CueId w = b.wait("1", 1s, b.root());
+        b.startEngine();
+        b.engine->start(w);
+        b.advance(300ms);
+        b.engine->pause(w);
+        QCOMPARE(b.engine->state(w), CueRunState::Paused);
+        b.advance(5s);
+        QCOMPARE(b.engine->state(w), CueRunState::Paused);
+        b.engine->pause(w); // déjà en pause : sans effet
+        b.engine->resume(w);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        b.advance(699ms);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        b.advance(1ms);
+        QCOMPARE(b.engine->state(w), CueRunState::Idle);
+        QCOMPARE(b.trace({EngineEvent::Type::Started, EngineEvent::Type::Paused, EngineEvent::Type::Resumed,
+                          EngineEvent::Type::Finished}),
+                 (QStringList{"Start:1@0", "Pause:1@300", "Resume:1@5300", "End:1@6000"}));
+    }
+
+    void pauseDuringPreWaitAndPostWait()
+    {
+        // Pré-attente de 500 ms (pause à 200 ms, 1 s) ; Auto-Follow avec post-attente de 400 ms
+        // (pause à 100 ms dans la post-attente, 2 s) : la suivante part après les temps restants.
+        Bench b;
+        const CueId a = b.chained("1", 0ms, ContinueMode::AutoFollow, 400ms, b.root(), 500ms);
+        const CueId next = b.add(cuetype::Memo, "2", b.root());
+        b.startEngine();
+        b.engine->start(a);
+        b.advance(200ms);
+        b.engine->pause(a);
+        b.advance(1s);
+        b.engine->resume(a); // à 1 200 ms, il reste 300 ms de pré-attente
+        b.advance(300ms);    // action (Mémo) à 1 500 ms, puis post-attente
+        QCOMPARE(b.engine->state(a), CueRunState::PostWait);
+        b.advance(100ms);
+        b.engine->pause(a);
+        b.advance(2s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, next), 0);
+        b.engine->resume(a); // à 3 600 ms, il reste 300 ms de post-attente
+        b.advance(299ms);
+        QCOMPARE(b.count(EngineEvent::Type::Started, next), 0);
+        b.advance(1ms);
+        QCOMPARE(b.trace({EngineEvent::Type::Started}), (QStringList{"Start:1@1500", "Start:2@3900"}));
+    }
+
+    void groupPauseAndPauseAll()
+    {
+        // Un groupe en pause met ses enfants en pause ; Tout mettre en pause / Tout reprendre.
+        Bench b;
+        b.executors->add(QStringLiteral("test.probe"), std::make_unique<ProbeExecutor>());
+        QVERIFY(b.types->add(std::make_unique<ProbeType>()).ok());
+        const CueId g = b.group("1", GroupMode::Parallel, b.root());
+        const CueId w = b.wait("1.1", 1s, ContainerRef::group(g));
+        const CueId probe = b.add(QStringLiteral("test.probe"), "1.2", ContainerRef::group(g));
+        const CueId other = b.wait("2", 1s, b.root());
+        b.startEngine();
+        g_probe = {};
+        b.engine->start(g);
+        b.engine->start(other);
+        b.advance(500ms);
+        b.engine->pause(g);
+        QCOMPARE(b.engine->state(w), CueRunState::Paused);
+        QCOMPARE(b.engine->state(probe), CueRunState::Paused);
+        QCOMPARE(b.engine->state(other), CueRunState::Running);
+        QCOMPARE(g_probe.pauses, 1);
+        b.engine->pauseAll();
+        QCOMPARE(b.engine->state(other), CueRunState::Paused);
+        b.advance(10s);
+        b.engine->resumeAll();
+        QCOMPARE(g_probe.resumes, 1);
+        b.advance(500ms);
+        QCOMPARE(b.engine->state(w), CueRunState::Idle);
+        QCOMPARE(b.engine->state(other), CueRunState::Idle);
+        QCOMPARE(b.engine->state(probe), CueRunState::Running); // la sonde attend son arrêt
+        // Une cue arrêtée pendant sa pause s'arrête normalement.
+        b.engine->pause(g);
+        b.engine->stop(g);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void restartFromTheBeginning()
+    {
+        Bench b;
+        const CueId w = b.wait("1", 1s, b.root());
+        b.startEngine();
+        b.engine->start(w);
+        b.advance(600ms);
+        b.engine->restart(w);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        b.advance(999ms);
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+        b.advance(1ms);
+        QCOMPARE(b.trace({EngineEvent::Type::Started, EngineEvent::Type::Stopped, EngineEvent::Type::Finished}),
+                 (QStringList{"Start:1@0", "Stop:1@600", "Start:1@600", "End:1@1600"}));
+        b.engine->restart(w); // cue inactive : simple démarrage
+        QCOMPARE(b.engine->state(w), CueRunState::Running);
+    }
+
+    void failEndsInErrorWithMessage()
+    {
+        // RunContext::fail : événement Error avec le message ; le groupe séquentiel parent s'arrête.
+        Bench b;
+        b.executors->add(QStringLiteral("test.probe"), std::make_unique<ProbeExecutor>());
+        QVERIFY(b.types->add(std::make_unique<ProbeType>()).ok());
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        const CueId bad = b.add(QStringLiteral("test.probe"), "1.1", ContainerRef::group(g),
+                                [](Cue& c) { c.name = QStringLiteral("échec"); });
+        b.wait("1.2", 1s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(1ms);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        const auto it = std::find_if(b.events.begin(), b.events.end(), [&](const EngineEvent& e) {
+            return e.type == EngineEvent::Type::Error && e.cue == bad;
+        });
+        QVERIFY(it != b.events.end());
+        QCOMPARE(it->message, QStringLiteral("fichier illisible"));
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+    }
+
+    void panicReachesExecutorsAndPlayheadPrepares()
+    {
+        Bench b;
+        b.executors->add(QStringLiteral("test.probe"), std::make_unique<ProbeExecutor>());
+        QVERIFY(b.types->add(std::make_unique<ProbeType>()).ok());
+        const CueId p1 = b.add(QStringLiteral("test.probe"), "1", b.root());
+        const CueId memo = b.add(cuetype::Memo, "2", b.root());
+        b.startEngine();
+        g_probe = {};
+        b.engine->setPlayhead(p1); // préparation de la cue qui partira au GO
+        b.engine->setPlayhead(memo); // le Mémo n'a rien à préparer
+        QCOMPARE(g_probe.prepared, std::vector<CueId>{p1});
+        b.engine->start(p1);
+        b.engine->panic();
+        QCOMPARE(g_probe.panics, 1);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
     }
 
     void customTypeRunsWithoutEngineChanges()

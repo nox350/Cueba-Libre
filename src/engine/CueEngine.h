@@ -17,7 +17,7 @@
 
 namespace cueba {
 
-enum class CueRunState { Idle, PreWait, Running, PostWait };
+enum class CueRunState { Idle, PreWait, Running, PostWait, Paused };
 
 struct EngineEvent {
     enum class Type {
@@ -31,6 +31,8 @@ struct EngineEvent {
         Warning,
         Error,          // non exécutée (cue invalide, type inconnu…)
         Panic,          // procédure d'urgence exécutée (cue nulle)
+        Paused,         // mise en pause (échéances suspendues)
+        Resumed,        // reprise après une pause
     };
     Type type;
     CueId cue;
@@ -66,6 +68,15 @@ public:
     void start(CueId cue);
     void stop(CueId cue);  // la cue et ses descendants seulement
     void stopAll();
+    // Pause : la cue et ses descendants ; leurs échéances (pré-attente, durée, post-attente,
+    // continuation) sont suspendues avec leur temps restant ; un média se met en pause. Reprise :
+    // tout repart d'où il était. Sans effet sur une cue inactive ou déjà dans l'état demandé.
+    void pause(CueId cue);
+    void resume(CueId cue);
+    void pauseAll();
+    void resumeAll();
+    // Redémarre une cue depuis le début : arrêt (s'il y a lieu) puis nouveau déclenchement.
+    void restart(CueId cue);
     // Procédure d'urgence : arrête immédiatement toutes les cues et retire toutes les tâches
     // programmées (continuations, arrêts différés…). À partir de la phase 3, elle coupera aussi
     // les moteurs média. Événement Panic.
@@ -97,6 +108,7 @@ private:
     void emitEvent(EngineEvent::Type type, CueId cue, const QString& message = {});
     void pump();
     void stopNow(CueId cue);
+    void setPaused(RunId id, bool paused);
     void stopAllNow();
     Record* find(RunId id) const;
 
