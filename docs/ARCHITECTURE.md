@@ -99,7 +99,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 - brevets : FFmpeg déclare ne pas savoir si ses algorithmes sont brevetés. H.264, HEVC, AAC, etc. peuvent être soumis à des licences de brevets **selon le pays et l'usage**. Une évaluation juridique sera nécessaire avant toute distribution publique (je ne peux pas la fournir) ;
 - garde-fou prévu (phase 4) : vérification au démarrage de `avcodec_license()` / `avutil_license()`, avec avertissement en développement et refus dans une version distribuée si la chaîne indique GPL.
 
-**[DÉCIDÉ] FFmpeg compilée par nos soins en LGPL** dès la phase 3 (décodage audio), dans un préfixe local, avec une version figée. Les paquets FFmpeg d'apt (GPL) ne sont jamais utilisés pour compiler Cueba - Libre. La version de FFmpeg et les options de configuration exactes seront soumises à validation au début de la phase 3.
+**[DÉCIDÉ] FFmpeg compilée par nos soins en LGPL** dès la phase 3 (décodage audio), dans un préfixe local, avec une version figée. Les paquets FFmpeg d'apt (GPL) ne sont jamais utilisés pour compiler Cueba - Libre. **Fait le 2026-11-22** : FFmpeg **9.0.2**, choisie par l'utilisateur, compilée par `tools/build-ffmpeg.sh`, avec la configuration exacte et les vérifications décrites dans `DEPENDENCIES.md`. Le garde-fou prévu en phase 4 est avancé : `avcodec_license()` et les autres sont vérifiées au démarrage dès la phase 3. En développement, un échec est seulement écrit au journal ; avec `CUEBA_DISTRIBUTION`, l'application refuse de démarrer.
 
 ---
 
@@ -120,6 +120,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 | `cueba_media_api` | **Interfaces abstraites** : `IAudioEngine`, `IVideoEngine`, `IDisplayManager`, `IPlaybackInstance`, événements | core |
 | `cueba_scheduler` | Horloge monotone, file d'événements temporisés, pré-attente/post-attente | core |
 | `cueba_engine` | Exécution des cues : GO/STOP, groupes, auto-continue/auto-follow, exécuteurs par type | model, scheduler, media_api |
+| `cueba_ffmpeg` | **Phase 3, étape 0** : accès commun à FFmpeg 9.0.2 LGPL (`ffmpeg::info`, `ffmpeg::checkLicense`), lié par l'application et, ensuite, par l'audio et la vidéo. CMake ne trouve FFmpeg que dans `CUEBA_FFMPEG_ROOT` | core, FFmpeg |
 | `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
 | `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
 | `cueba_render` | Rendu OpenGL des surfaces, fenêtres de sortie | video, media_api, Qt Gui |

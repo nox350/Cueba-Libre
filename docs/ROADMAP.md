@@ -7,7 +7,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée et validée** le 2026-11-22 : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf GD3 (partiel), voir « Reste incomplet » |
-| 3 | Moteur audio et routage multi-périphériques | Non commencée |
+| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étape 1 (prototype) en cours |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
 | 6 | MIDI, OSC et Timecode | Non commencée |
@@ -127,7 +127,48 @@ Vérifiés le 2026-11-22 (Linux Mint 22, X11). Un critère n'est coché que s'il
 - **Windows et macOS** : ni compilés ni testés (problème connu K4) → phase 9.
 
 ## Phase 3 — Moteur audio et routage multi-périphériques
-Prototype de comparaison miniaudio/RtAudio (critères dans `ARCHITECTURE.md` §2.1), FFmpeg LGPL (si décision (a)), décodage, détection des périphériques, sorties multiples, matrice de routage, niveaux, fondus, boucles, pause/reprise, préchargement, Panic, mesure de dérive entre cartes.
+Plan validé le 2026-11-22 (avec vos ajustements). Étapes :
+0. FFmpeg LGPL.
+1. Prototype de mesure de la bibliothèque audio (**point d'arrêt**).
+2. Cœur temps réel hors périphérique (files sans verrou, mixeur).
+3. Décodage et sondage.
+4. Périphériques et moteur.
+5. Type de cue Audio et moteur de cues, avec un chemin minimal pour entendre un son : menu « Nouvelle cue Audio », champ fichier dans l'inspecteur, stéréo sur un seul périphérique (**point d'arrêt**).
+6. Routage, matériel et interface.
+7. Dépôt de fichiers audio, qui ferme GD3 et K15.
+8. Fin de phase.
+
+Décisions :
+- une cue sur **un seul périphérique physique** ;
+- tampon de 256 trames par défaut ;
+- pas de reprise automatique après la perte d'un périphérique ;
+- vitesse de lecture et zones de boucle en phase 7 ;
+- FFmpeg **9.0.2**.
+
+### Prototype (étape 1) : critères qui décident de la bibliothèque
+- **P1** : énumération réelle, 100 % des sorties, aucune inventée.
+- **P2** : 2 périphériques en même temps pendant 30 min, **0 xrun à 256 trames / 48 kHz**. 128 trames est mesuré pour information.
+- **P3** : 8 canaux, chaque fréquence sur son canal, séparation ≥ 40 dB.
+- **P4** : 32 voix, callback < 50 % de la période.
+- **P5** : débranchement détecté en ≤ 2 s sans plantage, l'autre sortie sans xrun ; réapparition en ≤ 5 s.
+- **P6** : dérive entre cartes, mesurée seulement.
+- Si miniaudio échoue, RtAudio est prototypé. Si miniaudio **et** RtAudio échouent sur P3 ou P5, un backend PipeWire natif (libpipewire) est prototypé aussi.
+
+### Critères d'acceptation (chacun associé à un test ou une procédure)
+- [ ] N1. FFmpeg liée en LGPL 2.1+, vérifiée par `tst_ffmpeg_license` et au démarrage ; aucune bibliothèque GPL ni non libre.
+- [ ] N2. Bibliothèque audio choisie d'après P1 à P6, résultats documentés.
+- [ ] N3. 0 allocation et aucun verrou dans le callback (test par compteurs) ; files sans verrou propres sous TSan.
+- [ ] N4. WAV, AIFF, FLAC, MP3, AAC, Vorbis et Opus décodés, avec une durée réelle exacte à ± 1 trame.
+- [ ] N5. Mixeur numériquement exact : gains, balance, routage, courbes de fondu, jonction de boucle ; pause / reprise sans clic ; démarrage à la trame demandée.
+- [ ] N6. Cycle complet de la cue Audio : préchargement, GO, fin, Auto-Follow, STOP avec fondu, Tout arrêter, PANIC, PAUSE / RESUME / PAUSE ALL / RESUME ALL / RESTART.
+- [ ] N7. Énumération réelle, sans liste codée en dur ; déconnexion signalée sans plantage, les autres continuent ; réouverture au retour.
+- [ ] N8. Deux cues sur deux cartes en même temps, et routage de canaux individuels en 8 canaux (votre matériel).
+- [ ] N9. Dépôt de fichiers audio avec les 4 choix (ferme GD3), une étape d'annulation, refus en Spectacle.
+- [ ] N10. Routage, patch et matériel verrouillés dans la logique en Spectacle ; niveaux en direct actifs.
+- [ ] N11. Dérive entre cartes mesurée et documentée ; aucune promesse « à l'échantillon près ».
+- [ ] N12. 0 avertissement ; `ctest` à 100 % en Debug, en Release, sous ASan/UBSan et sous TSan (audio) ; documentation et procédures P3 à jour.
+
+N1 sera coché à la fin de la phase, avec les autres. À ce jour, il est déjà prouvé par `tst_ffmpeg_license`.
 
 ## Phase 4 — Moteur vidéo, sorties multiples, transport déporté
 Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu OpenGL, gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.

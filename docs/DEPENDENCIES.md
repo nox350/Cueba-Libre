@@ -1,12 +1,14 @@
 # Cueba - Libre — Dépendances
 
-Mise à jour : 2026-11-22 (fin de phase 1 : aucune nouvelle dépendance ; seuls les modules Qt déjà listés sont utilisés). Les informations de licence et de version viennent des sites et dépôts officiels consultés à cette date.
+Mise à jour : 2026-11-22 (phase 3, étapes 0 et 1 : FFmpeg 9.0.2 LGPL et miniaudio 0.11.26 intégrées). Les informations de licence et de version viennent des sites et dépôts officiels consultés à cette date.
 
 ## Retenues
 
 | Nom | Version | Licence | Dépôt / site officiel | Obligations de redistribution | Brevets / codecs | Usage |
 |---|---|---|---|---|---|---|
 | Qt 6 (Core, Gui, Widgets, Test ; DBus et ICU tirés par Gui/Core) | **6.12.0 LTS** (≥ 6.12 exigé par CMake), via l'installateur officiel | Modules utilisés : `LGPL-3.0-only` (au choix avec GPL-2.0/3.0 ou commerciale), vérifié dans le SBOM `qtbase-6.12.0.spdx`. ICU 73 fournie avec Qt : licence Unicode (texte à joindre en phase 9) | https://www.qt.io , https://code.qt.io | Liens dynamiques ; fournir le source de Qt ou une offre écrite ; permettre la recompilation et la réinstallation (LGPLv3, pas de tivoïsation) ; texte de licence | — | Application, interface, tests (Qt Test) |
+| FFmpeg (libavformat, libavcodec, libavutil, libswresample ; libswscale et libavfilter compilées, non liées) | **9.0.2** (2026-09-18), compilée par `tools/build-ffmpeg.sh` dans `~/.local/share/cueba-libre-deps/ffmpeg-9.0.2`, hors du dépôt. Archive de https://ffmpeg.org/releases, signature GPG vérifiée (clé « FFmpeg release signing key », empreinte `FCF9 86EA 15E6 E293 A564 4F10 B432 2F04 D676 58D8`), SHA-256 `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`. Version choisie par l'utilisateur le 2026-11-22 (la 9.1, sortie le 2026-11-20, était trop récente) | **LGPL 2.1 ou ultérieure**. Configuration : `--enable-shared --disable-static --enable-pic --disable-autodetect --disable-programs --disable-doc --disable-avdevice --disable-network`, jamais `--enable-gpl`, `--enable-nonfree`, `--enable-version3` ni `--enable-lib*`. Vérifié par le script (`config.h`, `ldd`), par `tst_ffmpeg_license` et au démarrage de l'application | https://ffmpeg.org | Liens dynamiques ; fournir le code source de FFmpeg 9.0.2 et le script de compilation, ou une offre écrite ; texte LGPL 2.1 (`third_party/licenses/ffmpeg/`) ; permettre le remplacement des bibliothèques | **Brevets possibles** selon le pays : AAC, MP3 et d'autres codecs. Avis juridique nécessaire avant toute diffusion publique (R7). Décodeurs natifs utilisés, aucune bibliothèque de codec externe | Décodage audio (phase 3), vidéo (phase 4) |
+| miniaudio | **0.11.26** (2026-10-31), en-tête unique intégré au dépôt (`third_party/miniaudio/`, SHA-256 `6b376c7f…c3e0e`, non modifié) | Au choix : domaine public (Unlicense) ou MIT No Attribution | https://github.com/mackron/miniaudio | Aucune obligation ; le fichier `LICENSE` est conservé | — | Prototype `tools/audio-probe` (phase 3, étape 1) ; retenue **provisoirement** jusqu'à la décision sur les mesures P1 à P6 |
 | CMake | 3.28.3 (système) | BSD-3-Clause | https://cmake.org | Outil de build, non redistribué | — | Build |
 | Ninja | 1.11.1 (apt, installé) | Apache-2.0 | https://ninja-build.org | Outil de build, non redistribué | — | Build |
 | GCC / libstdc++ | 13.3.0 (système) | GPLv3 avec exception GCC Runtime Library | https://gcc.gnu.org | L'exception permet de distribuer les binaires compilés sans contrainte GPL | — | Compilation |
@@ -15,10 +17,8 @@ Mise à jour : 2026-11-22 (fin de phase 1 : aucune nouvelle dépendance ; seuls 
 
 | Nom | Version vérifiée | Licence | Dépôt | Statut |
 |---|---|---|---|---|
-| miniaudio | 0.11.26 (2026-10-31) | Domaine public (Unlicense) **ou** MIT-0, au choix | https://github.com/mackron/miniaudio | **Retenue provisoirement** ; prototype multi-sorties et multicanal en phase 3 |
 | RtAudio | 6.0.1 (apt : 5.2.0) | Type MIT, clause non contraignante | https://github.com/thestk/rtaudio | Alternative audio |
 | RtMidi | 6.1.0 (apt : 5.0.0) | Type MIT, clause non contraignante | https://github.com/thestk/rtmidi | Prévu en phase 6 |
-| FFmpeg | à compiler en LGPL (système : 6.1.1 **GPL**, jamais utilisée) | LGPL 2.1+ sans `--enable-gpl` ni `--enable-nonfree` | https://ffmpeg.org | **Décidé** : compilée par nos soins en LGPL, phase 3 ; version et options à valider à ce moment |
 | libmpv | — | GPLv2+ par défaut, LGPLv2.1+ avec `-Dgpl=false` | https://github.com/mpv-player/mpv | **Repli** si le prototype vidéo maison échoue (ARCHITECTURE §2.2) |
 | GStreamer | — | LGPL (cœur) | https://gstreamer.freedesktop.org | **Non recommandée** (voir ARCHITECTURE §2.2) |
 
@@ -27,4 +27,6 @@ Installés par l'utilisateur le 2026-11-21 :
 ```
 sudo apt install ninja-build libgl-dev libegl-dev libasound2-dev libpipewire-0.3-dev libjack-jackd2-dev libpulse-dev
 ```
+Installés par l'utilisateur le 2026-11-22 (phase 3) : `pipewire-jack` 1.0.5 (clients JACK servis par PipeWire, via `pw-jack`) et `nasm` 2.16.01 (assembleur des optimisations x86 de FFmpeg).
+
 `libgl-dev` et `libegl-dev` sont nécessaires à `find_package(Qt6 Gui)` (OpenGL). Les en-têtes audio servent à la phase 3. FFmpeg `-dev` est **volontairement exclu** (paquets GPL).

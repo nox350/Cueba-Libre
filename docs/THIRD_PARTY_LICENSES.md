@@ -12,5 +12,19 @@ Ce fichier recense les composants tiers **effectivement intégrés ou liés** au
   4. Inclure le texte de la LGPLv3 et la mention de copyright de Qt.
 - Source : https://www.qt.io/licensing/open-source-lgpl-obligations
 
+## FFmpeg 9.0.2 (bibliothèques liées dynamiquement)
+- Licence : **LGPL 2.1 ou ultérieure** (`avcodec_license()` et les autres renvoient « LGPL version 2.1 or later », vérifié par `tst_ffmpeg_license`). Aucune option GPL, non libre ou LGPL 3 ; aucune bibliothèque externe.
+- Textes : `third_party/licenses/ffmpeg/COPYING.LGPLv2.1` et `third_party/licenses/ffmpeg/LICENSE.md`, copiés de l'archive officielle 9.0.2.
+- Obligations à respecter lors de toute distribution :
+  1. Liens dynamiques (`--enable-shared --disable-static`).
+  2. Fournir le code source de FFmpeg 9.0.2 et la façon de le compiler (`tools/build-ffmpeg.sh`), ou une offre écrite.
+  3. Permettre à l'utilisateur de remplacer les bibliothèques FFmpeg.
+  4. Inclure le texte de la LGPL 2.1.
+- Brevets : FFmpeg ne garantit pas l'absence de brevets (AAC, MP3…). Avis juridique avant toute diffusion publique.
+
+## miniaudio 0.11.26 (en-tête intégré au dépôt)
+- Licence au choix : domaine public (Unlicense) ou MIT No Attribution. Texte : `third_party/miniaudio/LICENSE`.
+- Aucune obligation de redistribution. Pour l'instant, utilisée seulement par l'outil de mesure `tools/audio-probe`, qui n'est pas distribué.
+
 ## Non encore intégrés
-FFmpeg, miniaudio/RtAudio, RtMidi : voir `DEPENDENCIES.md`. Ils seront ajoutés ici au moment de leur intégration, avec le texte de licence complet.
+RtAudio (seulement si miniaudio échoue au prototype), RtMidi (phase 6) : voir `DEPENDENCIES.md`.

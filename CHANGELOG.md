@@ -1,5 +1,14 @@
 # Changelog — Cueba - Libre
 
+## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté
+- Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
+- miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.
+### Résolu
+- K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
+### Vérifié
+- Étape 0 : `ctest` 17/17 en Debug, Linux Mint 22.
+
 ## [Non publié] — Phase 2 (2026-11-22, terminée et validée)
 ### Ajouté
 - Étapes 1 à 8 : Auto-Continue et Auto-Follow dans le moteur ; PANIC et Tout arrêter globaux ; opérations de liste (coller, dupliquer, regrouper, dissocier, déplacer, renuméroter, couleurs, activation) ; préférences machine ; modes Édition et Spectacle ; thème, commandes générales et états visibles ; liste des cues complète ; inspecteur.

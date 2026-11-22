@@ -12,9 +12,18 @@ Plateforme de développement : Linux Mint 22 (x86_64). Windows et macOS : **non 
 
 Vérifié le 2026-11-22 (fin de phase 2) sur Linux Mint 22 : configuration, compilation complète sans avertissement (`-Wall -Wextra -Wpedantic`) en Debug, en Release et sous ASan/UBSan, `ctest` à 100 % (16 exécutables) dans les trois configurations.
 
+## FFmpeg LGPL (obligatoire depuis la phase 3)
+La FFmpeg du système est GPL : elle n'est jamais utilisée. Compilez la nôtre une fois (environ 5 minutes, réseau nécessaire pour télécharger l'archive officielle) :
+```
+sudo apt install nasm          # optimisations x86 de FFmpeg (fait le 2026-11-22)
+tools/build-ffmpeg.sh          # FFmpeg 9.0.2 : signature et SHA-256 vérifiés, configuration LGPL contrôlée
+```
+Le script affiche le préfixe d'installation (par défaut `~/.local/share/cueba-libre-deps/ffmpeg-9.0.2`, réglable par `CUEBA_DEPS`). Passez-le à CMake avec `-DCUEBA_FFMPEG_ROOT=…` : sans lui, la configuration s'arrête avec un message.
+
 ## Configurer, compiler, tester
 ```
-cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" \
+      -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2"
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
@@ -25,16 +34,19 @@ Remplacez `<x>` par le numéro de correctif installé. Aucun chemin n'est codé 
 ## Release et sanitizers
 ```
 # Release (mesures de performance)
-cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" \
+      -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2"
 cmake --build build-release
 ctest --test-dir build-release --output-on-failure
 
 # AddressSanitizer + UndefinedBehaviorSanitizer
 cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
-      -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+      -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2"
 cmake --build build-asan
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
       ctest --test-dir build-asan --output-on-failure
 ```
 Les mesures affichées par les tests (`ctest -V`) ne sont significatives qu'en Release.
+
+Version distribuée : ajoutez `-DCUEBA_DISTRIBUTION=ON`. L'application refuse alors de démarrer si la FFmpeg chargée n'est pas en LGPL 2.1+ ; en développement, elle l'écrit seulement dans le journal.

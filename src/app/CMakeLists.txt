@@ -1,2 +1,5 @@
 qt_add_executable(cueba-libre main.cpp)
-target_link_libraries(cueba-libre PRIVATE cueba_ui cueba_log Qt6::Widgets)
+target_link_libraries(cueba-libre PRIVATE cueba_ui cueba_log cueba_ffmpeg Qt6::Widgets)
+if(CUEBA_DISTRIBUTION)
+    target_compile_definitions(cueba-libre PRIVATE CUEBA_DISTRIBUTION=1)
+endif()

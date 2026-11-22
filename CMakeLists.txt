@@ -23,6 +23,22 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+# FFmpeg compilée par nos soins en LGPL 2.1+ (tools/build-ffmpeg.sh), jamais celle du système.
+set(CUEBA_FFMPEG_ROOT "" CACHE PATH "Préfixe de la FFmpeg LGPL (résultat de tools/build-ffmpeg.sh)")
+if(NOT CUEBA_FFMPEG_ROOT OR NOT EXISTS "${CUEBA_FFMPEG_ROOT}/lib/pkgconfig/libavcodec.pc")
+    message(FATAL_ERROR "FFmpeg LGPL introuvable. Compilez-la avec tools/build-ffmpeg.sh, puis passez "
+                        "-DCUEBA_FFMPEG_ROOT=<préfixe affiché par le script> (voir docs/BUILD_INSTRUCTIONS.md).")
+endif()
+find_package(PkgConfig REQUIRED)
+# Seul ce préfixe est consulté : une FFmpeg du système (GPL) ne peut pas être prise par erreur.
+set(ENV{PKG_CONFIG_LIBDIR} "${CUEBA_FFMPEG_ROOT}/lib/pkgconfig")
+set(ENV{PKG_CONFIG_PATH} "")
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
+unset(ENV{PKG_CONFIG_LIBDIR})
+
+# Version distribuée : l'application refuse de démarrer si FFmpeg n'est pas LGPL.
+option(CUEBA_DISTRIBUTION "Construire une version destinée à être distribuée" OFF)
+
 enable_testing()
 
 add_subdirectory(src)
