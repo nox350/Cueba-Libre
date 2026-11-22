@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -414,6 +415,17 @@ struct Output {
     std::uint64_t reopenCount = 0;
     std::string internal; // format réellement ouvert
     ma_channel channelMap[MA_MAX_CHANNELS] = {}; // carte de canaux explicite (voir openOutput)
+    // Fermeture / réouverture faites dans un thread à part : un appel de miniaudio qui ne rend
+    // pas la main ne bloque ni l'affichage ni le rapport (constaté en P5 le 2026-11-22).
+    std::thread worker;
+    std::atomic<bool> busy{false};
+    std::string busyWhat;               // écrit avant busy = true, lu par le thread principal
+    std::int64_t busyStartNs = 0;
+    bool blockedReported = false;
+    bool pendingReopen = false;
+    std::int64_t closedNs = 0;          // fin de la fermeture après la disparition
+    std::string reopenError;            // écrit par le thread avant busy = false
+    std::atomic<std::int64_t> reopenDoneNs{0};
     // Points (temps, trames) relevés chaque seconde pour la régression de dérive (thread principal).
     std::vector<std::pair<double, double>> points;
 };
@@ -632,47 +644,168 @@ int cmdPlay(const Options& opt)
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
     const std::int64_t t0 = nowNs();
+    const auto at = [&](std::int64_t ns) { return ns ? (ns - t0) / 1e9 : -1.0; };
+
+    // Lance un travail de fermeture / réouverture dans le thread de la sortie.
+    const auto launch = [&](Output& o, const char* what, std::function<void()> job) {
+        if (o.worker.joinable())
+            o.worker.join(); // le précédent est terminé (busy == false)
+        o.busyWhat = what;
+        o.busyStartNs = nowNs();
+        o.blockedReported = false;
+        o.busy = true;
+        o.worker = std::thread([&o, job = std::move(job)] {
+            job();
+            o.busy.store(false, std::memory_order_release);
+        });
+    };
+
+    // Rapport, réécrit toutes les 10 s : il reste disponible même si un appel se bloque.
+    const auto writeReport = [&](bool final) {
+        const double elapsed = (nowNs() - t0) / 1e9;
+        std::ostringstream json;
+        json << "{\n  \"commande\": \"play\",\n  \"miniaudio\": \"" << MA_VERSION_STRING << "\",\n  \"backend\": \""
+             << opt.backend << "\",\n  \"final\": " << (final ? "true" : "false") << ",\n  \"demande\": {\"canaux\": "
+             << opt.channels << ", \"frequence\": " << opt.rate << ", \"periode\": " << opt.period
+             << ", \"voix\": " << opt.voices << "},\n  \"duree_s\": " << elapsed
+             << ",\n  \"messages_xrun_du_backend\": " << g_xrunLogs.load() << ",\n  \"avertissements_du_backend\": "
+             << g_warnLogs.load() << ",\n  \"dernier_avertissement\": \"" << jsonEscape(g_lastWarning)
+             << "\",\n  \"peripheriques\": [\n";
+        std::vector<double> ppms;
+        if (final)
+            std::printf("\n===== Résultats (%.0f s, %s, période demandée %d trames, %d voix) =====\n", elapsed,
+                        opt.backend.c_str(), opt.period, opt.voices);
+        for (size_t k = 0; k < outputs.size(); ++k) {
+            const Output& o = *outputs[k];
+            const Stats& s = o.stats;
+            const auto [slope, residual] = regression(o.points);
+            const double ppm = slope > 0 ? (slope / opt.rate - 1.0) * 1e6 : 0;
+            ppms.push_back(ppm);
+            const double periodNs = s.maxFrames.load() ? s.maxFrames.load() * 1e9 / opt.rate : 0;
+            const double loadMax = periodNs > 0 ? s.maxCallbackNs.load() / periodNs * 100 : 0;
+            const double avgCb =
+                s.callbacks ? static_cast<double>(s.sumCallbackNs.load()) / static_cast<double>(s.callbacks.load()) : 0;
+            const bool blocked = o.busy.load() && nowNs() - o.busyStartNs > 5'000'000'000LL;
+            const std::int64_t reopened = o.busy.load() ? 0 : o.reopenDoneNs.load();
+            if (final) {
+                std::printf("\n%s\n  %s\n  callbacks %llu, trames par callback %u à %u, en retard %llu, intervalle "
+                            "max %.2f ms\n  callback moyen %.1f µs, max %.1f µs (%.1f %% de la période)\n"
+                            "  dérive / horloge système : %+.2f ppm (résidu %.1f trames, %zu points)\n"
+                            "  notifications : démarré %llu, arrêté %llu, rerouté %llu, interruptions %llu\n",
+                            o.entry.name.c_str(), o.internal.c_str(), static_cast<unsigned long long>(s.callbacks.load()),
+                            s.minFrames.load() == UINT32_MAX ? 0 : s.minFrames.load(), s.maxFrames.load(),
+                            static_cast<unsigned long long>(s.late.load()), s.maxIntervalNs.load() / 1e6, avgCb / 1e3,
+                            s.maxCallbackNs.load() / 1e3, loadMax, ppm, residual, o.points.size(),
+                            static_cast<unsigned long long>(o.notes.started.load()),
+                            static_cast<unsigned long long>(o.notes.stopped.load()),
+                            static_cast<unsigned long long>(o.notes.rerouted.load()),
+                            static_cast<unsigned long long>(o.notes.interruptions.load()));
+                if (o.disappearedNs)
+                    std::printf("  débranchement : disparu à %.1f s, arrêt notifié à %.1f s, fermé à %.1f s, réapparu à "
+                                "%.1f s, rouvert à %.1f s%s\n",
+                                at(o.disappearedNs), at(o.notes.firstStoppedNs), at(o.closedNs), at(o.reappearedNs),
+                                at(reopened), blocked ? ("  — BLOQUÉ dans " + o.busyWhat).c_str() : "");
+            }
+            json << (k ? ",\n" : "") << "    {\"nom\": \"" << jsonEscape(o.entry.name) << "\", \"id\": \""
+                 << jsonEscape(o.entry.idText) << "\", \"interne\": \"" << jsonEscape(o.internal)
+                 << "\", \"callbacks\": " << s.callbacks.load() << ", \"trames_min\": "
+                 << (s.minFrames.load() == UINT32_MAX ? 0 : s.minFrames.load()) << ", \"trames_max\": "
+                 << s.maxFrames.load() << ", \"en_retard\": " << s.late.load() << ", \"intervalle_max_ms\": "
+                 << s.maxIntervalNs.load() / 1e6 << ", \"callback_moyen_us\": " << avgCb / 1e3
+                 << ", \"callback_max_us\": " << s.maxCallbackNs.load() / 1e3 << ", \"charge_max_pct\": " << loadMax
+                 << ", \"derive_ppm\": " << ppm << ", \"residu_trames\": " << residual << ", \"points\": "
+                 << o.points.size() << ", \"notifications\": {\"demarre\": " << o.notes.started.load()
+                 << ", \"arrete\": " << o.notes.stopped.load() << ", \"reroute\": " << o.notes.rerouted.load()
+                 << ", \"interruptions\": " << o.notes.interruptions.load() << "}, \"disparu_s\": "
+                 << at(o.disappearedNs) << ", \"arret_notifie_s\": " << at(o.notes.firstStoppedNs)
+                 << ", \"ferme_s\": " << at(o.closedNs) << ", \"reapparu_s\": " << at(o.reappearedNs)
+                 << ", \"rouvert_s\": " << at(reopened) << ", \"erreur_reouverture\": \""
+                 << jsonEscape(o.busy.load() ? std::string() : o.reopenError) << "\", \"bloque_dans\": \""
+                 << (blocked ? jsonEscape(o.busyWhat) : std::string()) << "\", \"bloque_depuis_s\": "
+                 << (blocked ? (nowNs() - o.busyStartNs) / 1e9 : 0) << "}";
+        }
+        json << "\n  ]";
+        if (ppms.size() >= 2) {
+            const double diff = ppms[1] - ppms[0];
+            if (final)
+                std::printf("\nDérive entre « %s » et « %s » : %+.2f ppm, soit %+.1f ms par heure\n",
+                            outputs[0]->entry.name.c_str(), outputs[1]->entry.name.c_str(), diff, diff * 3.6);
+            json << ",\n  \"derive_entre_0_et_1_ppm\": " << diff << ", \"derive_ms_par_heure\": " << diff * 3.6;
+        }
+        json << "\n}\n";
+        if (final)
+            std::printf("\nMessages de sous-alimentation du backend : %llu (avertissements : %llu)%s%s\n",
+                        static_cast<unsigned long long>(g_xrunLogs.load()),
+                        static_cast<unsigned long long>(g_warnLogs.load()), g_lastWarning[0] ? " ; dernier : " : "",
+                        g_lastWarning);
+        if (!opt.report.empty()) {
+            std::ofstream(opt.report) << json.str();
+            if (final)
+                std::printf("Rapport écrit : %s\n", opt.report.c_str());
+        }
+    };
+
     std::int64_t nextStatus = t0 + 10'000'000'000LL;
-    std::printf("Mesure pendant %.0f s (Ctrl+C pour arrêter plus tôt). Lancez « pw-top » à côté pour la vue "
-                "de PipeWire (colonne ERR).\n",
-                opt.seconds);
+    std::printf("Mesure pendant %.0f s (Ctrl+C pour arrêter plus tôt).\n", opt.seconds);
     while (!g_stop && (nowNs() - t0) < static_cast<std::int64_t>(opt.seconds * 1e9)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         const std::int64_t now = nowNs();
-        // Débranchement / rebranchement : présence dans l'énumération réelle.
         std::vector<DeviceEntry> pNow, cNow;
-        if (enumerate(watcher, pNow, cNow, false)) {
-            for (auto& o : outputs) {
-                const bool present = std::any_of(pNow.begin(), pNow.end(),
-                                                 [&](const DeviceEntry& e) { return e.idText == o->entry.idText; });
-                if (o->present && !present) {
-                    o->disappearedNs = now;
-                    std::printf("[%7.1f s] %s : DISPARU de l'énumération\n", (now - t0) / 1e9, o->entry.name.c_str());
-                } else if (!o->present && present) {
-                    o->reappearedNs = now;
-                    std::printf("[%7.1f s] %s : RÉAPPARU ; réouverture…\n", (now - t0) / 1e9, o->entry.name.c_str());
-                    closeOutput(*o);
-                    for (const auto& e : pNow)
-                        if (e.idText == o->entry.idText)
-                            o->entry.id = e.id;
-                    const std::string err = openOutput(c, *o, opt);
-                    if (err.empty()) {
-                        o->reopenedNs = nowNs();
-                        ++o->reopenCount;
-                        std::printf("[%7.1f s] %s : rouvert\n", (o->reopenedNs - t0) / 1e9, o->entry.name.c_str());
-                    } else {
-                        std::printf("[%7.1f s] %s : réouverture impossible (%s)\n", (now - t0) / 1e9,
-                                    o->entry.name.c_str(), err.c_str());
-                    }
+        const bool listed = enumerate(watcher, pNow, cNow, false);
+        for (auto& op : outputs) {
+            Output& o = *op;
+            // Fin d'un travail : compte rendu.
+            if (!o.busy.load(std::memory_order_acquire) && o.worker.joinable()) {
+                o.worker.join();
+                if (o.busyWhat == "fermeture") {
+                    o.closedNs = nowNs();
+                    std::printf("[%7.1f s] %s : fermé après la disparition\n", at(o.closedNs), o.entry.name.c_str());
+                } else if (o.reopenError.empty()) {
+                    std::printf("[%7.1f s] %s : rouvert\n", at(o.reopenDoneNs.load()), o.entry.name.c_str());
+                } else {
+                    std::printf("[%7.1f s] %s : réouverture impossible (%s)\n", at(nowNs()), o.entry.name.c_str(),
+                                o.reopenError.c_str());
                 }
-                o->present = present;
+            }
+            if (o.busy.load() && !o.blockedReported && now - o.busyStartNs > 5'000'000'000LL) {
+                o.blockedReported = true;
+                std::printf("[%7.1f s] %s : BLOQUÉ — miniaudio ne rend pas la main (%s) depuis plus de 5 s\n", at(now),
+                            o.entry.name.c_str(), o.busyWhat.c_str());
+            }
+            if (!listed)
+                continue;
+            // Débranchement / rebranchement : présence dans l'énumération réelle.
+            const auto found = std::find_if(pNow.begin(), pNow.end(),
+                                            [&](const DeviceEntry& e) { return e.idText == o.entry.idText; });
+            const bool present = found != pNow.end();
+            if (o.present && !present) {
+                o.disappearedNs = now;
+                std::printf("[%7.1f s] %s : DISPARU de l'énumération ; fermeture…\n", at(now), o.entry.name.c_str());
+                if (!o.busy.load())
+                    launch(o, "fermeture", [&o] { closeOutput(o); });
+            } else if (!o.present && present) {
+                o.reappearedNs = now;
+                o.entry.id = found->id;
+                o.pendingReopen = true;
+                std::printf("[%7.1f s] %s : RÉAPPARU\n", at(now), o.entry.name.c_str());
+            }
+            o.present = present;
+            if (o.pendingReopen && !o.busy.load()) {
+                o.pendingReopen = false;
+                std::printf("[%7.1f s] %s : réouverture…\n", at(nowNs()), o.entry.name.c_str());
+                launch(o, "réouverture", [&o, &c, &opt] {
+                    closeOutput(o);
+                    o.reopenError = openOutput(c, o, opt);
+                    if (o.reopenError.empty())
+                        o.reopenDoneNs = nowNs();
+                });
             }
         }
         // Points pour la dérive (P6), une fois par seconde environ.
         for (auto& o : outputs) {
             std::int64_t ns;
             std::uint64_t frames;
-            if (o->open && o->present && readPair(o->stats, ns, frames) &&
+            if (!o->busy.load() && o->open && o->present && readPair(o->stats, ns, frames) &&
                 (o->points.empty() || (ns - t0) / 1e9 - o->points.back().first >= 1.0))
                 o->points.emplace_back((ns - t0) / 1e9, static_cast<double>(frames));
         }
@@ -680,87 +813,35 @@ int cmdPlay(const Options& opt)
             nextStatus += 10'000'000'000LL;
             for (auto& o : outputs)
                 std::printf("[%7.1f s] %-40.40s callbacks %8llu  en retard %4llu  callback max %6.0f µs  "
-                            "journal xrun %llu\n",
-                            (now - t0) / 1e9, o->entry.name.c_str(),
-                            static_cast<unsigned long long>(o->stats.callbacks.load()),
+                            "journal xrun %llu%s\n",
+                            at(now), o->entry.name.c_str(), static_cast<unsigned long long>(o->stats.callbacks.load()),
                             static_cast<unsigned long long>(o->stats.late.load()), o->stats.maxCallbackNs.load() / 1e3,
-                            static_cast<unsigned long long>(g_xrunLogs.load()));
+                            static_cast<unsigned long long>(g_xrunLogs.load()), o->busy.load() ? "  (occupé)" : "");
             std::fflush(stdout);
+            writeReport(false);
         }
     }
-    const double elapsed = (nowNs() - t0) / 1e9;
+
+    // Fin : une sortie encore bloquée dans miniaudio n'est pas attendue (le processus se termine
+    // sans la fermer) ; les autres sont fermées normalement.
+    bool anyBlocked = false;
+    for (auto& o : outputs) {
+        if (o->busy.load()) {
+            anyBlocked = true;
+            continue;
+        }
+        if (o->worker.joinable())
+            o->worker.join();
+    }
+    writeReport(true);
+    std::fflush(stdout);
+    if (anyBlocked) {
+        std::printf("Une sortie est restée bloquée dans miniaudio : arrêt forcé du processus.\n");
+        std::fflush(stdout);
+        std::_Exit(4);
+    }
     for (auto& o : outputs)
         closeOutput(*o);
-
-    // Rapport.
-    std::ostringstream json;
-    json << "{\n  \"commande\": \"play\",\n  \"miniaudio\": \"" << MA_VERSION_STRING << "\",\n  \"backend\": \""
-         << opt.backend << "\",\n  \"demande\": {\"canaux\": " << opt.channels << ", \"frequence\": " << opt.rate
-         << ", \"periode\": " << opt.period << ", \"voix\": " << opt.voices << "},\n  \"duree_s\": " << elapsed
-         << ",\n  \"messages_xrun_du_backend\": " << g_xrunLogs.load() << ",\n  \"avertissements_du_backend\": "
-         << g_warnLogs.load() << ",\n  \"dernier_avertissement\": \"" << jsonEscape(g_lastWarning)
-         << "\",\n  \"peripheriques\": [\n";
-    std::vector<double> ppms;
-    std::printf("\n===== Résultats (%.0f s, %s, période demandée %d trames, %d voix) =====\n", elapsed,
-                opt.backend.c_str(), opt.period, opt.voices);
-    for (size_t k = 0; k < outputs.size(); ++k) {
-        const Output& o = *outputs[k];
-        const Stats& s = o.stats;
-        const auto [slope, residual] = regression(o.points);
-        const double ppm = slope > 0 ? (slope / opt.rate - 1.0) * 1e6 : 0;
-        ppms.push_back(ppm);
-        const double periodNs = s.maxFrames.load() ? s.maxFrames.load() * 1e9 / opt.rate : 0;
-        const double loadMax = periodNs > 0 ? s.maxCallbackNs.load() / periodNs * 100 : 0;
-        const double avgCb = s.callbacks ? static_cast<double>(s.sumCallbackNs.load()) / static_cast<double>(s.callbacks.load()) : 0;
-        std::printf("\n%s\n  %s\n  callbacks %llu, trames par callback %u à %u, en retard %llu, intervalle max %.2f ms\n"
-                    "  callback moyen %.1f µs, max %.1f µs (%.1f %% de la période)\n"
-                    "  dérive / horloge système : %+.2f ppm (résidu %.1f trames, %zu points)\n"
-                    "  notifications : démarré %llu, arrêté %llu, rerouté %llu, interruptions %llu\n",
-                    o.entry.name.c_str(), o.internal.c_str(), static_cast<unsigned long long>(s.callbacks.load()),
-                    s.minFrames.load() == UINT32_MAX ? 0 : s.minFrames.load(), s.maxFrames.load(),
-                    static_cast<unsigned long long>(s.late.load()), s.maxIntervalNs.load() / 1e6, avgCb / 1e3,
-                    s.maxCallbackNs.load() / 1e3, loadMax, ppm, residual, o.points.size(),
-                    static_cast<unsigned long long>(o.notes.started.load()),
-                    static_cast<unsigned long long>(o.notes.stopped.load()),
-                    static_cast<unsigned long long>(o.notes.rerouted.load()),
-                    static_cast<unsigned long long>(o.notes.interruptions.load()));
-        if (o.disappearedNs) {
-            const double detectStop = o.notes.firstStoppedNs ? (o.notes.firstStoppedNs - t0) / 1e9 : -1;
-            std::printf("  débranchement : disparu à %.2f s ; notification « arrêté » à %.2f s ; réapparu à %.2f s ; "
-                        "rouvert à %.2f s\n",
-                        (o.disappearedNs - t0) / 1e9, detectStop, o.reappearedNs ? (o.reappearedNs - t0) / 1e9 : -1,
-                        o.reopenedNs ? (o.reopenedNs - t0) / 1e9 : -1);
-        }
-        json << (k ? ",\n" : "") << "    {\"nom\": \"" << jsonEscape(o.entry.name) << "\", \"id\": \""
-             << jsonEscape(o.entry.idText) << "\", \"interne\": \"" << jsonEscape(o.internal)
-             << "\", \"callbacks\": " << s.callbacks.load() << ", \"trames_min\": "
-             << (s.minFrames.load() == UINT32_MAX ? 0 : s.minFrames.load()) << ", \"trames_max\": " << s.maxFrames.load()
-             << ", \"en_retard\": " << s.late.load() << ", \"intervalle_max_ms\": " << s.maxIntervalNs.load() / 1e6
-             << ", \"callback_moyen_us\": " << avgCb / 1e3 << ", \"callback_max_us\": " << s.maxCallbackNs.load() / 1e3
-             << ", \"charge_max_pct\": " << loadMax << ", \"derive_ppm\": " << ppm << ", \"residu_trames\": " << residual
-             << ", \"points\": " << o.points.size() << ", \"notifications\": {\"demarre\": " << o.notes.started.load()
-             << ", \"arrete\": " << o.notes.stopped.load() << ", \"reroute\": " << o.notes.rerouted.load()
-             << ", \"interruptions\": " << o.notes.interruptions.load() << "}, \"disparu_s\": "
-             << (o.disappearedNs ? (o.disappearedNs - t0) / 1e9 : -1) << ", \"arret_notifie_s\": "
-             << (o.notes.firstStoppedNs ? (o.notes.firstStoppedNs - t0) / 1e9 : -1) << ", \"reapparu_s\": "
-             << (o.reappearedNs ? (o.reappearedNs - t0) / 1e9 : -1) << ", \"rouvert_s\": "
-             << (o.reopenedNs ? (o.reopenedNs - t0) / 1e9 : -1) << "}";
-    }
-    json << "\n  ]";
-    if (ppms.size() >= 2) {
-        const double diff = ppms[1] - ppms[0];
-        std::printf("\nDérive entre « %s » et « %s » : %+.2f ppm, soit %+.1f ms par heure\n",
-                    outputs[0]->entry.name.c_str(), outputs[1]->entry.name.c_str(), diff, diff * 3.6);
-        json << ",\n  \"derive_entre_0_et_1_ppm\": " << diff << ", \"derive_ms_par_heure\": " << diff * 3.6;
-    }
-    json << "\n}\n";
-    std::printf("\nMessages de sous-alimentation du backend : %llu (avertissements : %llu)%s%s\n",
-                static_cast<unsigned long long>(g_xrunLogs.load()), static_cast<unsigned long long>(g_warnLogs.load()),
-                g_lastWarning[0] ? " ; dernier : " : "", g_lastWarning);
-    if (!opt.report.empty()) {
-        std::ofstream(opt.report) << json.str();
-        std::printf("Rapport écrit : %s\n", opt.report.c_str());
-    }
     return 0;
 }
 
