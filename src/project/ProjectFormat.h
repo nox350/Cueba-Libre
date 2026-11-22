@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AtomicFile.h" // writeFileAtomically, utilisée pour le projet
 #include "core/Result.h"
 #include "model/Fragment.h"
 #include "model/Project.h"
@@ -34,10 +35,6 @@ QByteArray serializeCueFragment(const CueFragment& fragment, const CueTypeRegist
 // Refuse un contenu qui n'est pas un fragment, une version future, une structure incohérente.
 Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueTypeRegistry& types,
                                            const QString& projectDir);
-
-// Écrit d'abord un fichier temporaire du même dossier, le force sur le disque, puis le renomme
-// atomiquement : le fichier cible est soit l'ancien, soit le nouveau complet, jamais partiel.
-Result<void> writeFileAtomically(const QString& path, const QByteArray& data);
 
 Result<void> saveProjectFile(const Project& project, const QString& filePath);
 Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const CueTypeRegistry> types);

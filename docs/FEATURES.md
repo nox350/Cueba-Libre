@@ -17,7 +17,8 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Projet | Reliaison des médias manquants | 3 | non commencé |
 | Projet | Paquet de projet (médias, miniatures, sauvegardes) | 9 | non commencé |
 | Projet | Import / export | 9 | non commencé |
-| Projet | Séparation configuration projet / machine | 1 / 3 | non commencé |
+| Préférences | Fichier de préférences machine (raccourcis, panneaux, confirmations, incrément de numérotation, mot de passe Spectacle) | 2 | stockage implémenté et testé (`tst_settings`) ; **branché dans l'interface aux étapes 5, 6 et 10** |
+| Projet | Séparation configuration projet / machine (périphériques) | 3 | non commencé |
 | Cues | Modèle (UUID, numéro alphanumérique à tri naturel, nom, couleur, notes, pré/post-attente) | 1 | implémenté et testé (`tst_core`, `tst_cuenumber`, `tst_model`) |
 | Cues | Registre de types extensible | 1 | implémenté et testé (type de test ajouté sans modifier le moteur) |
 | Cues | Détection des références invalides et des cycles | 1 | implémenté et testé (statique et à l'exécution) |

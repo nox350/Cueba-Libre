@@ -75,8 +75,9 @@ private:
     std::vector<Cue> m_before;
 };
 
-// Plus grand numéro entier du projet, plus un (numérotation des nouvelles cues).
-CueNumber nextFreeNumber(const Project& project);
+// Plus grand numéro entier du projet, plus « increment » (numérotation des nouvelles cues) ;
+// le suivant libre si celui-ci est déjà pris.
+CueNumber nextFreeNumber(const Project& project, int increment = 1);
 
 // Opérations de la liste des cues. Chaque fabrique lit l'état courant, vérifie les entrées et
 // renvoie une commande (une étape d'annulation), les cues à sélectionner ensuite, et des

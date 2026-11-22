@@ -112,11 +112,11 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 
 | Cible | Rôle | Dépend de |
 |---|---|---|
-| `cueba_core` | Types de base : `CueId`, `Result<T>`, `Duration`, `IClock` (le journal est dans `cueba_log`) | Qt Core |
+| `cueba_core` | Types de base : `CueId`, `Result<T>`, `Duration`, `IClock`, écriture atomique `writeFileAtomically` (déplacée depuis `cueba_project` en phase 2 ; le journal est dans `cueba_log`) | Qt Core |
 | `cueba_model` | Modèle de données : projet, listes de cues, cues, registre de types | core |
 | `cueba_commands` | Couche de commandes, pile annuler/rétablir, garde de mode | model |
 | `cueba_project` | Lecture/écriture JSON, migrations, écriture atomique, sauvegarde auto, reliaison des médias | model |
-| `cueba_settings` | Préférences utilisateur, configuration machine (correspondance des périphériques logiques et physiques) | core |
+| `cueba_settings` | Préférences utilisateur, configuration machine (correspondance des périphériques logiques et physiques). **Phase 2, étape 4** : `PreferencesStore`, fichier `$XDG_CONFIG_HOME/cueba-libre/preferences.json` (format `cueba-libre-preferences` v1, écrit de façon atomique). Il contient les raccourcis modifiés, la disposition des panneaux, la confirmation de suppression, l'incrément de numérotation et l'empreinte du mot de passe Spectacle. Un fichier illisible ou d'une version future n'est jamais écrasé. Qt Core seulement : la normalisation et les conflits de raccourcis (`QKeySequence`, Qt Gui) sont traités dans l'interface | core |
 | `cueba_media_api` | **Interfaces abstraites** : `IAudioEngine`, `IVideoEngine`, `IDisplayManager`, `IPlaybackInstance`, événements | core |
 | `cueba_scheduler` | Horloge monotone, file d'événements temporisés, pré-attente/post-attente | core |
 | `cueba_engine` | Exécution des cues : GO/STOP, groupes, auto-continue/auto-follow, exécuteurs par type | model, scheduler, media_api |

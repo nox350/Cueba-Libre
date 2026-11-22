@@ -27,9 +27,9 @@ public:
         if (ok && v < kMaxAutoNumber)
             m_highest = std::max(m_highest, v);
     }
-    CueNumber next()
+    CueNumber next(int increment = 1)
     {
-        for (qint64 v = m_highest + 1; v <= kMaxAutoNumber; ++v) {
+        for (qint64 v = m_highest + std::max(1, increment); v <= kMaxAutoNumber; ++v) {
             auto n = CueNumber::parse(QString::number(v));
             if (n.ok() && isFree(n.value())) {
                 reserve(n.value());
@@ -60,7 +60,7 @@ Error nothingToDo() { return Error{ErrorCode::InvalidArgument, QStringLiteral("A
 
 } // namespace
 
-CueNumber nextFreeNumber(const Project& project) { return NumberAllocator(project).next(); }
+CueNumber nextFreeNumber(const Project& project, int increment) { return NumberAllocator(project).next(increment); }
 
 // ---- Composite ----
 

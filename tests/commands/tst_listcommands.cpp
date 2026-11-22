@@ -220,6 +220,15 @@ private slots:
         QVERIFY(!edit::renumber(d.project(), {f.m2}, 1, 0).ok());
     }
 
+    void nextNumberUsesIncrement()
+    {
+        Fixture f;
+        const Project p = f.build(); // plus grand numéro entier : 5
+        QCOMPARE(nextFreeNumber(p).text(), QStringLiteral("6"));
+        QCOMPARE(nextFreeNumber(p, 10).text(), QStringLiteral("15"));
+        QCOMPARE(nextFreeNumber(ProjectBuilder::createEmpty(QStringLiteral("Vide"), f.types), 10).text(), QStringLiteral("10"));
+    }
+
     void noChangeIsRefused()
     {
         Fixture f;
