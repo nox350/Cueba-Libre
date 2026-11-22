@@ -26,6 +26,7 @@
 #include <sched.h>
 #include <unistd.h>
 #include <sstream>
+#include <cstdlib>
 #include <thread>
 
 namespace {
@@ -418,6 +419,17 @@ int cmdHotplug(Pipewire& pw, const Options& o)
     }
     pw.events.clear();
     pw_thread_loop_unlock(pw.loop);
+
+    // K21 : demande de priorité temps réel faite par l'application elle-même, à rtkit, pour le
+    // thread de données (le module-rt de PipeWire 1.0.5 ne la rend pas effective pour un client).
+    for (int i = 0; i < 100 && flows.front()->tid.load() == 0; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (const long tid = flows.front()->tid.load()) {
+        const std::string cmd = "busctl call --system org.freedesktop.RealtimeKit1 /org/freedesktop/RealtimeKit1 "
+                                "org.freedesktop.RealtimeKit1 MakeThreadRealtimeWithPID ttu " +
+                                std::to_string(getpid()) + " " + std::to_string(tid) + " 20";
+        std::printf("Demande rtkit pour le thread %ld : %s\n", tid, std::system(cmd.c_str()) == 0 ? "acceptée" : "refusée");
+    }
 
     std::map<std::string, std::int64_t> removed, added, reopened;
     std::map<std::string, std::uint64_t> callbacksAtRemoval;

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <pthread.h>
 #include <sched.h>
 #include <chrono>
 #include <cmath>
@@ -142,9 +141,12 @@ struct SchedSample {
     std::atomic<int> policy{-1}, priority{-1};
     void sample()
     {
+        // sched_getscheduler / sched_getparam interrogent le noyau. pthread_getschedparam, lui,
+        // renvoie une valeur mise en cache par la glibc, qui ignore un changement fait de
+        // l'extérieur (rtkit) : constaté le 2026-11-22 (K21).
         sched_param p{};
-        int pol = 0;
-        if (pthread_getschedparam(pthread_self(), &pol, &p) == 0) {
+        const int pol = sched_getscheduler(0);
+        if (pol >= 0 && sched_getparam(0, &p) == 0) {
             priority.store(p.sched_priority, std::memory_order_relaxed);
             policy.store(pol, std::memory_order_relaxed);
         }
