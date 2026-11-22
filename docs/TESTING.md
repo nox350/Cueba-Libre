@@ -20,7 +20,7 @@ Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
 | `tst_engine` | 40 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur, Auto-Continue / Auto-Follow (règles R1 à R9), PANIC et Tout arrêter globaux (A9, D1 à D8) |
 | `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
-| `tst_mainwindow` | 32 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cible déplacée), **mesures** à 5 000 cues |
+| `tst_mainwindow` | 33 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cibles Démarrer et Arrêter conservées après déplacement), **mesures** à 5 000 cues |
 | `tst_inspector` | 7 | Sections Général, Minutage et enchaînement, Notes et section du type ; modifications par la couche de commandes, annuler/rétablir, numéro en double refusé, lecture seule en Spectacle et pour un type inconnu, saisie en attente validée avant le Spectacle, règle d'enchaînement après un déplacement et un passage séquentiel ↔ parallèle |
 
 ### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
@@ -115,7 +115,7 @@ Les tests automatiques passent par le modèle de la vue ; le geste réel à la s
 7. Avec une recherche active : glisser une cue visible entre deux cues visibles ; effacer la recherche et vérifier qu'elle est juste avant la cue visible suivante.
 8. Lancer une Attente longue, puis la déplacer : elle continue jusqu'au bout.
 9. Mode Spectacle : aucune ligne ne se glisse ; un fichier déposé est refusé.
-Résultat : à exécuter par l'utilisateur.
+Résultat : **réussi**, étapes 1 à 9, y compris l'étape 7 avec une recherche active (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11). Couvre K1, K2 et K4.
 
 ## Procédures de secours
 

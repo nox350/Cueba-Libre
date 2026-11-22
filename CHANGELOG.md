@@ -10,7 +10,7 @@
 ### Décisions
 - Une cue déposée dans un groupe en cours ne rejoint pas l'exécution en cours de ce groupe (copie figée, boucles comprises) ; elle joue au déclenchement suivant (2026-11-22).
 ### Vérifié
-- `ctest` 14/14 en Debug, Release et ASan/UBSan, Linux Mint 22 uniquement. Procédures P2-1 à P2-4 réussies (utilisateur) ; P2-5 à exécuter.
+- `ctest` 14/14 en Debug, Release et ASan/UBSan, Linux Mint 22 uniquement. Procédures P2-1 à P2-4 réussies (utilisateur) ; P2-5 réussie (utilisateur, 2026-11-22).
 
 ## [Non publié] — Phase 1 (2026-11-21 au 2026-11-22)
 ### Ajouté

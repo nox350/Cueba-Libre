@@ -6,7 +6,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
-| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | Non commencée |
+| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **En cours** : étapes 0 à 9 faites (glisser-déposer validé par P2-5 le 2026-11-22) ; restent l'étape 10 (raccourcis, Préférences) et l'étape 11 (fin de phase) |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
@@ -68,6 +68,51 @@ Périmètre : cibles `cueba_core`, `cueba_model`, `cueba_commands`, `cueba_proje
 
 ## Phase 2 — Modes, liste des cues, glisser-déposer
 Mode Édition, Mode Spectacle (fusionné avec l'ancien « Mode Live »), interface du changement de mode sans arrêt des médias, liste des cues complète, inspecteur, copier-coller, glisser-déposer interne et depuis le système de fichiers, renumérotation automatique.
+
+### Critères d'acceptation (chacun associé à un test ou une procédure)
+
+Seuls les critères du glisser-déposer sont cochés pour l'instant. Les autres seront vérifiés et cochés à l'étape 11 (fin de phase).
+
+**Moteur**
+- [ ] F1. Les règles R1 à R9 sont respectées sur horloge injectée, avec les instants exacts.
+- [ ] F2. Les tests du moteur de la phase 1 passent sans modification.
+- [ ] F3. STOP pendant une post-attente annule la continuation.
+- [ ] F4. PANIC arrête tout, et plus aucune échéance ne reste programmée.
+
+**Commandes**
+- [ ] G1. Chaque nouvelle commande fait apply puis revert avec un JSON identique.
+- [ ] G2. Coller génère de nouveaux UUID et remappe les cibles internes ; les cibles externes cassées sont signalées.
+- [ ] G3. La renumérotation avec permutation passe, et l'unicité est vérifiée avant toute modification.
+
+**Modes**
+- [ ] H1. En Spectacle, chaque voie d'édition est refusée et le projet reste identique octet pour octet. Voies testées : menus, raccourcis, menu contextuel, édition directe, inspecteur, coller, dépôt.
+- [ ] H2. GO, STOP, Tout arrêter, PANIC et Précédente/Suivante restent actifs en Spectacle.
+- [ ] H3. Le changement de mode n'arrête aucune cue.
+- [ ] H4. Le mot de passe facultatif est vérifié et n'est jamais stocké en clair.
+- [ ] H5. Le Mode Spectacle est visuellement distinct : bandeau, cadre, titre (procédure manuelle).
+
+**Interface**
+- [ ] I1. Maj+Échap et F12 agissent même dans un champ de saisie ; Espace et Échap n'y agissent pas.
+- [ ] I2. Chaque bouton et chaque élément de menu, y compris le menu contextuel, a une action réelle.
+- [ ] I3. Les états prochaine, en cours, pré-attente, post-attente, terminée et échec sont distingués.
+- [ ] I4. Recherche, filtre par type, couleurs, regrouper/dissocier, renuméroter, copier/coller/dupliquer fonctionnent et s'annulent.
+- [ ] I5. L'inspecteur modifie chaque propriété pertinente par des commandes annulables.
+
+**Glisser-déposer**
+- [x] K1. *(`tst_mainwindow`, `tst_inspector`, `tst_listcommands` ; P2-5 réussie)* Réordonner, entrer dans un groupe, sortir, dupliquer : une étape d'annulation par dépôt, y compris avec un filtre actif.
+- [x] K2. *(`tst_mainwindow`, `tst_listcommands` ; P2-5 étape 6)* Un dépôt de fichier média sans type compatible donne un message clair et ne crée aucune cue.
+- [ ] K3. Le dépôt de plusieurs fichiers propose 4 choix (testés avec un type de test). **Partiel** : les dispositions sont implémentées et testées dans la logique avec un type de test (`tst_listcommands`) ; la boîte de choix n'existe pas encore, elle n'aurait aucun usage avant le premier type média (phase 3).
+- [x] K4. *(`tst_mainwindow` ; P2-5 étape 9)* En Spectacle, le dépôt est refusé.
+
+**Préférences**
+- [ ] L1. Aller-retour du fichier ; version future et fichier corrompu sans écrasement.
+- [ ] L2. Raccourcis modifiables avec détection des conflits.
+- [ ] L3. Disposition des panneaux restaurée.
+
+**Global**
+- [ ] M1. 0 avertissement, `ctest` à 100 % en Debug, en Release et sous ASan/UBSan.
+- [ ] M2. Modification ou filtre à 5 000 cues : médiane < 50 ms en Release.
+- [ ] M3. Documentation à jour et procédures P2 écrites.
 
 ## Phase 3 — Moteur audio et routage multi-périphériques
 Prototype de comparaison miniaudio/RtAudio (critères dans `ARCHITECTURE.md` §2.1), FFmpeg LGPL (si décision (a)), décodage, détection des périphériques, sorties multiples, matrice de routage, niveaux, fondus, boucles, pause/reprise, préchargement, Panic, mesure de dérive entre cartes.

@@ -748,6 +748,40 @@ private slots:
         QCOMPARE(projectJson(w), before);
     }
 
+    void dragDropKeepsStopTarget()
+    {
+        // Une cue Arrêter garde sa cible quand la cible entre dans un groupe et quand la cue
+        // Arrêter elle-même est déplacée ; elle arrête toujours la bonne cue. Annuler ne la casse pas.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());  // 1
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 2
+        QVERIFY(w.createCue(cuetype::Stop).ok());  // 3 → 1
+        const std::vector<CueId> ids = rootCues(w);
+        const CueId wait = ids[0], group = ids[1], stop = ids[2];
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(stop, CueTreeModel::Action), QStringLiteral("1")));
+        setWaitDuration(w, wait, QStringLiteral("30"));
+
+        std::unique_ptr<QMimeData> mime(dragOf(w, {wait}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
+        mime.reset(dragOf(w, {stop}));
+        QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, 0, listRow(w)));
+        QCOMPARE(rootCues(w), (std::vector<CueId>{stop, group}));
+        QCOMPARE(childrenOf(w, group), std::vector<CueId>{wait});
+        QCOMPARE(w.dispatcher().project().findCue(stop)->targets, std::vector<CueId>{wait});
+        QVERIFY(validateProject(w.dispatcher().project()).empty());
+
+        w.engine().start(wait);
+        QTRY_COMPARE(w.engine().state(wait), CueRunState::Running);
+        w.engine().start(stop);
+        QTRY_COMPARE(w.engine().state(wait), CueRunState::Idle);
+
+        // Annuler les deux dépôts : cible toujours la même cue, à sa place d'origine.
+        QVERIFY(w.dispatcher().undo().ok());
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(rootCues(w), ids);
+        QCOMPARE(w.dispatcher().project().findCue(stop)->targets, std::vector<CueId>{wait});
+    }
+
     void dragDropCopyUndoRedo()
     {
         // Ctrl (copie) : nouveaux UUID, cible remappée dans la copie, numéros libres signalés ;
