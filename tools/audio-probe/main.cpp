@@ -384,6 +384,14 @@ struct Voice {
     std::vector<float> gains; // gain par canal de sortie (préalloué)
 };
 
+// Le backend PulseAudio de miniaudio n'utilise pas pChannelMap pour la carte demandée au
+// serveur : il prend pa_channel_map_init_extend(config.pulse.channelMap), « AIFF » par défaut,
+// qui donne pour 8 canaux un ordre non standard (FL, FLC, FC, FR, FRC, RC, AUX0, AUX1) que
+// PipeWire remixe (constaté en P3 le 2026-11-22). WAVEEX (3) donne FLC/FRC au lieu de SL/SR
+// pour 8 canaux, encore remixés. ALSA (1) donne les 8 positions du 7.1 (FL, FR, RL, RR, FC, LFE,
+// SL, SR) : miniaudio n'a plus qu'à permuter, sans aucun mélange.
+constexpr int kPulseChannelMapDef = 1;
+
 struct Notifications {
     std::atomic<std::uint64_t> started{0}, stopped{0}, rerouted{0}, interruptions{0};
     std::atomic<std::int64_t> firstStoppedNs{0}, firstReroutedNs{0};
@@ -405,6 +413,7 @@ struct Output {
     std::int64_t disappearedNs = 0, reappearedNs = 0, reopenedNs = 0;
     std::uint64_t reopenCount = 0;
     std::string internal; // format réellement ouvert
+    ma_channel channelMap[MA_MAX_CHANNELS] = {}; // carte de canaux explicite (voir openOutput)
     // Points (temps, trames) relevés chaque seconde pour la régression de dérive (thread principal).
     std::vector<std::pair<double, double>> points;
 };
@@ -490,6 +499,12 @@ std::string openOutput(Context& c, Output& o, const Options& opt)
     config.playback.pDeviceID = &o.entry.id;
     config.playback.format = ma_format_f32;
     config.playback.channels = static_cast<ma_uint32>(opt.channels);
+    // Carte de canaux standard donnée explicitement : sans elle, le backend PulseAudio de
+    // miniaudio annonce une carte non standard pour 8 canaux, et PipeWire remixe (constaté en P3).
+    ma_channel_map_init_standard(ma_standard_channel_map_default, o.channelMap, MA_MAX_CHANNELS,
+                                 static_cast<ma_uint32>(opt.channels));
+    config.playback.pChannelMap = o.channelMap;
+    config.pulse.channelMap = kPulseChannelMapDef;
     config.sampleRate = static_cast<ma_uint32>(opt.rate);
     config.periodSizeInFrames = static_cast<ma_uint32>(opt.period);
     config.performanceProfile = ma_performance_profile_low_latency;
@@ -831,6 +846,10 @@ int cmdMultichannel(const Options& opt)
     rc.capture.pDeviceID = &rec->id;
     rc.capture.format = ma_format_f32;
     rc.capture.channels = static_cast<ma_uint32>(ch);
+    ma_channel recMap[MA_MAX_CHANNELS] = {};
+    ma_channel_map_init_standard(ma_standard_channel_map_default, recMap, MA_MAX_CHANNELS, static_cast<ma_uint32>(ch));
+    rc.capture.pChannelMap = recMap;
+    rc.pulse.channelMap = kPulseChannelMapDef;
     rc.sampleRate = static_cast<ma_uint32>(opt.rate);
     rc.periodSizeInFrames = static_cast<ma_uint32>(opt.period);
     rc.dataCallback = captureCallback;
