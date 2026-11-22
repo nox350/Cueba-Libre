@@ -6,6 +6,7 @@
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.
 - Étape 1 : outil de mesure `tools/audio-probe` (miniaudio, backends ALSA, PulseAudio et JACK, sans backend « null ») : énumération, plusieurs sorties, 8 canaux avec analyse automatique, charge, débranchement, dérive. Procédure P3-0.
 - Étape 1 (suite) : RtAudio 6.0.1 intégrée (`third_party/rtaudio/`) et outils `audio-probe-rtaudio` et `audio-probe-pipewire` (libpipewire 1.0.5), mêmes mesures silencieuses P1, P3, P5 ; relevé de l'ordonnancement réel du callback dans les trois outils ; analyse commune (`probe_common.h`).
+- Étape 2 : cœur temps réel `cueba_audio_rt` (files sans verrou, mixeur), `tst_mixer`, configuration TSan.
 ### Résolu
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 ### Vérifié

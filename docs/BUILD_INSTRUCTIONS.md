@@ -49,4 +49,13 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:hal
 ```
 Les mesures affichées par les tests (`ctest -V`) ne sont significatives qu'en Release.
 
+ThreadSanitizer, pour les files sans verrou de l'audio (phase 3) :
+```
+cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+      -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2"
+cmake --build build-tsan --target tst_mixer
+setarch -R ./build-tsan/tests/audio/tst_mixer
+```
+`setarch -R` désactive la randomisation d'adresses pour ce seul processus. Sans lui, TSan s'arrête (« unexpected memory mapping ») sur les noyaux Ubuntu 24.04, dont la randomisation est trop large pour lui. Aucun `sudo` n'est nécessaire.
+
 Version distribuée : ajoutez `-DCUEBA_DISTRIBUTION=ON`. L'application refuse alors de démarrer si la FFmpeg chargée n'est pas en LGPL 2.1+ ; en développement, elle l'écrit seulement dans le journal.
