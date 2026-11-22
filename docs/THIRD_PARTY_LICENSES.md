@@ -24,14 +24,15 @@ Ce fichier recense les composants tiers **effectivement intégrés ou liés** au
 
 ## miniaudio 0.11.26 (en-tête intégré au dépôt)
 - Licence au choix : domaine public (Unlicense) ou MIT No Attribution. Texte : `third_party/miniaudio/LICENSE`.
-- Aucune obligation de redistribution. Pour l'instant, utilisée seulement par l'outil de mesure `tools/audio-probe`, qui n'est pas distribué.
+- Aucune obligation de redistribution. Utilisée **seulement** par l'outil de mesure `tools/audio-probe`, qui n'est pas distribué ; jamais liée à l'application.
 
 ## RtAudio 6.0.1 (sources intégrées au dépôt)
 - Licence de type MIT (texte : `third_party/rtaudio/LICENSE`) ; la demande de renvoyer les modifications à l'auteur n'est pas contraignante.
 - Utilisée seulement par l'outil de mesure `audio-probe-rtaudio`, qui n'est pas distribué.
 
-## libpipewire 1.0.5 (bibliothèque du système)
-- Licence MIT. Utilisée seulement par l'outil de mesure `audio-probe-pipewire`, qui n'est pas distribué.
+## libpipewire 1.0.5 (bibliothèque du système, liée dynamiquement)
+- Licence **MIT** (bibliothèque cliente de PipeWire). Backend audio de l'application sous Linux depuis la phase 3 (`cueba_audio`), et outil de mesure `audio-probe-pipewire`.
+- Obligations : conserver la mention de copyright et le texte de la licence MIT lors de la distribution. Liée dynamiquement, fournie par le système (pas redistribuée avec un paquet qui la dépend).
 
 ## Non encore intégrés
 RtMidi (phase 6) : voir `DEPENDENCIES.md`.

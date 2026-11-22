@@ -43,17 +43,25 @@ Sources consultées le 2026-11-21 (dépôts et sites officiels) : github.com/mac
 
 **Constat commun** : ni l'une ni l'autre ne parle PipeWire directement. Sous Mint 22, le chemin le plus « professionnel » est le backend **JACK servi par PipeWire** (`pipewire-jack`, absent actuellement), qui expose les canaux de chaque interface comme des ports. Le backend ALSA passe soit par le greffon pipewire-alsa (partagé), soit par `hw:` en accès exclusif, ce qui entre en conflit avec PipeWire.
 
-**[DÉCIDÉ] miniaudio, provisoirement**, à confirmer par un **prototype de mesure au début de la phase 3** (pas avant), testé en particulier **sur plusieurs sorties simultanées et en multicanal** :
-- licence la plus simple possible, aucune obligation de redistribution ;
-- un seul en-tête versionné dans `third_party/`, donc aucune dérive due aux paquets système, ce qui est utile aussi pour Windows (WASAPI) et macOS (CoreAudio) ;
-- RtAudio 6 devrait lui aussi être intégré au dépôt, puisque apt n'a que la 5.2.
+**[DÉCIDÉ le 2026-11-22, après le prototype de la phase 3] Linux : PipeWire natif (libpipewire), derrière `IAudioBackend`.**
 
-Critères du prototype, qui décident du choix final :
-- énumération réelle de toutes les cartes listées en §1 ;
-- **multi-sorties** : au moins deux périphériques ouverts et jouant en même temps (par exemple ALC897 et Razer USB), chacun avec un flux indépendant ;
-- **multicanal** : un flux de 8 canaux via JACK/PipeWire, chaque canal identifiable sur son port de sortie ;
-- aucun xrun sur 30 min à 128 trames/48 kHz ;
-- détection d'un débranchement USB. Si miniaudio échoue sur l'un de ces points et que RtAudio le réussit, on bascule sur RtAudio. L'interface `IAudioBackend` (§6.2) rend ce changement local au module.
+Ce choix remplace la décision provisoire « miniaudio », prise en phase 0. Les mesures (`TESTING.md`, P3-0) ont été faites sur les trois candidats.
+- **miniaudio 0.11.26** échoue sur P5 : après un débranchement, `ma_device_uninit` reste bloqué. C'est un problème connu de miniaudio, non corrigé (ticket #881). En plus, elle remixe 8 canaux par défaut.
+- **RtAudio 6.0.1** :
+  - en PulseAudio, il refuse plus de 6 canaux ;
+  - en JACK, il mêle des applications aux périphériques ;
+  - dans les deux cas, il ne signale ni l'apparition ni la disparition d'un périphérique.
+- **PipeWire natif** est le seul à réussir P1, P3 et P5 sans contournement :
+  - les noms de nœuds sont exacts ;
+  - les positions de canaux sont données explicitement ;
+  - les apparitions et disparitions sont notifiées par le registre ;
+  - la réouverture prend 0,3 ms.
+
+Conséquences :
+- **Un Linux sans PipeWire n'est pas pris en charge en phase 3** (`KNOWN_ISSUES.md`).
+- **Windows et macOS** : le choix entre miniaudio et RtAudio se fera en phase 9, sur des mesures faites sur ces systèmes. `IAudioBackend` (§6.2) garde ce changement local au module `cueba_audio`.
+- **miniaudio et RtAudio** ne servent qu'aux outils de mesure `tools/audio-probe`. Ils ne sont jamais liés à l'application.
+- **Priorité temps réel du thread audio** : non obtenue pendant le prototype (K21). Tant que K21 est ouvert, P2 reste « non concluant ».
 
 ### 2.2 Moteur vidéo : maison (FFmpeg + OpenGL), libmpv ou GStreamer
 
