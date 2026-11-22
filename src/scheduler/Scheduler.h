@@ -28,6 +28,12 @@ public:
     std::optional<DueTask> popDue(ClockTime now);
     std::optional<ClockTime> nextDue() const;
     size_t pending() const { return m_tasks.size(); }
+    // Retire toutes les tâches (PANIC).
+    void clear()
+    {
+        m_tasks.clear();
+        m_times.clear();
+    }
 
 private:
     struct Key {

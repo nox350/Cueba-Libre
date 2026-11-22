@@ -30,6 +30,7 @@ struct EngineEvent {
         Ignored,        // déjà en cours : nouveau déclenchement ignoré
         Warning,
         Error,          // non exécutée (cue invalide, type inconnu…)
+        Panic,          // procédure d'urgence exécutée (cue nulle)
     };
     Type type;
     CueId cue;
@@ -65,6 +66,10 @@ public:
     void start(CueId cue);
     void stop(CueId cue);  // la cue et ses descendants seulement
     void stopAll();
+    // Procédure d'urgence : arrête immédiatement toutes les cues et retire toutes les tâches
+    // programmées (continuations, arrêts différés…). À partir de la phase 3, elle coupera aussi
+    // les moteurs média. Événement Panic.
+    void panic();
     void tick();           // traite tout ce qui est dû à l'instant courant de l'horloge
 
     std::optional<ClockTime> nextWakeup() const { return m_scheduler.nextDue(); }

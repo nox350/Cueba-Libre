@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QLineEdit>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTreeView>
@@ -76,7 +77,7 @@ private slots:
                 QVERIFY2(SignalPeek::connected(a, triggered), qPrintable(a->text()));
             }
         }
-        QCOMPARE(count, 19); // Fichier 5, Édition 3, Cue 8, Exécution 3
+        QCOMPARE(count, 20); // Fichier 5, Édition 3, Cue 8, Exécution 4
     }
 
     void createAndEditWithUndo()
@@ -175,6 +176,57 @@ private slots:
         QTest::keyClick(w.cueView(), Qt::Key_Escape);
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+    }
+
+    void globalStopAndPanicWorkEverywhere()
+    {
+        // I1 : Maj+Échap et F12 agissent dans un champ de saisie et dans une boîte modale.
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId wait = cueByNumber(w, "1")->id();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        std::vector<EngineEvent> events;
+        connect(&w.engine(), &EngineHost::eventOccurred, this, [&](const EngineEvent& e) { events.push_back(e); });
+        auto panics = [&] {
+            return std::count_if(events.begin(), events.end(),
+                                 [](const EngineEvent& e) { return e.type == EngineEvent::Type::Panic; });
+        };
+
+        const auto check = [&](Qt::Key key, Qt::KeyboardModifiers mods, bool panic) {
+            w.engine().start(wait);
+            w.engine().sync();
+            QCOMPARE(w.engine().state(wait), CueRunState::Running);
+            w.cueView()->edit(w.cueModel()->indexOf(wait, CueTreeModel::Name));
+            auto* editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+            QVERIFY(editor);
+            QTest::keyClicks(editor, QStringLiteral("texte")); // saisie réelle (setText ne la marque pas)
+            const auto before = panics();
+            QTest::keyClick(editor, key, mods);
+            w.engine().sync();
+            QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+            QCOMPARE(editor->text(), QStringLiteral("texte")); // la saisie n'est pas touchée
+            QCOMPARE(panics() - before, panic ? 1 : 0);
+            QTest::keyClick(editor, Qt::Key_Escape); // annule la saisie
+        };
+        check(Qt::Key_Escape, Qt::ShiftModifier, false);
+        check(Qt::Key_F12, Qt::NoModifier, true);
+
+        // Boîte de dialogue modale ouverte : F12 agit quand même.
+        w.engine().start(wait);
+        w.engine().sync();
+        QMessageBox box(QMessageBox::Information, QStringLiteral("Essai"), QStringLiteral("Boîte modale"),
+                        QMessageBox::Ok, &w);
+        box.setModal(true);
+        box.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&box));
+        QTest::keyClick(&box, Qt::Key_F12);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        box.close();
     }
 
     void goAdvancesSelectionAndStops()

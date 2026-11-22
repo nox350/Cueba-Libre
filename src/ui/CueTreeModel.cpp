@@ -7,6 +7,7 @@
 #include <QBrush>
 #include <QColor>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QRegularExpression>
 
 namespace cueba::ui {
@@ -101,10 +102,19 @@ void CueTreeModel::setEngineStatus(const EngineStatus& status)
         if (!status.active.count(cue))
             changed.push_back(cue);
     m_status = status;
+    // Seuls le fond de la ligne et la colonne État changent. Ne jamais signaler les autres
+    // colonnes : Qt rechargerait un éditeur ouvert et effacerait la saisie en cours.
     for (const CueId& cue : changed) {
         const QModelIndex first = indexOf(cue, 0);
-        if (first.isValid())
-            emit dataChanged(first, indexOf(cue, ColumnCount - 1));
+        if (!first.isValid())
+            continue;
+        const QModelIndex state = indexOf(cue, State);
+        emit dataChanged(state, state, {Qt::DisplayRole, Qt::BackgroundRole});
+        for (int column = 0; column < ColumnCount; ++column)
+            if (column != State) {
+                const QModelIndex cell = indexOf(cue, column);
+                emit dataChanged(cell, cell, {Qt::BackgroundRole});
+            }
     }
 }
 
@@ -357,6 +367,10 @@ QWidget* CueItemDelegate::createEditor(QWidget* parent, const QStyleOptionViewIt
 
 void CueItemDelegate::setEditorData(QWidget* editor, const QModelIndex& index) const
 {
+    // Une saisie en cours n'est jamais écrasée par un rafraîchissement (changement d'état d'une
+    // cue, modification venue d'ailleurs) : l'opérateur garde ce qu'il a tapé.
+    if (auto* line = qobject_cast<QLineEdit*>(editor); line && line->isModified())
+        return;
     if (auto* combo = qobject_cast<QComboBox*>(editor)) {
         combo->setCurrentText(index.data(Qt::EditRole).toString());
         return;

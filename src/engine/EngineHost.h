@@ -33,6 +33,7 @@ public:
     void start(CueId cue);
     void stop(CueId cue);
     void stopAll();
+    void panic();
 
     // Dernier état reçu du thread moteur.
     const EngineStatus& status() const { return m_status; }

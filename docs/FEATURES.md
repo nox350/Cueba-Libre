@@ -22,7 +22,8 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Cues | Registre de types extensible | 1 | implémenté et testé (type de test ajouté sans modifier le moteur) |
 | Cues | Détection des références invalides et des cycles | 1 | implémenté et testé (statique et à l'exécution) |
 | Cues | Cues Mémo, Attente, Démarrer, Arrêter | 1 | implémenté et testé (`tst_engine`) |
-| Cues | Cues Pause, Resume, Load, Reset, Fade, GoTo, Stop All, Panic | 7 (Panic : 3) | non commencé |
+| Exécution | PANIC et Tout arrêter globaux (F12, Maj+Échap, actifs partout) | 2 | implémenté et testé (`tst_engine`, `tst_mainwindow` : champ de saisie et boîte modale) ; coupure des moteurs média : phase 3 |
+| Cues | Cues Pause, Resume, Load, Reset, Fade, GoTo, Stop All, Panic | 7 | non commencé |
 | Média | Interfaces abstraites des moteurs (`cueba_media_api` : instance de lecture, audio, vidéo, écrans) | 1 | **en-têtes seulement**, aucune implémentation ; compilation autonome de chaque en-tête vérifiée (`tst_media_api`) |
 | Cues | Cues Audio | 3 | non commencé |
 | Cues | Cues Vidéo, Image fixe, Texte/Sous-titre | 4 | non commencé |

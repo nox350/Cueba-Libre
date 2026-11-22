@@ -25,6 +25,7 @@ QString typeName(EngineEvent::Type t)
     case EngineEvent::Type::Ignored: return QStringLiteral("Ignore");
     case EngineEvent::Type::Warning: return QStringLiteral("Warn");
     case EngineEvent::Type::Error: return QStringLiteral("Error");
+    case EngineEvent::Type::Panic: return QStringLiteral("Panic");
     }
     return {};
 }
@@ -860,6 +861,34 @@ private slots:
         QVERIFY(std::any_of(issues.begin(), issues.end(), [&](const ValidationIssue& i) {
             return i.cue == first && i.kind == IssueKind::IgnoredContinuation && i.severity == IssueSeverity::Warning;
         }));
+    }
+
+    void panicStopsEverythingAndClearsSchedule()
+    {
+        // F4 : pré-attente, post-attente, groupes imbriqués, arrêt différé en attente : plus rien après.
+        Bench b;
+        const CueId pre = b.add(cuetype::Memo, "1", b.root(), [](Cue& c) { c.preWait = 5s; });
+        const CueId post = b.chained("2", 1s, ContinueMode::AutoFollow, 10s, b.root());
+        const CueId afterPost = b.add(cuetype::Memo, "3", b.root());
+        const CueId outer = b.group("4", GroupMode::Sequential, b.root(), 0);
+        const CueId inner = b.group("4.1", GroupMode::Parallel, ContainerRef::group(outer));
+        b.wait("4.1.1", 2s, ContainerRef::group(inner));
+        b.startEngine();
+        b.engine->start(pre);
+        b.engine->start(post);
+        b.engine->start(outer);
+        b.advance(1500ms);
+        QCOMPARE(b.engine->state(post), CueRunState::PostWait);
+        QCOMPARE(b.engine->activeCount(), size_t(5));
+        b.engine->panic();
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QVERIFY(!b.engine->nextWakeup());
+        QCOMPARE(std::count_if(b.events.begin(), b.events.end(),
+                               [](const EngineEvent& e) { return e.type == EngineEvent::Type::Panic; }),
+                 1);
+        b.advance(30s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, pre), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Started, afterPost), 0);
     }
 
     void customTypeRunsWithoutEngineChanges()

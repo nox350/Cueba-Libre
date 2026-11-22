@@ -523,6 +523,9 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
 - Le moteur reçoit la copie immuable du projet (`CommandDispatcher::snapshot()`) après chaque commande. L'interface affiche la même copie partagée : une seule copie par modification.
 - Mesures (Linux Mint 22, Release) : copie d'un projet de 5 000 cues **0,7 ms** de médiane (2,1 ms au pire). Modification d'une cue jusqu'à la liste reconstruite **7,7 ms** de médiane (35 ms en Debug). Fin d'une attente de 60 ms reçue par l'interface après **60,4 ms**.
 - Raccourcis d'exploitation (Espace = GO, Échap = Tout arrêter, Suppr) : ils ne s'appliquent **pas** quand le focus est dans un champ de saisie. Un filtre d'événements accepte `ShortcutOverride` pour les touches sans Ctrl/Alt/Méta, et la touche reste à la saisie.
+- **Raccourcis globaux** (phase 2, étape 2) : **Maj+Échap** (Tout arrêter) et **F12** (PANIC) agissent quel que soit le focus, y compris dans un champ de saisie ou une boîte de dialogue modale. Le filtre d'événements de l'application les traite avant tout widget, puisque les raccourcis d'action Qt sont bloqués par une fenêtre modale.
+- **PANIC** (`CueEngine::panic`) : arrêt immédiat de toutes les cues, puis retrait de **toutes** les tâches programmées (continuations, arrêts différés), sans traiter ce qui était dû. Tout arrêter, lui, arrête les cues. En phase 2, sans média, la différence se limite à ce retrait des tâches. À partir de la phase 3, PANIC appellera aussi `IAudioEngine::panic()` et `IVideoEngine::panic()`, et Tout arrêter suivra les fondus de chaque cue. PANIC est toujours disponible, même sans cue en cours.
+- **Saisie protégée** : un champ que l'opérateur a modifié n'est jamais rechargé par un rafraîchissement de la liste (changement d'état d'une cue). Défaut de phase 1 trouvé et corrigé à l'étape 2 de la phase 2.
 
 ## 9. Stratégie de test
 

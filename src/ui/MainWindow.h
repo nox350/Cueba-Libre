@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 class QAction;
+class QKeyEvent;
 class QTreeView;
 
 namespace cueba::ui {
@@ -75,6 +76,10 @@ private:
     void actGo();
     void actStop();
     void actStopAll();
+    void actPanic();
+    // Raccourcis globaux (Tout arrêter, PANIC) : actifs quel que soit le focus, y compris dans
+    // un champ de saisie ou une boîte de dialogue modale.
+    QAction* globalShortcutAction(const QKeyEvent* key) const;
 
     std::shared_ptr<CueTypeRegistry> m_types;
     std::unique_ptr<CommandDispatcher> m_dispatcher;
@@ -98,6 +103,8 @@ private:
     QAction* m_go = nullptr;
     QAction* m_stop = nullptr;
     QAction* m_stopAll = nullptr;
+    QAction* m_panic = nullptr;
+    std::vector<std::pair<QKeySequence, QAction*>> m_globalShortcuts;
 };
 
 // Vrai si le widget est un champ de saisie : la barre d'espace, Échap, Suppr… y gardent leur

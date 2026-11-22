@@ -21,6 +21,7 @@ const char* eventName(EngineEvent::Type type)
     case EngineEvent::Type::Ignored: return "ignorée (déjà en cours)";
     case EngineEvent::Type::Warning: return "avertissement";
     case EngineEvent::Type::Error: return "erreur";
+    case EngineEvent::Type::Panic: return "PANIC";
     }
     return "?";
 }
@@ -71,7 +72,8 @@ private:
     void publish()
     {
         for (const EngineEvent& e : m_pending) {
-            const bool problem = e.type == EngineEvent::Type::Error || e.type == EngineEvent::Type::Warning;
+            const bool problem = e.type == EngineEvent::Type::Error || e.type == EngineEvent::Type::Warning
+                                 || e.type == EngineEvent::Type::Panic;
             const Cue* cue = m_project && !e.cue.isNull() ? m_project->findCue(e.cue) : nullptr;
             const QString text = QStringLiteral("Cue %1 : %2%3")
                                      .arg(cue ? QStringLiteral("« %1 » (%2)").arg(cueLabel(*cue), e.cue.toString())
@@ -185,6 +187,11 @@ void EngineHost::stop(CueId cue)
 void EngineHost::stopAll()
 {
     post([](CueEngine& e) { e.stopAll(); });
+}
+
+void EngineHost::panic()
+{
+    post([](CueEngine& e) { e.panic(); });
 }
 
 CueRunState EngineHost::state(CueId cue) const

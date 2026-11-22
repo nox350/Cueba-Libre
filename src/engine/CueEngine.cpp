@@ -158,6 +158,15 @@ void CueEngine::stopAll()
     stopAllNow();
 }
 
+void CueEngine::panic()
+{
+    // Pas de pump() d'abord : rien de ce qui était dû ne doit encore partir.
+    m_now = std::max(m_now, m_clock.now());
+    stopAllNow();
+    m_scheduler.clear();
+    emitEvent(EngineEvent::Type::Panic, {}, QStringLiteral("PANIC : toutes les cues sont arrêtées."));
+}
+
 void CueEngine::stopAllNow()
 {
     std::vector<RunId> roots;

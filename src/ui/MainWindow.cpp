@@ -184,6 +184,15 @@ void MainWindow::buildMenus()
                        &MainWindow::actStop);
     m_stopAll = addAction(run, QStringLiteral("actionStopAll"), QStringLiteral("Tout arrêter"),
                           QKeySequence(Qt::Key_Escape), &MainWindow::actStopAll);
+    run->addSeparator();
+    m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), {}, &MainWindow::actPanic);
+
+    // Échap : Tout arrêter, hors saisie. Maj+Échap et F12 : partout (filtre d'événements).
+    const QKeySequence globalStopAll(Qt::SHIFT | Qt::Key_Escape);
+    const QKeySequence globalPanic(Qt::Key_F12);
+    m_stopAll->setShortcuts({QKeySequence(Qt::Key_Escape), globalStopAll});
+    m_panic->setShortcut(globalPanic);
+    m_globalShortcuts = {{globalStopAll, m_stopAll}, {globalPanic, m_panic}};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -233,6 +242,7 @@ void MainWindow::updateActions()
         anySelectedActive = anySelectedActive || m_engine->state(id) != CueRunState::Idle;
     m_stop->setEnabled(anySelectedActive);
     m_stopAll->setEnabled(m_engine->hasActiveCues());
+    // PANIC reste toujours disponible : en urgence, on ne vérifie pas l'état d'abord.
 
     const CueId current = currentCue();
     const Cue* cue = p.findCue(current);
@@ -620,7 +630,26 @@ void MainWindow::actStop()
             m_engine->stop(id);
 }
 
-void MainWindow::actStopAll() { m_engine->stopAll(); }
+void MainWindow::actStopAll()
+{
+    qCInfo(lcUi) << "Tout arrêter";
+    m_engine->stopAll();
+}
+
+void MainWindow::actPanic()
+{
+    qCWarning(lcUi) << "PANIC demandé par l'opérateur";
+    m_engine->panic();
+}
+
+QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
+{
+    const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(key->key())));
+    for (const auto& [sequence, action] : m_globalShortcuts)
+        if (sequence.matches(pressed) == QKeySequence::ExactMatch)
+            return action;
+    return nullptr;
+}
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
@@ -632,6 +661,18 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    // Raccourcis globaux : traités ici, avant tout widget, même dans un champ de saisie ou une
+    // boîte de dialogue modale (où les raccourcis d'action Qt sont bloqués). ShortcutOverride est
+    // accepté pour que le raccourci d'action ne se déclenche pas une seconde fois.
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (QAction* global = globalShortcutAction(key)) {
+            key->accept();
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat())
+                global->trigger();
+            return true;
+        }
+    }
     // Dans un champ de saisie, les touches sans Ctrl/Alt/Méta restent à la saisie : accepter
     // ShortcutOverride empêche le raccourci (GO, Tout arrêter, Supprimer) de se déclencher.
     if (event->type() == QEvent::ShortcutOverride) {
