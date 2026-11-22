@@ -500,6 +500,16 @@ public:
 
 Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, l'état du modèle est identique avant et après la tentative, `apply` puis `revert` restitue un modèle égal (comparaison de la sérialisation JSON).
 
+**Interface des modes (phase 2, étape 5)** :
+- **Bascule** : menu Mode, « Passer en Mode Spectacle » / « Revenir en Mode Édition ». Le retour demande le mot de passe s'il est défini (préférences, empreinte salée, voir `cueba_settings`). Aucune cue n'est arrêtée par la bascule.
+- **En Spectacle** :
+  - les actions d'édition sont grisées et l'édition directe dans la liste est désactivée ;
+  - un éditeur ouvert est fermé sans valider ;
+  - bandeau « MODE SPECTACLE », cadre orange foncé, titre « [SPECTACLE] ».
+- **Le refus reste celui du dispatcher.** Les tests réactivent de force chaque action d'édition et la déclenchent, appellent le modèle et les opérations publiques, et tapent les raccourcis. Le projet reste identique octet pour octet (`tst_mainwindow::showModeLocksEveryEditingPath`).
+- Les gardes de l'interface (`refuseInShowMode`) évitent seulement d'ouvrir une boîte de dialogue inutile. Enregistrer reste possible, puisque cela ne modifie pas le projet.
+- Le menu contextuel, l'inspecteur, le collage et le dépôt s'ajouteront à ce test aux étapes 7 à 9.
+
 ---
 
 **Opérations de liste (phase 2, étape 3)**, dans `src/commands/ListCommands.h`. Chacune est une seule étape d'annulation :

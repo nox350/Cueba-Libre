@@ -1,6 +1,7 @@
 #include "CueTreeModel.h"
 #include "MainWindow.h"
 #include "TimeText.h"
+#include "project/ProjectFormat.h"
 #include "support/LargeProject.h"
 
 #include <QAbstractItemDelegate>
@@ -8,6 +9,9 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QLabel>
+#include <QPointer>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTreeView>
@@ -51,6 +55,13 @@ void setWaitDuration(MainWindow& w, CueId id, const QString& text)
 class TstMainWindow : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase()
+    {
+        // Jamais les préférences réelles de l'utilisateur.
+        QStandardPaths::setTestModeEnabled(true);
+    }
+    void init() { QFile::remove(PreferencesStore::defaultPath()); }
+
     void titleShowsProjectAndModifiedState()
     {
         MainWindow w;
@@ -77,7 +88,7 @@ private slots:
                 QVERIFY2(SignalPeek::connected(a, triggered), qPrintable(a->text()));
             }
         }
-        QCOMPARE(count, 20); // Fichier 5, Édition 3, Cue 8, Exécution 4
+        QCOMPARE(count, 23); // Fichier 5, Édition 3, Cue 8, Exécution 4, Mode 3
     }
 
     void createAndEditWithUndo()
@@ -383,6 +394,155 @@ private slots:
         QVERIFY(!r.ok());
         QCOMPARE(w.currentFile(), path); // le projet ouvert n'est pas touché
         QCOMPARE(w.dispatcher().project().cueCount(), size_t(2));
+    }
+
+    void showModeLocksEveryEditingPath()
+    {
+        // H1 : chaque voie d'édition est refusée, projet identique octet pour octet.
+        QTemporaryDir dir;
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.createCue(cuetype::Group).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Stop).ok());
+        const CueId group = cueByNumber(w, "1")->id();
+        const CueId memo = cueByNumber(w, "2")->id();
+        const CueId stop = cueByNumber(w, "3")->id();
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(stop, CueTreeModel::Action), QStringLiteral("2")));
+        const QString other = dir.filePath(QStringLiteral("autre.cueba"));
+        QVERIFY(w.saveToFile(other).ok());
+        w.selectCue(memo);
+        const QByteArray before = serializeProject(w.dispatcher().project(), {});
+
+        w.enterShowMode();
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+        QCOMPARE(w.cueView()->editTriggers(), QAbstractItemView::NoEditTriggers);
+
+        // Édition directe dans la liste (le modèle transmet au dispatcher, qui refuse).
+        QSignalSpy failed(w.cueModel(), &CueTreeModel::editFailed);
+        for (int column : {CueTreeModel::Number, CueTreeModel::Name, CueTreeModel::PreWait, CueTreeModel::PostWait})
+            QVERIFY(!w.cueModel()->setData(w.cueModel()->indexOf(memo, column), QStringLiteral("9")));
+        QVERIFY(!w.cueModel()->setData(w.cueModel()->indexOf(group, CueTreeModel::Action), QStringLiteral("Parallèle")));
+        QCOMPARE(failed.count(), 5);
+        QVERIFY(failed.at(0).at(0).toString().contains(QStringLiteral("Mode Spectacle")));
+
+        // Opérations publiques.
+        QCOMPARE(w.createCue(cuetype::Memo).error().code, ErrorCode::LockedInShowMode);
+        QCOMPARE(w.deleteCues({memo}, ReferencePolicy::Clear).error().code, ErrorCode::LockedInShowMode);
+        QCOMPARE(w.openFile(other).error().code, ErrorCode::LockedInShowMode);
+        w.newProject();
+        QCOMPARE(w.currentFile(), other);
+
+        // Raccourcis clavier d'édition dans la liste.
+        w.cueView()->setFocus();
+        QTest::keyClick(w.cueView(), Qt::Key_Delete);
+        QTest::keyClick(w.cueView(), Qt::Key_1, Qt::ControlModifier);
+        QTest::keyClick(w.cueView(), Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(w.cueView(), Qt::Key_BracketLeft, Qt::ControlModifier);
+
+        // Menus : chaque action d'édition, même réactivée de force, est refusée par la logique.
+        const QStringList editing = {"actionNew", "actionOpen", "actionUndo", "actionRedo", "actionDelete",
+                                     "actionToggleEnabled", "actionIndent", "actionOutdent", "actionSetShowPassword",
+                                     "actionNew_memo", "actionNew_wait", "actionNew_group", "actionNew_start",
+                                     "actionNew_stop"};
+        for (const QString& name : editing) {
+            QAction* a = action(w, name);
+            QVERIFY2(!a->isEnabled(), qPrintable(name));
+            a->setEnabled(true);
+            a->trigger();
+        }
+        QCOMPARE(serializeProject(w.dispatcher().project(), {}), before);
+        QCOMPARE(w.dispatcher().project().findCue(stop)->targets, std::vector<CueId>{memo});
+        QVERIFY(!w.hasShowPassword());
+    }
+
+    void operationsStayActiveInShowMode()
+    {
+        // H2 et H3 : GO, STOP, Tout arrêter, PANIC, Enregistrer ; changer de mode n'arrête rien.
+        QTemporaryDir dir;
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId first = cueByNumber(w, "1")->id();
+        const CueId second = cueByNumber(w, "2")->id();
+        setWaitDuration(w, first, QStringLiteral("30"));
+        setWaitDuration(w, second, QStringLiteral("30"));
+        w.selectCue(first);
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().state(first), CueRunState::Running);
+
+        w.enterShowMode();
+        w.engine().sync();
+        QCOMPARE(w.engine().state(first), CueRunState::Running); // pas d'arrêt au changement de mode
+        QTRY_COMPARE(w.currentCue(), second);
+        QVERIFY(action(w, "actionGo")->isEnabled());
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().state(second), CueRunState::Running);
+        w.selectCue(first);
+        QVERIFY(action(w, "actionStop")->isEnabled());
+        action(w, "actionStop")->trigger();
+        QTRY_COMPARE(w.engine().state(first), CueRunState::Idle);
+        QVERIFY(w.saveToFile(dir.filePath(QStringLiteral("spectacle.cueba"))).ok());
+
+        QVERIFY(w.leaveShowMode().ok());
+        w.engine().sync();
+        QCOMPARE(w.engine().state(second), CueRunState::Running);
+        w.enterShowMode();
+        action(w, "actionPanic")->trigger();
+        QTRY_COMPARE(w.engine().state(second), CueRunState::Idle);
+    }
+
+    void showModeIsVisibleAndClosesEditors()
+    {
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId memo = cueByNumber(w, "1")->id();
+        auto* banner = w.findChild<QLabel*>(QStringLiteral("showModeBanner"));
+        QVERIFY(banner && !banner->isVisible());
+
+        w.cueView()->edit(w.cueModel()->indexOf(memo, CueTreeModel::Name));
+        QPointer<QLineEdit> editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+        QVERIFY(editor);
+        QTest::keyClicks(editor, QStringLiteral("abandon")); // QTest ne simule que l'ASCII
+        w.enterShowMode();
+        QVERIFY(banner->isVisible());
+        QVERIFY(w.windowTitle().startsWith(QStringLiteral("[SPECTACLE] ")));
+        QTRY_VERIFY(editor.isNull() || !editor->isVisible()); // éditeur fermé
+        QCOMPARE(w.dispatcher().project().findCue(memo)->name, QString()); // saisie abandonnée, rien d'appliqué
+
+        QVERIFY(w.leaveShowMode().ok());
+        QVERIFY(!banner->isVisible());
+        QVERIFY(!w.windowTitle().startsWith(QStringLiteral("[SPECTACLE]")));
+    }
+
+    void showPasswordProtectsLeaving()
+    {
+        // H4 : mot de passe juste et faux ; enregistré dans les préférences, jamais en clair.
+        {
+            MainWindow w;
+            QVERIFY(w.setShowPassword(QStringLiteral("régie")).ok());
+            QVERIFY(w.hasShowPassword());
+            w.enterShowMode();
+            QCOMPARE(w.setShowPassword(QString()).error().code, ErrorCode::LockedInShowMode);
+            auto wrong = w.leaveShowMode(QStringLiteral("Régie"));
+            QVERIFY(!wrong.ok());
+            QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+            QVERIFY(!w.leaveShowMode().ok());
+            QVERIFY(w.leaveShowMode(QStringLiteral("régie")).ok());
+            QCOMPARE(w.dispatcher().mode(), AppMode::Edit);
+        }
+        QFile file(PreferencesStore::defaultPath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("gie"));
+        MainWindow again; // relu depuis les préférences
+        QVERIFY(again.hasShowPassword());
+        QVERIFY(again.setShowPassword(QString()).ok());
+        QVERIFY(!again.hasShowPassword());
     }
 
     // Mesure : modification d'une cue dans un projet de 5 000 cues, jusqu'à la liste reconstruite

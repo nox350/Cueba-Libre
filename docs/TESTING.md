@@ -64,5 +64,14 @@ Parcourir chaque menu. Attendu : tout est en français ; chaque élément actif 
 
 Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
 
+### P2-1 — Mode Spectacle visible et sans interruption (phase 2, étape 5)
+1. Créer une Attente de 30 s et la lancer avec Espace.
+2. Mode › Passer en Mode Spectacle. Attendu : bandeau orange « MODE SPECTACLE », cadre orange autour de la liste, titre « [SPECTACLE] … » ; l'attente continue.
+3. Essayer : double-clic sur un nom, Suppr, Ctrl+1, Ctrl+Z. Attendu : rien ne change ; les menus d'édition sont grisés.
+4. Espace (GO), Échap, F12 : actifs.
+5. Mode › Mot de passe… est grisé. Revenir en Mode Édition : retour immédiat sans mot de passe.
+6. Définir un mot de passe, repasser en Spectacle, essayer de revenir avec un mot de passe faux (refus), puis le bon.
+Résultat : à exécuter par l'utilisateur.
+
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

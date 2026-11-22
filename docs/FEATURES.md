@@ -17,7 +17,7 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Projet | Reliaison des médias manquants | 3 | non commencé |
 | Projet | Paquet de projet (médias, miniatures, sauvegardes) | 9 | non commencé |
 | Projet | Import / export | 9 | non commencé |
-| Préférences | Fichier de préférences machine (raccourcis, panneaux, confirmations, incrément de numérotation, mot de passe Spectacle) | 2 | stockage implémenté et testé (`tst_settings`) ; **branché dans l'interface aux étapes 5, 6 et 10** |
+| Préférences | Fichier de préférences machine (raccourcis, panneaux, confirmations, incrément de numérotation, mot de passe Spectacle) | 2 | stockage implémenté et testé (`tst_settings`) ; mot de passe, confirmation de suppression et incrément branchés (étape 5) ; panneaux : étape 6 ; raccourcis : étape 10 ; **pas encore de boîte Préférences** (étape 10) |
 | Projet | Séparation configuration projet / machine (périphériques) | 3 | non commencé |
 | Cues | Modèle (UUID, numéro alphanumérique à tri naturel, nom, couleur, notes, pré/post-attente) | 1 | implémenté et testé (`tst_core`, `tst_cuenumber`, `tst_model`) |
 | Cues | Registre de types extensible | 1 | implémenté et testé (type de test ajouté sans modifier le moteur) |
@@ -38,7 +38,7 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Exécution | GO, STOP, Tout arrêter, tête de lecture | 1 | implémenté et testé (`tst_engine`, `tst_enginehost` : thread dédié, horloge réelle ; `tst_mainwindow` : GO avance la sélection, Espace sans effet dans un champ de saisie) |
 | Exécution | Auto-Continue, Auto-Follow (règles R1 à R9, ARCHITECTURE §4.5) | 2 | moteur implémenté et testé (`tst_engine`, 12 tests ; tests de phase 1 inchangés) ; **choix dans l'interface : étape 8 (inspecteur)** ; colonne État : « Post-attente » |
 | Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
-| Modes | Interface des modes Édition / Spectacle | 2 | non commencé |
+| Modes | Interface des modes Édition / Spectacle (bascule, bandeau, cadre, titre, mot de passe facultatif, éditeur fermé, actions grisées) | 2 | implémenté et testé (`tst_mainwindow` : verrou par chaque voie existante, bascule sans arrêt des cues, mot de passe) ; aspect visuel : procédure P2-1 à exécuter |
 | Modes | Mode Répétition | 8 | non commencé |
 | Interface | Fenêtre minimale de phase 1 : liste en arbre, création des 5 types, modification directe (numéro, nom, pré/post-attente, durée, mode et boucles de groupe, cibles par numéro), activer/désactiver, mettre dans un groupe / sortir, supprimer avec choix pour les cibles (une cue en cours est arrêtée après confirmation) | 1 | implémenté et testé (`tst_mainwindow`) ; **incomplet** : une seule fenêtre, pas de gestion des listes (affichées, non modifiables), pas de notes ni de couleur dans l'interface |
 | Interface | Liste des cues complète, inspecteur | 2 | non commencé |

@@ -15,6 +15,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include <QLineEdit>
@@ -25,6 +27,7 @@
 #include <QStatusBar>
 #include <QTextEdit>
 #include <QTreeView>
+#include <QVBoxLayout>
 
 namespace cueba::ui {
 
@@ -46,12 +49,17 @@ bool isTextInput(const QWidget* widget)
     return false;
 }
 
-MainWindow::MainWindow(QWidget* parent)
+MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     : QMainWindow(parent),
       m_types(createBuiltinCueTypeRegistry()),
-      m_dispatcher(std::make_unique<CommandDispatcher>(ProjectBuilder::createEmpty(kUntitled, m_types)))
+      m_dispatcher(std::make_unique<CommandDispatcher>(ProjectBuilder::createEmpty(kUntitled, m_types))),
+      m_prefsStore(std::make_unique<PreferencesStore>(preferencesPath.isEmpty() ? PreferencesStore::defaultPath()
+                                                                                 : preferencesPath))
 {
     resize(1280, 800);
+    m_prefs = m_prefsStore->load();
+    if (const auto& problem = m_prefsStore->problem())
+        qCWarning(lcUi).noquote() << problem->message;
 
     m_engine = new EngineHost(createBuiltinExecutorRegistry(), this);
     m_engine->setProject(m_dispatcher->snapshot());
@@ -70,7 +78,22 @@ MainWindow::MainWindow(QWidget* parent)
     m_view->header()->setSectionResizeMode(CueTreeModel::Name, QHeaderView::Stretch);
     m_view->setColumnWidth(CueTreeModel::Number, 160);
     m_view->expandAll();
-    setCentralWidget(m_view);
+
+    // Bandeau et cadre du Mode Spectacle : impossibles à confondre avec le Mode Édition.
+    m_central = new QWidget(this);
+    m_central->setObjectName(QStringLiteral("centralFrame"));
+    auto* layout = new QVBoxLayout(m_central);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    m_banner = new QLabel(QStringLiteral("MODE SPECTACLE — structure, propriétés et routage verrouillés"), m_central);
+    m_banner->setObjectName(QStringLiteral("showModeBanner"));
+    m_banner->setAlignment(Qt::AlignCenter);
+    m_banner->setStyleSheet(QStringLiteral("QLabel#showModeBanner { background: #c2410c; color: white; "
+                                           "font-weight: bold; padding: 6px; letter-spacing: 1px; }"));
+    m_banner->hide();
+    layout->addWidget(m_banner);
+    layout->addWidget(m_view);
+    setCentralWidget(m_central);
 
     buildMenus();
 
@@ -81,6 +104,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
     connect(m_dispatcher.get(), &CommandDispatcher::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_dispatcher.get(), &CommandDispatcher::undoStackChanged, this, &MainWindow::updateActions);
+    connect(m_dispatcher.get(), &CommandDispatcher::modeChanged, this, &MainWindow::onModeChanged);
 
     connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, &MainWindow::onModelAboutToReset);
     connect(m_model, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
@@ -109,6 +133,8 @@ MainWindow::MainWindow(QWidget* parent)
     qApp->installEventFilter(this);
     updateTitle();
     updateActions();
+    if (const auto& problem = m_prefsStore->problem())
+        showStatus(problem->message);
 }
 
 MainWindow::~MainWindow()
@@ -132,8 +158,9 @@ QAction* MainWindow::addAction(QMenu* menu, const QString& name, const QString& 
 void MainWindow::buildMenus()
 {
     QMenu* file = menuBar()->addMenu(QStringLiteral("&Fichier"));
-    addAction(file, QStringLiteral("actionNew"), QStringLiteral("&Nouveau"), QKeySequence::New, &MainWindow::actNew);
-    addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QKeySequence::Open, &MainWindow::actOpen);
+    m_new = addAction(file, QStringLiteral("actionNew"), QStringLiteral("&Nouveau"), QKeySequence::New, &MainWindow::actNew);
+    m_open = addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QKeySequence::Open,
+                       &MainWindow::actOpen);
     m_save = file->addAction(QStringLiteral("&Enregistrer"));
     m_save->setObjectName(QStringLiteral("actionSave"));
     m_save->setShortcut(QKeySequence::Save);
@@ -169,6 +196,7 @@ void MainWindow::buildMenus()
             if (auto r = createCue(type); !r.ok())
                 showError(r.error().message);
         });
+        m_createActions.push_back(a);
     }
     cueMenu->addSeparator();
     m_toggleEnabled = addAction(cueMenu, QStringLiteral("actionToggleEnabled"), QStringLiteral("Désactiver la cue"),
@@ -188,6 +216,15 @@ void MainWindow::buildMenus()
     run->addSeparator();
     m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), {}, &MainWindow::actPanic);
 
+    QMenu* mode = menuBar()->addMenu(QStringLiteral("&Mode"));
+    m_enterShow = addAction(mode, QStringLiteral("actionEnterShowMode"), QStringLiteral("Passer en Mode &Spectacle"), {},
+                            &MainWindow::actEnterShowMode);
+    m_leaveShow = addAction(mode, QStringLiteral("actionLeaveShowMode"), QStringLiteral("Revenir en Mode &Édition…"), {},
+                            &MainWindow::actLeaveShowMode);
+    mode->addSeparator();
+    m_setPassword = addAction(mode, QStringLiteral("actionSetShowPassword"),
+                              QStringLiteral("Mot de passe du Mode Spectacle…"), {}, &MainWindow::actSetShowPassword);
+
     // Échap : Tout arrêter, hors saisie. Maj+Échap et F12 : partout (filtre d'événements).
     const QKeySequence globalStopAll(Qt::SHIFT | Qt::Key_Escape);
     const QKeySequence globalPanic(Qt::Key_F12);
@@ -202,7 +239,8 @@ void MainWindow::buildMenus()
 void MainWindow::updateTitle()
 {
     const QString name = m_filePath.isEmpty() ? m_dispatcher->project().name() : QFileInfo(m_filePath).completeBaseName();
-    setWindowTitle(QStringLiteral("%1[*] — Cueba - Libre").arg(name.isEmpty() ? kUntitled : name));
+    const QString prefix = m_dispatcher->mode() == AppMode::Show ? QStringLiteral("[SPECTACLE] ") : QString();
+    setWindowTitle(QStringLiteral("%1%2[*] — Cueba - Libre").arg(prefix, name.isEmpty() ? kUntitled : name));
     setWindowModified(m_dispatcher->isModified());
 }
 
@@ -229,15 +267,23 @@ void MainWindow::selectCue(CueId cue)
 void MainWindow::updateActions()
 {
     const Project& p = m_dispatcher->project();
-    m_undo->setEnabled(m_dispatcher->canUndo());
+    const bool editing = m_dispatcher->mode() != AppMode::Show;
+    m_new->setEnabled(editing);
+    m_open->setEnabled(editing);
+    for (QAction* a : m_createActions)
+        a->setEnabled(editing);
+    m_enterShow->setEnabled(editing);
+    m_leaveShow->setEnabled(!editing);
+    m_setPassword->setEnabled(editing);
+    m_undo->setEnabled(editing && m_dispatcher->canUndo());
     m_undo->setText(m_dispatcher->canUndo() ? QStringLiteral("&Annuler « %1 »").arg(m_dispatcher->undoText())
                                             : QStringLiteral("&Annuler"));
-    m_redo->setEnabled(m_dispatcher->canRedo());
+    m_redo->setEnabled(editing && m_dispatcher->canRedo());
     m_redo->setText(m_dispatcher->canRedo() ? QStringLiteral("&Rétablir « %1 »").arg(m_dispatcher->redoText())
                                             : QStringLiteral("&Rétablir"));
 
     const std::vector<CueId> selection = selectedCues();
-    m_delete->setEnabled(!selection.empty());
+    m_delete->setEnabled(editing && !selection.empty());
     bool anySelectedActive = false;
     for (const CueId& id : selection)
         anySelectedActive = anySelectedActive || m_engine->state(id) != CueRunState::Idle;
@@ -248,7 +294,7 @@ void MainWindow::updateActions()
     const CueId current = currentCue();
     const Cue* cue = p.findCue(current);
     m_go->setEnabled(cue != nullptr);
-    m_toggleEnabled->setEnabled(cue != nullptr);
+    m_toggleEnabled->setEnabled(editing && cue != nullptr);
     m_toggleEnabled->setText(cue && !cue->enabled ? QStringLiteral("Activer la cue") : QStringLiteral("Désactiver la cue"));
 
     bool canIndent = false, canOutdent = false;
@@ -261,8 +307,8 @@ void MainWindow::updateActions()
         }
         canOutdent = !loc->parent.isList();
     }
-    m_indent->setEnabled(canIndent);
-    m_outdent->setEnabled(canOutdent);
+    m_indent->setEnabled(editing && canIndent);
+    m_outdent->setEnabled(editing && canOutdent);
 }
 
 void MainWindow::showStatus(const QString& message) { statusBar()->showMessage(message, 10000); }
@@ -271,6 +317,74 @@ void MainWindow::showError(const QString& message)
 {
     qCWarning(lcUi).noquote() << message;
     showStatus(message);
+}
+
+bool MainWindow::refuseInShowMode(const QString& action)
+{
+    if (m_dispatcher->mode() != AppMode::Show)
+        return false;
+    showError(QStringLiteral("%1 impossible en Mode Spectacle : revenez en Mode Édition pour modifier le spectacle.")
+                  .arg(action));
+    return true;
+}
+
+void MainWindow::closeOpenEditors()
+{
+    // Les éditeurs du délégué sont des enfants directs de la zone d'affichage : fermés sans
+    // validation (la saisie en cours est abandonnée).
+    const auto editors = m_view->viewport()->findChildren<QWidget*>(Qt::FindDirectChildrenOnly);
+    for (QWidget* editor : editors)
+        if (editor->isVisible())
+            emit m_view->itemDelegate()->closeEditor(editor, QAbstractItemDelegate::NoHint);
+}
+
+void MainWindow::onModeChanged()
+{
+    const bool show = m_dispatcher->mode() == AppMode::Show;
+    if (show)
+        closeOpenEditors();
+    m_view->setEditTriggers(show ? QAbstractItemView::NoEditTriggers
+                                 : QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_banner->setVisible(show);
+    m_central->setStyleSheet(show ? QStringLiteral("QWidget#centralFrame { border: 3px solid #c2410c; }") : QString());
+    qCInfo(lcUi) << (show ? "Mode Spectacle" : "Mode Édition");
+    showStatus(show ? QStringLiteral("Mode Spectacle : le spectacle est verrouillé. GO, STOP et PANIC restent actifs.")
+                    : QStringLiteral("Mode Édition."));
+    updateTitle();
+    updateActions();
+}
+
+void MainWindow::enterShowMode() { m_dispatcher->setMode(AppMode::Show); }
+
+Result<void> MainWindow::leaveShowMode(const QString& password)
+{
+    if (m_dispatcher->mode() != AppMode::Show)
+        return {};
+    if (m_prefs.showModePassword && !verifyPassword(password, *m_prefs.showModePassword)) {
+        qCWarning(lcUi) << "Sortie du Mode Spectacle refusée : mot de passe incorrect";
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Mot de passe incorrect : le Mode Spectacle reste actif.")};
+    }
+    m_dispatcher->setMode(AppMode::Edit);
+    return {};
+}
+
+Result<void> MainWindow::setShowPassword(const QString& password)
+{
+    if (m_dispatcher->mode() == AppMode::Show)
+        return Error{ErrorCode::LockedInShowMode,
+                     QStringLiteral("Le mot de passe ne se change pas en Mode Spectacle.")};
+    if (password.isEmpty())
+        m_prefs.showModePassword.reset();
+    else
+        m_prefs.showModePassword = makePasswordHash(password);
+    savePreferences();
+    return {};
+}
+
+void MainWindow::savePreferences()
+{
+    if (auto r = m_prefsStore->save(m_prefs); !r.ok())
+        showError(r.error().message);
 }
 
 void MainWindow::onEngineEvent(const EngineEvent& event)
@@ -359,7 +473,7 @@ Result<void> MainWindow::createCue(const CueTypeId& type)
 
     // Numéro libre : le plus grand numéro entier du projet, plus un.
     const Project& p = m_dispatcher->project();
-    cue.number = nextFreeNumber(p);
+    cue.number = nextFreeNumber(p, m_prefs.numberIncrement);
 
     // Après la cue courante, au même niveau ; sinon à la fin de la liste choisie (ou de la première).
     ContainerRef parent = ContainerRef::list(p.cueLists().front().id);
@@ -449,12 +563,16 @@ bool MainWindow::confirmStopRunningCues(const QString& action)
 
 void MainWindow::actNew()
 {
+    if (refuseInShowMode(QStringLiteral("Nouveau projet")))
+        return;
     if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Créer un nouveau projet")))
         newProject();
 }
 
 void MainWindow::actOpen()
 {
+    if (refuseInShowMode(QStringLiteral("Ouverture d'un projet")))
+        return;
     if (!confirmDiscardChanges() || !confirmStopRunningCues(QStringLiteral("Ouvrir un projet")))
         return;
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Ouvrir un projet"),
@@ -509,6 +627,8 @@ void MainWindow::actRedo()
 
 void MainWindow::actDelete()
 {
+    if (refuseInShowMode(QStringLiteral("Suppression")))
+        return;
     const std::vector<CueId> ids = selectedCues();
     if (ids.empty())
         return;
@@ -546,6 +666,13 @@ void MainWindow::actDelete()
         if (box.clickedButton() != confirm)
             return;
     }
+
+    if (running.isEmpty() && referencing.isEmpty() && m_prefs.confirmDelete
+        && QMessageBox::question(this, QStringLiteral("Supprimer"),
+                                 ids.size() == 1 ? QStringLiteral("Supprimer la cue sélectionnée ?")
+                                                 : QStringLiteral("Supprimer les %1 cues sélectionnées ?").arg(ids.size()))
+               != QMessageBox::Yes)
+        return;
 
     ReferencePolicy policy = ReferencePolicy::Keep;
     if (!referencing.isEmpty()) {
@@ -605,6 +732,54 @@ void MainWindow::actOutdent()
     if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, groupLoc->parent, groupLoc->index + 1));
         !r.ok())
         showError(r.error().message);
+}
+
+void MainWindow::actEnterShowMode() { enterShowMode(); }
+
+void MainWindow::actLeaveShowMode()
+{
+    QString password;
+    if (m_prefs.showModePassword) {
+        bool ok = false;
+        password = QInputDialog::getText(this, QStringLiteral("Quitter le Mode Spectacle"),
+                                         QStringLiteral("Mot de passe :"), QLineEdit::Password, {}, &ok);
+        if (!ok)
+            return;
+    }
+    if (auto r = leaveShowMode(password); !r.ok()) {
+        showError(r.error().message);
+        QMessageBox::warning(this, QStringLiteral("Mode Spectacle"), r.error().message);
+    }
+}
+
+void MainWindow::actSetShowPassword()
+{
+    if (refuseInShowMode(QStringLiteral("Changement du mot de passe")))
+        return;
+    bool ok = false;
+    const QString first = QInputDialog::getText(
+        this, QStringLiteral("Mot de passe du Mode Spectacle"),
+        QStringLiteral("Nouveau mot de passe pour quitter le Mode Spectacle (vide : aucun mot de passe).\n"
+                       "Il protège contre une sortie accidentelle ; ce n'est pas une sécurité forte."),
+        QLineEdit::Password, {}, &ok);
+    if (!ok)
+        return;
+    if (!first.isEmpty()) {
+        const QString second = QInputDialog::getText(this, QStringLiteral("Mot de passe du Mode Spectacle"),
+                                                     QStringLiteral("Confirmez le mot de passe :"), QLineEdit::Password,
+                                                     {}, &ok);
+        if (!ok)
+            return;
+        if (second != first) {
+            QMessageBox::warning(this, QStringLiteral("Mot de passe"), QStringLiteral("Les deux saisies diffèrent."));
+            return;
+        }
+    }
+    if (auto r = setShowPassword(first); !r.ok())
+        showError(r.error().message);
+    else
+        showStatus(first.isEmpty() ? QStringLiteral("Mot de passe du Mode Spectacle retiré.")
+                                   : QStringLiteral("Mot de passe du Mode Spectacle défini."));
 }
 
 void MainWindow::actGo()

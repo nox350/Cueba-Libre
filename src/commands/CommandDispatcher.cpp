@@ -113,7 +113,7 @@ QString CommandDispatcher::redoText() const { return canRedo() ? m_stack[m_index
 
 Result<void> CommandDispatcher::replaceProject(Project project)
 {
-    if (auto r = checkEditable(QStringLiteral("Le changement de projet")); !r)
+    if (auto r = checkEditable(QStringLiteral("Changement de projet")); !r)
         return r;
     m_project = std::make_unique<Project>(std::move(project));
     m_stack.clear();
