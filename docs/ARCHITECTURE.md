@@ -112,7 +112,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 
 | Cible | Rôle | Dépend de |
 |---|---|---|
-| `cueba_core` | Types de base : `CueId`, `Result<T>`, `Duration`, `IClock`, journal (interface) | Qt Core |
+| `cueba_core` | Types de base : `CueId`, `Result<T>`, `Duration`, `IClock` (le journal est dans `cueba_log`) | Qt Core |
 | `cueba_model` | Modèle de données : projet, listes de cues, cues, registre de types | core |
 | `cueba_commands` | Couche de commandes, pile annuler/rétablir, garde de mode | model |
 | `cueba_project` | Lecture/écriture JSON, migrations, écriture atomique, sauvegarde auto, reliaison des médias | model |
@@ -128,7 +128,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 | `cueba_timeline` | Modèle et logique de timeline (phase 7) | model, scheduler |
 | `cueba_control` | MIDI (RtMidi), OSC, Art-Net, sACN, timecode ; porte de sortie qui coupe les sorties en Répétition | core, engine (via interfaces) |
 | `cueba_hardware` | Registre des périphériques (audio, écrans, MIDI, réseau), état de connexion, diagnostics | media_api, settings |
-| `cueba_log` | Journal asynchrone, journal de récupération | core |
+| `cueba_log` | Journal asynchrone, journal de récupération. **Phase 1, étape 8** : catégories Qt (`cueba.app`, `cueba.ui`, `cueba.commands`, `cueba.project`, `cueba.engine`), un fichier par session dans `$XDG_STATE_HOME/cueba-libre/logs` (20 sessions conservées), écriture par un thread dédié, messages critiques et fatals écrits avant le retour de l'appel. Interdit dans un callback audio temps réel. Journal de récupération : phase 9 | core |
 | `cueba_ui` | Interface Qt Widgets (liste des cues, inspecteur, transport déporté…) | commands, model (lecture seule), engine (façade), media_api (types) |
 | `cueba-libre` | Exécutable, **racine de composition** : seul endroit qui instancie les implémentations concrètes | tout |
 

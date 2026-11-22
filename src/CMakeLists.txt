@@ -1,4 +1,5 @@
 add_subdirectory(core)
+add_subdirectory(log)
 add_subdirectory(model)
 add_subdirectory(commands)
 add_subdirectory(project)

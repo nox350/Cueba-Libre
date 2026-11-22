@@ -1,5 +1,6 @@
 #include "commands/CommandDispatcher.h"
 
+#include "log/Log.h"
 #include "model/ModelMutator.h"
 
 namespace cueba {
@@ -28,11 +29,14 @@ void CommandDispatcher::setMode(AppMode mode)
 
 Result<void> CommandDispatcher::checkEditable(const QString& action) const
 {
-    if (m_mode == AppMode::Show)
-        return Error{ErrorCode::LockedInShowMode,
-                     QStringLiteral("%1 impossible en Mode Spectacle : le spectacle est verrouillé. "
-                                    "Passez en Mode Édition pour le modifier.")
-                         .arg(action)};
+    if (m_mode == AppMode::Show) {
+        Error error{ErrorCode::LockedInShowMode,
+                    QStringLiteral("%1 impossible en Mode Spectacle : le spectacle est verrouillé. "
+                                   "Passez en Mode Édition pour le modifier.")
+                        .arg(action)};
+        qCWarning(lcCommands).noquote() << "Refusé :" << error.message;
+        return error;
+    }
     return {};
 }
 

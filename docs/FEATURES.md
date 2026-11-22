@@ -3,7 +3,7 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 7). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
+Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 8). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|
@@ -64,5 +64,6 @@ Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 7). Les modules logiq
 | Cue Cart | Lanceur | 7 | non commencé |
 | Bibliothèque | Bibliothèque multimédia, sondage de durée réelle, miniatures | 3 / 4 | non commencé |
 | Régie | Régie intégrée du spectacle | 8 | non commencé |
-| Fiabilité | Journalisation, récupération après erreur | 1 (journal) / 9 | non commencé |
+| Fiabilité | Journal (catégories, fichier par session, rotation, écriture asynchrone) | 1 | implémenté et testé (`tst_log`, dont 8 threads concurrents et passage ASan/UBSan) ; refus en Mode Spectacle journalisés. Les événements du moteur seront journalisés à l'étape 9 |
+| Fiabilité | Récupération après erreur, journal de récupération | 9 | non commencé |
 | Distribution | Paquets Linux, installateur Windows, bundle macOS | 9 | non commencé |
