@@ -6,7 +6,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
-| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **En cours** : étapes 0 à 9 faites (glisser-déposer validé par P2-5 le 2026-11-22) ; restent l'étape 10 (raccourcis, Préférences) et l'étape 11 (fin de phase) |
+| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **En cours** : étapes 0 à 10 faites (P2-5 réussie le 2026-11-22 ; P2-6 à exécuter) ; reste l'étape 11 (fin de phase) |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |

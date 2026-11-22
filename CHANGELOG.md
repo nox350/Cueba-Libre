@@ -7,10 +7,19 @@
 - Dépôt de fichiers du système : refus explicite en français jusqu'à la phase 3 ; structure prête (`ICueType::acceptsMediaFile`, `edit::createFromFiles`, `FileDropLayout`).
 - Remarque en barre d'état quand une cue en Auto-Continue ou Auto-Follow entre dans un groupe parallèle ou en sort.
 - Procédure de secours S1 en cas d'oubli du mot de passe du Mode Spectacle (`docs/TESTING.md`), testée.
+- Étape 10 : raccourcis configurables (Préférences › Raccourcis), avec détection des conflits et retour aux valeurs par défaut. Tout arrêter (partout) et PANIC restent obligatoires et ne peuvent pas être une touche imprimable.
+- Monter / Descendre (Alt+Haut / Alt+Bas) dans le conteneur, en une étape d'annulation.
+- Boîte Préférences (Édition › Préférences…, Ctrl+virgule) : confirmation de suppression, écart de numérotation, raccourcis, mot de passe du Mode Spectacle.
+- Indicateur « 🔒 Mot de passe Spectacle » dans la barre d'état, mention dans le bandeau Spectacle et dans le menu Mode.
+### Modifié
+- « Mettre dans le groupe précédent » et « Sortir du groupe » agissent sur toute la sélection, plus seulement sur la cue courante, et signalent l'enchaînement ignoré en groupe parallèle.
+- Changer ou retirer le mot de passe du Mode Spectacle demande le mot de passe actuel (K14 résolu). Le menu Mode › « Mot de passe du Mode Spectacle… » ouvre désormais l'onglet Mode Spectacle des Préférences.
 ### Décisions
+- Préférences verrouillées en Mode Spectacle. Avec un filtre actif, Monter / Descendre sautent la voisine visible (comme le glisser-déposer). Pendant la saisie d'un raccourci, F12 et Maj+Échap s'inscrivent au lieu d'agir (K17) (2026-11-22).
 - Une cue déposée dans un groupe en cours ne rejoint pas l'exécution en cours de ce groupe (copie figée, boucles comprises) ; elle joue au déclenchement suivant (2026-11-22).
 ### Vérifié
-- `ctest` 14/14 en Debug, Release et ASan/UBSan, Linux Mint 22 uniquement. Procédures P2-1 à P2-4 réussies (utilisateur) ; P2-5 réussie (utilisateur, 2026-11-22).
+- Étape 9 : `ctest` 14/14 en Debug, Release et ASan/UBSan, Linux Mint 22 uniquement. Procédures P2-1 à P2-5 réussies (utilisateur, 2026-11-22).
+- Étape 10 : `ctest` 16/16 en Debug, Linux Mint 22 uniquement. P2-6 à exécuter.
 
 ## [Non publié] — Phase 1 (2026-11-21 au 2026-11-22)
 ### Ajouté

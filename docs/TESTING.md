@@ -4,7 +4,7 @@ Framework : **Qt Test**, lancé par `ctest`. Les tests d'interface s'exécutent 
 
 ## Tests automatisés
 
-Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **14/14 réussis** en Debug, en Release et sous AddressSanitizer + UBSan (0 avertissement `-Wall -Wextra -Wpedantic`, aucune erreur, aucune fuite).
+Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **16/16 réussis** en Debug (0 avertissement `-Wall -Wextra -Wpedantic`). La dernière passe en Release et sous AddressSanitizer + UBSan date de l'étape 9 (14 exécutables) : elle sera refaite à l'étape 11.
 
 | Exécutable | Cas de test (lignes de données incluses) | Couvre (critères de la ROADMAP) |
 |---|---|---|
@@ -13,14 +13,16 @@ Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12
 | `tst_model` | 18 | Arbre, imbrication sur 8 niveaux, cycles de contenance, validation, boucles Start (A2, A5 à A8) |
 | `tst_commands` | 18 | Toutes les commandes : apply/revert identiques en JSON, 100 opérations aléatoires, verrou Spectacle ; **mesure** de copie du projet à 5 000 cues (B1 à B4) |
 | `tst_project` | 27 | Aller-retour complet, noms Unicode (accents, combinants, hors BMP), version future, type inconnu, fichiers corrompus, processus tué pendant l'enregistrement, chemins relatifs (C1 à C6) |
-| `tst_listcommands` | 15 | Opérations de liste : aller-retour de chaque opération, dupliquer et coller (nouveaux UUID, cibles remappées, entre projets), regrouper une sélection discontinue, dissocier, déplacer, renuméroter (permutations, conflits), incrément, fragment JSON du presse-papiers, création depuis des fichiers (refus sans type média, trois dispositions avec un type de test), remarque d'enchaînement en entrant dans un groupe parallèle ou en sortant, refus en Mode Spectacle |
+| `tst_listcommands` | 17 | Opérations de liste : aller-retour de chaque opération, dupliquer et coller (nouveaux UUID, cibles remappées, entre projets), regrouper une sélection discontinue, dissocier, déplacer, renuméroter (permutations, conflits), incrément, fragment JSON du presse-papiers, création depuis des fichiers (refus sans type média, trois dispositions avec un type de test), remarque d'enchaînement en entrant dans un groupe parallèle ou en sortant, Monter / Descendre (une cue, une suite, une sélection discontinue, bord du conteneur, voisine masquée), Entrer dans le groupe précédent / Sortir du groupe, refus en Mode Spectacle |
 | `tst_settings` | 6 | Préférences machine : aller-retour, version future et fichier corrompu jamais écrasés, mot de passe salé et vérifié, chemin par défaut, procédure de secours S1 et erreur de manipulation |
 | `tst_scheduler` | 4 | Ordre des tâches, annulation |
 | `tst_media_api` | 2 | Chaque en-tête compile seul ; interfaces abstraites ; `Subscription` |
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
 | `tst_engine` | 40 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur, Auto-Continue / Auto-Follow (règles R1 à R9), PANIC et Tout arrêter globaux (A9, D1 à D8) |
 | `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
-| `tst_mainwindow` | 33 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cibles Démarrer et Arrêter conservées après déplacement), **mesures** à 5 000 cues |
+| `tst_mainwindow` | 39 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), glisser-déposer par le modèle de la vue (déplacer, entrer et sortir d'un groupe, copie avec annuler/rétablir, refus, filtre actif, cues et groupe en cours, cibles Démarrer et Arrêter conservées après déplacement), raccourcis enregistrés appliqués (GO sur Entrée hors saisie, PANIC sur F11 partout) ou remplacés par les valeurs par défaut s'ils sont invalides, chaque entrée du catalogue portée par une action, préférences appliquées tout ou rien et relues, Monter / Descendre / Entrer / Sortir sur la sélection, mot de passe changé seulement avec l'actuel et indicateur, F12 saisi dans la boîte sans déclencher PANIC, **mesures** à 5 000 cues |
+| `tst_shortcuts` | 5 | Catalogue des raccourcis : identifiants uniques, valeurs par défaut sans conflit, lecture et enregistrement des écarts (identifiant inconnu conservé), conflits (y compris préfixe), règles de la portée « partout », raccourcis obligatoires, séquence illisible (L2) |
+| `tst_preferencesdialog` | 3 | Boîte Préférences : champs remplis depuis les préférences, vraie saisie d'une touche, conflit qui désactive Valider, « Par défaut », « Aucun », « Tout rétablir », touches secondaires gardées, mot de passe (confirmation, actuel, retrait), refus qui laisse la boîte ouverte (L2, H4) |
 | `tst_inspector` | 7 | Sections Général, Minutage et enchaînement, Notes et section du type ; modifications par la couche de commandes, annuler/rétablir, numéro en double refusé, lecture seule en Spectacle et pour un type inconnu, saisie en attente validée avant le Spectacle, règle d'enchaînement après un déplacement et un passage séquentiel ↔ parallèle |
 
 ### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
@@ -116,6 +118,20 @@ Les tests automatiques passent par le modèle de la vue ; le geste réel à la s
 8. Lancer une Attente longue, puis la déplacer : elle continue jusqu'au bout.
 9. Mode Spectacle : aucune ligne ne se glisse ; un fichier déposé est refusé.
 Résultat : **réussi**, étapes 1 à 9, y compris l'étape 7 avec une recherche active (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11). Couvre K1, K2 et K4.
+
+### P2-6 — Raccourcis, Préférences et mot de passe (phase 2, étape 10)
+Les tests automatiques passent sur la plateforme offscreen ; le vrai clavier et le bureau Cinnamon ne sont vérifiés qu'ici.
+1. Édition › Préférences… (et Ctrl+virgule) : trois onglets, Général, Raccourcis, Mode Spectacle ; textes en français, rien de coupé.
+2. Raccourcis : cliquer dans la case de GO, appuyer sur Entrée : la case affiche « Return » ou « Entrée ». Valider. Dans la liste, Entrée fait GO et Espace ne fait plus rien ; dans le champ du nom d'une cue, Entrée valide la saisie sans GO.
+3. Mettre Ctrl+D sur GO : le conflit avec « Dupliquer » s'affiche en rouge et Valider est grisé. « Par défaut » sur la ligne le fait disparaître.
+4. Mettre une lettre sur PANIC : message « empêcherait de saisir » ; mettre F11 : accepté. Valider, puis taper F11 dans le champ de recherche pendant qu'une Attente tourne : PANIC. F12 n'agit plus.
+5. Dans la boîte, taper F12 et Maj+Échap dans une case de raccourci : la touche s'inscrit, rien n'est arrêté.
+6. « Rétablir tous les raccourcis par défaut », Valider, fermer puis relancer l'application : Espace refait GO, F12 refait PANIC.
+7. Monter / Descendre : Alt+Haut et Alt+Bas sur une cue et sur une sélection de plusieurs cues, dans la liste et dans un groupe. Vérifier que Cinnamon n'intercepte pas ces touches. Ctrl+] et Ctrl+[ sur une sélection.
+8. Mot de passe : onglet Mode Spectacle, définir « essai » (deux saisies). L'indicateur « 🔒 Mot de passe Spectacle » apparaît en bas à droite, le cadenas s'affiche bien. Passer en Spectacle : le bandeau mentionne la sortie protégée et le menu indique « (mot de passe) ».
+9. Revenir en Édition avec « essai ». Mode › Mot de passe du Mode Spectacle… ouvre l'onglet Mode Spectacle. Saisir un mauvais mot de passe actuel et un nouveau : refus, la boîte reste ouverte, rien ne change. Puis le bon et « Retirer le mot de passe » : l'indicateur disparaît.
+10. En Mode Spectacle : Édition › Préférences… est grisé.
+Résultat : à exécuter par l'utilisateur.
 
 ## Procédures de secours
 
