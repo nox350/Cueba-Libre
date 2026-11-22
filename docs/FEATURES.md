@@ -36,7 +36,7 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Groupes | Timeline | 7 | non commencé |
 | Commandes | Couche de commandes, annuler / rétablir | 1 | implémenté et testé (`tst_commands`, menus Annuler/Rétablir dans `tst_mainwindow`) |
 | Exécution | GO, STOP, Tout arrêter, tête de lecture | 1 | implémenté et testé (`tst_engine`, `tst_enginehost` : thread dédié, horloge réelle ; `tst_mainwindow` : GO avance la sélection, Espace sans effet dans un champ de saisie) |
-| Exécution | Auto-Continue, Auto-Follow (règles R1 à R9, ARCHITECTURE §4.5) | 2 | moteur implémenté et testé (`tst_engine`, 12 tests ; tests de phase 1 inchangés) ; **choix dans l'interface : étape 8 (inspecteur)** ; colonne État : « Post-attente » |
+| Exécution | Auto-Continue, Auto-Follow (règles R1 à R9, ARCHITECTURE §4.5) | 2 | moteur implémenté et testé (`tst_engine`, 12 tests ; tests de phase 1 inchangés) ; choix dans l'inspecteur (étape 8) ; colonne État : « Post-attente » |
 | Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
 | Modes | Interface des modes Édition / Spectacle (bascule, bandeau, cadre, titre, mot de passe facultatif, éditeur fermé, actions grisées) | 2 | implémenté et testé (`tst_mainwindow` : verrou par chaque voie existante, bascule sans arrêt des cues, mot de passe) ; aspect visuel : procédure P2-1 à exécuter |
 | Modes | Mode Répétition | 8 | non commencé |
@@ -44,7 +44,7 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Interface | Thème sombre original, icônes de types dessinées par le programme, panneau « Commandes générales » (GO, STOP, Tout arrêter, PANIC, Précédente, Suivante, prochaine cue, cues en cours, dernière erreur), menu Affichage, disposition restaurée | 2 | implémenté et testé (`tst_mainwindow`) ; rendu vérifié par capture hors écran ; procédure P2-2 à exécuter |
 | Interface | États visibles : prochaine (marque), en cours, pré-attente, post-attente, terminée, arrêtée, échec (avec message) | 2 | implémenté et testé (`tst_mainwindow`) |
 | Interface | Liste complète : menu contextuel, regrouper/dissocier, renuméroter (départ, pas), couleurs (pastille et teinte), activer/désactiver la sélection, développer/réduire tout, recherche (numéro, nom, notes ; sans normalisation des accents) et filtre par type | 2 | implémenté et testé (`tst_mainwindow`) ; avec un filtre, GO suit l'ordre réel du projet (prochaine cue masquée affichée dans « Prochaine ») ; procédure P2-3 à exécuter |
-| Interface | Inspecteur | 2 | non commencé (étape 8) |
+| Interface | Inspecteur (panneau) : Général (numéro, nom, couleur, activée), Minutage et enchaînement (avec la règle affichée selon le conteneur), Notes, section propre au type (Attente : durée ; Groupe : mode, passages ; Démarrer/Arrêter : cibles), registre de sections extensible ; lecture seule en Spectacle et pour un type inconnu | 2 | implémenté et testé (`tst_inspector`, `tst_mainwindow`) ; rendu vérifié par capture hors écran ; procédure P2-4 à exécuter |
 | Commandes | Opérations de liste : coller (nouveaux UUID, cibles remappées), dupliquer, regrouper, dissocier, déplacer plusieurs cues, renuméroter, couleur et activation sur plusieurs cues ; fragment JSON `application/x-cueba-libre-cues+json` | 2 | commandes implémentées et testées (`tst_listcommands`) ; **interface : étapes 7 et 9** |
 | Interface | Copier, couper, coller, dupliquer (presse-papiers, entre projets) | 2 | implémenté et testé (`tst_mainwindow`, `tst_listcommands`) |
 | Interface | Glisser-déposer (interne et fichiers) | 2 | non commencé (étape 9) |

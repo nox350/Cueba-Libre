@@ -1,0 +1,240 @@
+#include "Inspector.h"
+#include "project/ProjectFormat.h"
+#include "support/ModelHelpers.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QSpinBox>
+#include <QtTest>
+
+using namespace cueba;
+using namespace cueba::test;
+using namespace cueba::ui;
+using namespace std::chrono_literals;
+
+namespace {
+
+struct Bench {
+    std::shared_ptr<CueTypeRegistry> types = createBuiltinCueTypeRegistry();
+    CueListId list = CueListId::generate();
+    CueId memo, wait, group, child, stop, alien;
+    std::unique_ptr<CommandDispatcher> dispatcher;
+    std::shared_ptr<InspectorSectionRegistry> sections = std::make_shared<InspectorSectionRegistry>();
+    std::unique_ptr<Inspector> inspector;
+
+    explicit Bench(std::function<void(CueTypeRegistry&, InspectorSectionRegistry&)> extend = {})
+    {
+        registerBuiltinSections(*sections);
+        if (extend)
+            extend(*types, *sections);
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("Inspecteur"), types);
+        if (!b.addCueList(list, QStringLiteral("L")).ok())
+            qFatal("liste");
+        const auto L = ContainerRef::list(list);
+        memo = addCue(b, makeCue(*types, cuetype::Memo, "1", "Mémo"), L);
+        wait = addCue(b, makeCue(*types, cuetype::Wait, "2"), L);
+        group = addCue(b, makeCue(*types, cuetype::Group, "3"), L);
+        child = addCue(b, makeCue(*types, cuetype::Memo, "3.1"), ContainerRef::group(group));
+        stop = addCue(b, makeCue(*types, cuetype::Stop, "4"), L);
+        Cue unknown(CueId::generate(), QStringLiteral("future.laser"), std::make_unique<UnknownParams>());
+        alien = addCue(b, std::move(unknown), L);
+        dispatcher = std::make_unique<CommandDispatcher>(std::move(b).build());
+        inspector = std::make_unique<Inspector>(*dispatcher, sections);
+    }
+    template <typename W> W* field(const char* name) const
+    {
+        auto* w = inspector->findChild<W*>(QString::fromLatin1(name));
+        if (!w)
+            qFatal("champ %s introuvable", name);
+        return w;
+    }
+    // Saisie validée comme par l'opérateur (texte modifié puis fin d'édition).
+    void type(const char* name, const QString& text) const
+    {
+        auto* e = field<QLineEdit>(name);
+        e->setText(text);
+        e->setModified(true);
+        emit e->editingFinished();
+    }
+    void show(CueId id) { inspector->showCues({id}, id); }
+    const Cue& cue(CueId id) const { return *dispatcher->project().findCue(id); }
+};
+
+// Type et section définis uniquement ici : l'inspecteur n'est pas modifié pour les accueillir.
+struct ProbeParams final : CueParamsBase<ProbeParams> {
+    friend bool operator==(const ProbeParams&, const ProbeParams&) = default;
+};
+class ProbeType final : public ICueType {
+public:
+    CueTypeId id() const override { return QStringLiteral("test.probe"); }
+    CueCategory category() const override { return CueCategory::Control; }
+    QString displayName() const override { return QStringLiteral("Sonde"); }
+    std::unique_ptr<CueParams> createParams() const override { return std::make_unique<ProbeParams>(); }
+    Result<std::unique_ptr<CueParams>> readParams(const QJsonObject&) const override
+    {
+        return std::unique_ptr<CueParams>(std::make_unique<ProbeParams>());
+    }
+    QJsonObject writeParams(const CueParams&) const override { return {}; }
+};
+class ProbeSection final : public InspectorSection {
+public:
+    ProbeSection(Submit submit, QWidget* parent) : InspectorSection(QStringLiteral("Sonde"), std::move(submit), parent)
+    {
+        setObjectName(QStringLiteral("probeSection"));
+    }
+    void load(const Project&, const Cue&) override { ++loads; }
+    int loads = 0;
+};
+
+} // namespace
+
+class TstInspector : public QObject {
+    Q_OBJECT
+private slots:
+    void commonFieldsEditAndUndo()
+    {
+        // I5 : chaque propriété commune passe par une commande annulable.
+        Bench b;
+        b.show(b.memo);
+        QCOMPARE(b.field<QLineEdit>("inspectorName")->text(), QStringLiteral("Mémo"));
+        b.type("inspectorNumber", QStringLiteral("10"));
+        b.type("inspectorName", QStringLiteral("Entrée d'Ève — « été »"));
+        b.field<QComboBox>("inspectorColor")->setCurrentIndex(1); // Rouge
+        b.field<QCheckBox>("inspectorEnabled")->setChecked(false);
+        b.type("inspectorPreWait", QStringLiteral("1,5"));
+        b.type("inspectorPostWait", QStringLiteral("2"));
+        b.field<QComboBox>("inspectorContinue")->setCurrentIndex(2); // Auto-Follow
+        b.type("inspectorDescription", QStringLiteral("Description"));
+        auto* notes = b.field<QPlainTextEdit>("inspectorNotes");
+        notes->setPlainText(QStringLiteral("Atten"));
+        notes->setPlainText(QStringLiteral("Attendre le noir"));
+        b.inspector->flush();
+
+        const Cue& c = b.cue(b.memo);
+        QCOMPARE(c.number.text(), QStringLiteral("10"));
+        QCOMPARE(c.name, QStringLiteral("Entrée d'Ève — « été »"));
+        QVERIFY(c.color == CueColor::Red);
+        QVERIFY(!c.enabled);
+        QCOMPARE(c.preWait, Duration(1500ms));
+        QCOMPARE(c.postWait, Duration(2s));
+        QVERIFY(c.continueMode == ContinueMode::AutoFollow);
+        QCOMPARE(c.description, QStringLiteral("Description"));
+        QCOMPARE(c.notes, QStringLiteral("Attendre le noir"));
+        QVERIFY(b.field<QLabel>("inspectorContinueRule")->text().contains(QStringLiteral("à la fin")));
+
+        int steps = 0;
+        while (b.dispatcher->canUndo()) {
+            QVERIFY(b.dispatcher->undo().ok());
+            ++steps;
+        }
+        QCOMPARE(steps, 9); // une étape par champ, notes comprises
+        QCOMPARE(b.cue(b.memo).name, QStringLiteral("Mémo"));
+        QCOMPARE(b.field<QLineEdit>("inspectorName")->text(), QStringLiteral("Mémo")); // l'inspecteur suit
+    }
+
+    void invalidInputIsRefusedAndRestored()
+    {
+        Bench b;
+        b.show(b.wait);
+        QSignalSpy failed(b.inspector.get(), &Inspector::editFailed);
+        b.type("inspectorNumber", QStringLiteral("1")); // déjà utilisé
+        b.type("inspectorPreWait", QStringLiteral("deux secondes"));
+        QCOMPARE(failed.count(), 2);
+        QCOMPARE(b.field<QLineEdit>("inspectorNumber")->text(), QStringLiteral("2"));
+        QCOMPARE(b.field<QLineEdit>("inspectorPreWait")->text(), QStringLiteral("0"));
+        QVERIFY(!b.dispatcher->canUndo());
+    }
+
+    void typeSections()
+    {
+        Bench b;
+        b.show(b.wait);
+        b.type("inspectorWaitDuration", QStringLiteral("1:05"));
+        QCOMPARE(b.cue(b.wait).paramsAs<WaitParams>()->duration, Duration(65s));
+
+        b.show(b.group);
+        QVERIFY(!b.inspector->findChild<QLineEdit*>(QStringLiteral("inspectorWaitDuration")));
+        b.field<QComboBox>("inspectorGroupMode")->setCurrentIndex(1);
+        QVERIFY(b.cue(b.group).paramsAs<GroupParams>()->mode == GroupMode::Parallel);
+        auto* loops = b.field<QSpinBox>("inspectorGroupLoops");
+        loops->setValue(0);
+        emit loops->editingFinished();
+        QVERIFY(b.cue(b.group).paramsAs<GroupParams>()->loop.isInfinite());
+
+        b.show(b.child); // règle d'enchaînement dans un groupe parallèle
+        QVERIFY(b.field<QLabel>("inspectorContinueRule")->text().contains(QStringLiteral("parallèle")));
+
+        b.show(b.stop);
+        b.field<QLineEdit>("inspectorTargetNumber")->setText(QStringLiteral("2"));
+        b.field<QPushButton>("inspectorAddTarget")->click();
+        b.field<QLineEdit>("inspectorTargetNumber")->setText(QStringLiteral("3.1"));
+        emit b.field<QLineEdit>("inspectorTargetNumber")->returnPressed();
+        QCOMPARE(b.cue(b.stop).targets, (std::vector<CueId>{b.wait, b.child}));
+        auto* list = b.field<QListWidget>("inspectorTargets");
+        QCOMPARE(list->count(), 2);
+        list->item(0)->setSelected(true);
+        b.field<QPushButton>("inspectorRemoveTarget")->click();
+        QCOMPARE(b.cue(b.stop).targets, std::vector<CueId>{b.child});
+        QSignalSpy failed(b.inspector.get(), &Inspector::editFailed);
+        b.field<QLineEdit>("inspectorTargetNumber")->setText(QStringLiteral("99"));
+        b.field<QPushButton>("inspectorAddTarget")->click();
+        QCOMPARE(failed.count(), 1);
+    }
+
+    void sectionRegistryIsExtensible()
+    {
+        Bench b([](CueTypeRegistry& types, InspectorSectionRegistry& sections) {
+            QVERIFY(types.add(std::make_unique<ProbeType>()).ok());
+            sections.add(QStringLiteral("test.probe"), [](InspectorSection::Submit s, QWidget* parent) {
+                return new ProbeSection(std::move(s), parent);
+            });
+        });
+        auto probe = makeCue(*b.types, QStringLiteral("test.probe"), "9");
+        const CueId id = probe.id();
+        QVERIFY(b.dispatcher->execute(std::make_unique<CreateCueCommand>(std::move(probe), ContainerRef::list(b.list))).ok());
+        b.show(id);
+        auto* section = dynamic_cast<ProbeSection*>(b.inspector->findChild<InspectorSection*>(QStringLiteral("probeSection")));
+        QVERIFY(section);
+        QVERIFY(section->loads >= 1);
+    }
+
+    void selectionStatesAndUnknownType()
+    {
+        Bench b;
+        b.inspector->showCues({b.memo, b.wait}, b.memo);
+        QVERIFY(b.field<QLabel>("inspectorMessage")->text().startsWith(QStringLiteral("2 cues")));
+        b.inspector->showCues({}, {});
+        QVERIFY(b.field<QLabel>("inspectorMessage")->text().startsWith(QStringLiteral("Aucune")));
+        b.show(b.alien);
+        QVERIFY(b.field<QLabel>("inspectorType")->text().contains(QStringLiteral("inconnu")));
+        QVERIFY(!b.field<QLineEdit>("inspectorName")->isEnabled()); // lecture seule
+    }
+
+    void showModeIsReadOnlyAndLocked()
+    {
+        // H1 (voie de l'inspecteur) : lecture seule, et une saisie forcée est refusée par la logique.
+        Bench b;
+        b.show(b.memo);
+        const QByteArray before = serializeProject(b.dispatcher->project(), {});
+        b.dispatcher->setMode(AppMode::Show);
+        b.inspector->setReadOnly(true);
+        QVERIFY(!b.field<QLineEdit>("inspectorName")->isEnabled());
+        QSignalSpy failed(b.inspector.get(), &Inspector::editFailed);
+        b.type("inspectorName", QStringLiteral("forcé"));
+        b.field<QComboBox>("inspectorColor")->setCurrentIndex(3);
+        b.field<QCheckBox>("inspectorEnabled")->setChecked(false);
+        QCOMPARE(failed.count(), 3);
+        QVERIFY(failed.at(0).at(0).toString().contains(QStringLiteral("Mode Spectacle")));
+        QCOMPARE(serializeProject(b.dispatcher->project(), {}), before);
+        QCOMPARE(b.field<QLineEdit>("inspectorName")->text(), QStringLiteral("Mémo")); // champ restauré
+    }
+};
+
+QTEST_MAIN(TstInspector)
+#include "tst_inspector.moc"

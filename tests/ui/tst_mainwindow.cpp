@@ -1,4 +1,5 @@
 #include "CueTreeModel.h"
+#include "Inspector.h"
 #include "MainWindow.h"
 #include "TimeText.h"
 #include "project/ProjectFormat.h"
@@ -115,8 +116,8 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 8, Cue 11 + 7 couleurs, Exécution 6, Mode 3, Affichage 3
-        QCOMPARE(count, 43);
+        // Fichier 5, Édition 8, Cue 11 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
+        QCOMPARE(count, 44);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -803,6 +804,31 @@ private slots:
         qInfo("Filtre sur 5 000 cues : médiane %lld µs, max %lld µs", static_cast<long long>(us[us.size() / 2]),
               static_cast<long long>(us.back()));
         QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par filtrage");
+    }
+
+    void inspectorFollowsSelectionAndMode()
+    {
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId memo = cueByNumber(w, "1")->id();
+        const CueId wait = cueByNumber(w, "2")->id();
+        QCOMPARE(w.inspector()->cue(), wait);
+        w.selectCue(memo);
+        QCOMPARE(w.inspector()->cue(), memo);
+        auto* name = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"));
+        name->setText(QStringLiteral("Depuis l'inspecteur"));
+        name->setModified(true);
+        emit name->editingFinished();
+        QCOMPARE(w.cueModel()->indexOf(memo, CueTreeModel::Name).data().toString(), QStringLiteral("Depuis l'inspecteur"));
+        QCOMPARE(w.currentCue(), memo); // la sélection reste sur la cue modifiée
+        w.selectCues({memo, wait});
+        QCOMPARE(w.inspector()->cue(), CueId());
+        w.selectCue(memo);
+        w.enterShowMode();
+        QVERIFY(!name->isEnabled());
+        QVERIFY(w.leaveShowMode().ok());
+        QVERIFY(name->isEnabled());
     }
 
     // Mesure : modification d'une cue dans un projet de 5 000 cues, jusqu'à la liste reconstruite

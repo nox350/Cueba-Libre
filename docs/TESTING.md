@@ -90,5 +90,15 @@ Résultat : à exécuter par l'utilisateur.
 6. En Mode Spectacle : le menu contextuel n'offre plus que Copier et Développer/Réduire.
 Résultat : à exécuter par l'utilisateur.
 
+### P2-4 — Inspecteur (phase 2, étape 8)
+1. Sélectionner une cue : l'inspecteur (à droite) montre Général, Minutage et enchaînement, Notes, et la section du type (Attente : durée ; Groupe : mode et passages ; Démarrer/Arrêter : cibles).
+2. Modifier chaque champ (Entrée ou changement de focus pour valider) ; la liste suit ; Ctrl+Z annule champ par champ ; la saisie des notes s'annule en une seule étape.
+3. Saisir un numéro déjà pris : message dans la barre d'état, le champ reprend l'ancienne valeur.
+4. Enchaînement : la règle affichée change selon le choix, et selon que la cue est dans un groupe séquentiel ou parallèle.
+5. Cue Arrêter : ajouter des cibles par numéro, en retirer.
+6. Sélection multiple : « n cues sélectionnées ». Mode Spectacle : tous les champs grisés.
+7. Taper une note puis passer aussitôt en Mode Spectacle : la note est gardée.
+Résultat : à exécuter par l'utilisateur.
+
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

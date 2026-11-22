@@ -508,7 +508,8 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
   - bandeau « MODE SPECTACLE », cadre orange foncé, titre « [SPECTACLE] ».
 - **Le refus reste celui du dispatcher.** Les tests réactivent de force chaque action d'édition et la déclenchent, appellent le modèle et les opérations publiques, et tapent les raccourcis. Le projet reste identique octet pour octet (`tst_mainwindow::showModeLocksEveryEditingPath`).
 - Les gardes de l'interface (`refuseInShowMode`) évitent seulement d'ouvrir une boîte de dialogue inutile. Enregistrer reste possible, puisque cela ne modifie pas le projet.
-- Le menu contextuel, le couper/coller, dupliquer, regrouper, dissocier, renuméroter et les couleurs sont couverts par ce test depuis l'étape 7 ; l'inspecteur et le dépôt s'y ajouteront aux étapes 8 et 9.
+- Le menu contextuel, le couper/coller, dupliquer, regrouper, dissocier, renuméroter et les couleurs sont couverts par ce test depuis l'étape 7 ; l'inspecteur est couvert depuis l'étape 8 (`tst_inspector::showModeIsReadOnlyAndLocked`) ; le dépôt s'y ajoutera à l'étape 9.
+- **Inspecteur** (étape 8) : `Inspector` suit la cue courante et le signal `projectChanged` du dispatcher. Les champs passent par les fabriques `edit::*` (les notes sont validées après 500 ms sans frappe, en une seule étape d'annulation). Les sections propres aux types sont fournies par `InspectorSectionRegistry` : un nouveau type ajoute sa section sans modifier l'inspecteur (test avec un type défini dans le test).
 - **Filtre** (étape 7) : `CueFilterProxy` (`QSortFilterProxyModel` récursif) entre le modèle et la vue. Il n'agit que sur l'affichage. La tête de lecture reste celle du moteur : après un GO, la sélection suit la tête de lecture sans la lui renvoyer, et elle est vidée si la cue suivante est masquée.
 
 ---

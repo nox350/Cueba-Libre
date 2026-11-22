@@ -48,8 +48,8 @@ QIcon makeIcon(const CueTypeId& type)
             p.drawLine(QPointF(8, 8), QPointF(10.5, 9.5));
         });
     if (type == cuetype::Group)
-        return draw([](QPainter& p) { // cadres empilés
-            p.setPen(pen(theme::kAccent));
+        return draw([](QPainter& p) { // cadres empilés (couleur distincte de la sélection)
+            p.setPen(pen(0xa5b4fc));
             p.drawRect(QRectF(2, 5, 9, 8));
             p.drawPolyline(QPolygonF({QPointF(5, 5), QPointF(5, 2.5), QPointF(14, 2.5), QPointF(14, 10), QPointF(11, 10)}));
         });

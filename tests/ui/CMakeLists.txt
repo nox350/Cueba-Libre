@@ -1,1 +1,2 @@
 cueba_add_test(tst_mainwindow tst_mainwindow.cpp LIBS cueba_ui)
+cueba_add_test(tst_inspector tst_inspector.cpp LIBS cueba_ui cueba_project)

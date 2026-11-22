@@ -24,6 +24,7 @@ namespace cueba::ui {
 
 class ControlPanel;
 class CueFilterProxy;
+class Inspector;
 class CueTreeModel;
 
 // Fenêtre principale minimale de la phase 1 : liste des cues, création, modification directe,
@@ -69,6 +70,7 @@ public:
     EngineHost& engine() { return *m_engine; }
     CueTreeModel* cueModel() const { return m_model; }
     QTreeView* cueView() const { return m_view; }
+    Inspector* inspector() const { return m_inspector; }
     QString currentFile() const { return m_filePath; }
     CueId currentCue() const;
     std::vector<CueId> selectedCues() const;
@@ -197,6 +199,7 @@ private:
     QAction* m_previous = nullptr;
     QAction* m_next = nullptr;
     ControlPanel* m_controlPanel = nullptr;
+    Inspector* m_inspector = nullptr;
     QString m_lastError;
     std::vector<std::pair<QKeySequence, QAction*>> m_globalShortcuts;
 };

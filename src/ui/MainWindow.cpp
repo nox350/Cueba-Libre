@@ -4,6 +4,7 @@
 #include "CueIcons.h"
 #include "CueFilter.h"
 #include "CueTreeModel.h"
+#include "Inspector.h"
 #include "commands/ListCommands.h"
 #include "log/Log.h"
 #include "model/BuiltinCueTypes.h"
@@ -129,10 +130,22 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     controlDock->setObjectName(QStringLiteral("controlDock"));
     controlDock->setWidget(m_controlPanel);
     addDockWidget(Qt::TopDockWidgetArea, controlDock);
+    auto sections = std::make_shared<InspectorSectionRegistry>();
+    registerBuiltinSections(*sections);
+    m_inspector = new Inspector(*m_dispatcher, sections, this);
+    auto* inspectorDock = new QDockWidget(QStringLiteral("Inspecteur"), this);
+    inspectorDock->setObjectName(QStringLiteral("inspectorDock"));
+    inspectorDock->setWidget(m_inspector);
+    addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
+    connect(m_inspector, &Inspector::editFailed, this, &MainWindow::showError);
+
     QMenu* view = menuBar()->addMenu(QStringLiteral("&Affichage"));
     QAction* toggleControls = controlDock->toggleViewAction();
     toggleControls->setObjectName(QStringLiteral("actionToggleControlDock"));
     view->addAction(toggleControls);
+    QAction* toggleInspector = inspectorDock->toggleViewAction();
+    toggleInspector->setObjectName(QStringLiteral("actionToggleInspectorDock"));
+    view->addAction(toggleInspector);
     view->addSeparator();
     view->addAction(m_expandAll);
     view->addAction(m_collapseAll);
@@ -141,6 +154,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
         m_engine->setProject(m_dispatcher->snapshot());
         updateTitle();
         updateActions();
+        m_inspector->showCues(selectedCues(), currentCue());
     });
     connect(m_dispatcher.get(), &CommandDispatcher::modifiedChanged, this, &MainWindow::updateTitle);
     connect(m_dispatcher.get(), &CommandDispatcher::undoStackChanged, this, &MainWindow::updateActions);
@@ -163,13 +177,17 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
             m_engine->setPlayhead(currentCue());
         updateActions();
         updateControlPanel();
+        m_inspector->showCues(selectedCues(), currentCue());
     });
     connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu* menu = createContextMenu();
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->popup(m_view->viewport()->mapToGlobal(pos));
     });
-    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
+    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+        updateActions();
+        m_inspector->showCues(selectedCues(), currentCue());
+    });
 
     connect(m_engine, &EngineHost::eventOccurred, this, &MainWindow::onEngineEvent);
     connect(m_engine, &EngineHost::statusChanged, this, [this] {
@@ -456,6 +474,7 @@ void MainWindow::onModeChanged()
     m_view->setEditTriggers(show ? QAbstractItemView::NoEditTriggers
                                  : QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_banner->setVisible(show);
+    m_inspector->setReadOnly(show);
     // Cadre : la marge du conteneur laisse la bordure visible autour de la liste.
     m_central->setStyleSheet(show ? QStringLiteral("QWidget#centralFrame { border: 4px solid #c2410c; }") : QString());
     const int frame = show ? 4 : 0;
@@ -467,7 +486,11 @@ void MainWindow::onModeChanged()
     updateActions();
 }
 
-void MainWindow::enterShowMode() { m_dispatcher->setMode(AppMode::Show); }
+void MainWindow::enterShowMode()
+{
+    m_inspector->flush(); // la saisie des notes en attente est validée avant le verrou
+    m_dispatcher->setMode(AppMode::Show);
+}
 
 Result<void> MainWindow::leaveShowMode(const QString& password)
 {
