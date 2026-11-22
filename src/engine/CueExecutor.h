@@ -30,6 +30,8 @@ public:
     // Démarre un enfant (groupes). Faux si l'enfant n'a pas démarré (désactivé, invalide,
     // déjà en cours) ; ICueRun::onChildEnded est appelé à la fin de chaque enfant démarré.
     virtual bool startChild(CueId child) = 0;
+    // Nombre d'enfants de cette cue encore actifs (en cours ou en post-attente).
+    virtual size_t activeChildren() const = 0;
     // Déclenche une cue indépendante (Démarrer), sans lien de parenté.
     virtual void trigger(CueId target) = 0;
     // Arrête une cue et ses descendants (Arrêter), de façon différée au même instant logique.
@@ -43,11 +45,19 @@ enum class ChildOutcome {
     Stopped,  // arrêté de l'extérieur (STOP, cue Arrêter) ou interrompu
 };
 
+// Ce que fait le moteur de la continuation (Auto-Continue / Auto-Follow) des enfants d'une cue.
+enum class ChildContinuation {
+    Own,             // chaque enfant suit sa propre continuation
+    FollowByDefault, // un enfant sans continuation se comporte comme en Auto-Follow (groupe séquentiel)
+    Ignore,          // continuation des enfants ignorée (groupe parallèle)
+};
+
 // État d'exécution d'une cue, créé à chaque déclenchement.
 class ICueRun {
 public:
     virtual ~ICueRun() = default;
     virtual void start() = 0;
+    virtual ChildContinuation childContinuation() const { return ChildContinuation::Own; }
     // Appelé à la fin de chaque enfant démarré, sauf si le parent est lui-même en train de finir
     // ou d'être arrêté.
     virtual void onChildEnded(CueId child, ChildOutcome outcome)

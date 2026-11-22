@@ -3,7 +3,7 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-22 (fin de la phase 1, en attente de validation).
+Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Dernière mise à jour : 2026-11-22 (fin de la phase 1, en attente de validation
 | Groupes | Timeline | 7 | non commencé |
 | Commandes | Couche de commandes, annuler / rétablir | 1 | implémenté et testé (`tst_commands`, menus Annuler/Rétablir dans `tst_mainwindow`) |
 | Exécution | GO, STOP, Tout arrêter, tête de lecture | 1 | implémenté et testé (`tst_engine`, `tst_enginehost` : thread dédié, horloge réelle ; `tst_mainwindow` : GO avance la sélection, Espace sans effet dans un champ de saisie) |
-| Exécution | Auto-continue, auto-follow | 7 | non commencé |
+| Exécution | Auto-Continue, Auto-Follow (règles R1 à R9, ARCHITECTURE §4.5) | 2 | moteur implémenté et testé (`tst_engine`, 12 tests ; tests de phase 1 inchangés) ; **choix dans l'interface : étape 8 (inspecteur)** ; colonne État : « Post-attente » |
 | Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
 | Modes | Interface des modes Édition / Spectacle | 2 | non commencé |
 | Modes | Mode Répétition | 8 | non commencé |

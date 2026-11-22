@@ -40,6 +40,7 @@ public:
     void finish() override { engine.requestEnd(id, EngineEvent::Type::Finished); }
     void interrupt() override { engine.requestEnd(id, EngineEvent::Type::Stopped); }
     bool startChild(CueId child) override { return engine.trigger(child, snapshot, id); }
+    size_t activeChildren() const override { return children; }
     void trigger(CueId target) override { engine.trigger(target, snapshot, 0); }
     void stop(CueId target) override
     {
@@ -58,6 +59,10 @@ public:
     std::unordered_set<TaskId> tasks;
     bool finishing = false;
     bool ending = false;
+    ContinueMode continuation = ContinueMode::DoNotContinue; // continuation effective (voir trigger)
+    bool continued = false;                                   // Auto-Continue déjà déclenché
+    TaskId continueTask = 0;                                  // tâche Auto-Continue en attente
+    size_t children = 0;                                      // enfants actifs
 };
 
 CueEngine::CueEngine(const IClock& clock, std::shared_ptr<const ExecutorRegistry> executors)
@@ -105,9 +110,21 @@ Result<void> CueEngine::go()
         return Error{ErrorCode::InvalidState, QStringLiteral("GO : aucune cue n'est sous la tête de lecture.")};
     const CueId current = m_playhead;
     const auto location = m_project->locationOf(current);
-    const auto* siblings = m_project->childrenOf(location->parent);
-    const size_t next = static_cast<size_t>(location->index) + 1;
-    m_playhead = next < siblings->size() ? (*siblings)[next] : CueId();
+    const auto& siblings = *m_project->childrenOf(location->parent);
+    // La tête de lecture saute les cues que la chaîne de continuation va déclencher (R8).
+    size_t last = static_cast<size_t>(location->index);
+    for (const Cue* c = m_project->findCue(siblings[last]); c && c->enabled && c->continueMode != ContinueMode::DoNotContinue;) {
+        size_t j = last + 1;
+        while (j < siblings.size() && !m_project->findCue(siblings[j])->enabled)
+            ++j;
+        if (j >= siblings.size()) {
+            last = siblings.size() - 1;
+            break;
+        }
+        last = j;
+        c = m_project->findCue(siblings[last]);
+    }
+    m_playhead = last + 1 < siblings.size() ? siblings[last + 1] : CueId();
 
     trigger(current, m_project, 0);
     pump();
@@ -206,9 +223,26 @@ bool CueEngine::trigger(CueId cueId, const std::shared_ptr<const Project>& proje
         return false;
     }
 
+    // Continuation effective : celle de la cue, adaptée par la cue parente qui l'a lancée (R6, R7).
+    ContinueMode continuation = cue->continueMode;
+    Record* parentRecord = find(parent);
+    if (parentRecord && parentRecord->run) {
+        switch (parentRecord->run->childContinuation()) {
+        case ChildContinuation::Own: break;
+        case ChildContinuation::FollowByDefault:
+            if (continuation == ContinueMode::DoNotContinue)
+                continuation = ContinueMode::AutoFollow;
+            break;
+        case ChildContinuation::Ignore: continuation = ContinueMode::DoNotContinue; break;
+        }
+    }
+
     const RunId id = m_nextRun++;
     m_runs.emplace(id, std::make_unique<Record>(*this, id, parent, project, *cue));
     m_byCue.emplace(cueId, id);
+    find(id)->continuation = continuation;
+    if (parentRecord)
+        ++parentRecord->children;
     if (cue->preWait > Duration(0)) {
         emitEvent(EngineEvent::Type::PreWaitStarted, cueId);
         find(id)->schedule(cue->preWait, [this, id] { beginAction(id); });
@@ -225,6 +259,18 @@ void CueEngine::beginAction(RunId id)
         return;
     rec->state = CueRunState::Running;
     emitEvent(EngineEvent::Type::Started, rec->cueRef.id());
+    // Auto-Continue (R2) : la suivante part au début de l'action plus la post-attente. Programmé
+    // avant l'action, pour qu'une post-attente nulle démarre la suivante au même instant.
+    if (rec->continuation == ContinueMode::AutoContinue) {
+        rec->continueTask = rec->schedule(rec->cueRef.postWait, [this, id] {
+            Record* r = find(id);
+            r->continued = true;
+            const bool waitingOnlyForThis = r->state == CueRunState::PostWait;
+            continueAfter(id);
+            if (waitingOnlyForThis)
+                removeRun(id, ChildOutcome::Finished, std::nullopt);
+        });
+    }
     rec->run = m_executors->find(rec->cueRef.type())->createRun(*rec);
     ++m_depth;
     rec->run->start();
@@ -245,29 +291,108 @@ void CueEngine::endRun(RunId id, EngineEvent::Type outcome)
     Record* rec = find(id);
     if (!rec || rec->ending)
         return;
-    rec->ending = true;
+
+    // Fin normale avec continuation (R2, R3, R5) : la cue reste active pendant sa post-attente.
+    if (outcome == EngineEvent::Type::Finished && rec->state != CueRunState::PostWait) {
+        const bool follow = rec->continuation == ContinueMode::AutoFollow;
+        const bool continuePending = rec->continuation == ContinueMode::AutoContinue && !rec->continued;
+        if (follow || continuePending) {
+            stopChildren(id);
+            // Les tâches de l'action sont annulées ; seule reste la tâche Auto-Continue en attente.
+            for (Scheduler::TaskId t : rec->tasks)
+                if (!continuePending || t != rec->continueTask)
+                    m_scheduler.cancel(t);
+            rec->tasks.clear();
+            if (continuePending)
+                rec->tasks.insert(rec->continueTask);
+            const CueId cue = rec->cueRef.id();
+            emitEvent(EngineEvent::Type::Finished, cue);
+            if (continuePending) {
+                rec->state = CueRunState::PostWait; // la tâche Auto-Continue terminera la cue
+                emitEvent(EngineEvent::Type::PostWaitStarted, cue);
+                return;
+            }
+            if (rec->cueRef.postWait > Duration(0)) {
+                rec->state = CueRunState::PostWait;
+                emitEvent(EngineEvent::Type::PostWaitStarted, cue);
+                rec->schedule(rec->cueRef.postWait, [this, id] {
+                    continueAfter(id);
+                    removeRun(id, ChildOutcome::Finished, std::nullopt);
+                });
+                return;
+            }
+            continueAfter(id);
+            removeRun(id, ChildOutcome::Finished, std::nullopt);
+            return;
+        }
+    }
 
     // Les enfants s'arrêtent d'abord ; le parent, en cours d'arrêt, n'est pas notifié.
+    rec->ending = true;
+    stopChildren(id);
+    removeRun(id, outcome == EngineEvent::Type::Finished ? ChildOutcome::Finished : ChildOutcome::Stopped, outcome);
+}
+
+void CueEngine::stopChildren(RunId id)
+{
     std::vector<RunId> children;
     for (const auto& [childId, child] : m_runs)
         if (child->parent == id)
             children.push_back(childId);
     for (RunId c : children)
         endRun(c, EngineEvent::Type::Stopped);
+}
 
-    for (Scheduler::TaskId t : rec->tasks)
+void CueEngine::cancelTasks(Record& rec)
+{
+    for (Scheduler::TaskId t : rec.tasks)
         m_scheduler.cancel(t);
+    rec.tasks.clear();
+}
 
+void CueEngine::removeRun(RunId id, ChildOutcome outcome, std::optional<EngineEvent::Type> event)
+{
+    Record* rec = find(id);
+    if (!rec)
+        return;
+    rec->ending = true;
+    cancelTasks(*rec);
     const CueId cue = rec->cueRef.id();
     const RunId parent = rec->parent;
     std::unique_ptr<Record> owned = std::move(m_runs.at(id));
     m_runs.erase(id);
     m_byCue.erase(cue);
-    emitEvent(outcome, cue);
+    if (event)
+        emitEvent(*event, cue);
 
-    if (Record* p = find(parent); p && !p->ending && !p->finishing && p->run)
-        p->run->onChildEnded(cue, outcome == EngineEvent::Type::Finished ? ChildOutcome::Finished
-                                                                         : ChildOutcome::Stopped);
+    if (Record* p = find(parent)) {
+        --p->children;
+        if (!p->ending && !p->finishing && p->run)
+            p->run->onChildEnded(cue, outcome);
+    }
+}
+
+void CueEngine::continueAfter(RunId id)
+{
+    // R1 : la sœur suivante, dans le même conteneur de la copie figée ; les sœurs qui ne
+    // démarrent pas (désactivées, invalides, déjà en cours) sont sautées.
+    Record* rec = find(id);
+    if (!rec)
+        return;
+    if (rec->parent != 0) {
+        const Record* p = find(rec->parent);
+        if (!p || p->ending || p->finishing)
+            return;
+    }
+    const std::shared_ptr<const Project> snapshot = rec->snapshot;
+    const RunId parent = rec->parent;
+    const auto location = snapshot->locationOf(rec->cueRef.id());
+    if (!location)
+        return;
+    const auto& siblings = *snapshot->childrenOf(location->parent);
+    for (size_t i = static_cast<size_t>(location->index) + 1; i < siblings.size(); ++i)
+        if (trigger(siblings[i], snapshot, parent))
+            return;
 }
 
 } // namespace cueba

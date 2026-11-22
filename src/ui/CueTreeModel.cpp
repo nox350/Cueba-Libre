@@ -173,7 +173,11 @@ QString CueTreeModel::stateText(const Cue& cue) const
 {
     const auto it = m_status.active.find(cue.id());
     if (it != m_status.active.end())
-        return it->second == CueRunState::PreWait ? QStringLiteral("Pré-attente") : QStringLiteral("En cours");
+        switch (it->second) {
+        case CueRunState::PreWait: return QStringLiteral("Pré-attente");
+        case CueRunState::PostWait: return QStringLiteral("Post-attente");
+        default: return QStringLiteral("En cours");
+        }
     if (!cue.enabled)
         return QStringLiteral("Désactivée");
     if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end())

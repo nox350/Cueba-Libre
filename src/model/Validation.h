@@ -12,7 +12,15 @@ class Project;
 class Cue;
 
 enum class IssueSeverity { Warning, Error };
-enum class IssueKind { UnknownType, InvalidTarget, MissingTarget, InvalidParams, NotAContainer, TriggerCycle };
+enum class IssueKind {
+    UnknownType,
+    InvalidTarget,
+    MissingTarget,
+    InvalidParams,
+    NotAContainer,
+    TriggerCycle,
+    IgnoredContinuation, // continuation d'un enfant de groupe parallèle (ignorée à l'exécution)
+};
 
 struct ValidationIssue {
     CueId cue;

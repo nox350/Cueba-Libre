@@ -73,12 +73,14 @@ private:
     RunContext& m_c;
 };
 
-// Groupe : séquentiel (chaque enfant démarre à la fin du précédent, plus la post-attente de
-// celui-ci) ou parallèle (tous les enfants au même instant ; fin quand tous sont terminés).
-// Boucles : 1 passage, n passages, ou infini (0). Un passage de durée nulle n'est pas répété.
-// Enfant arrêté de l'extérieur : en séquentiel, la séquence s'interrompt et le groupe passe
-// aussitôt à l'état arrêté ; en parallèle, les autres enfants continuent, puis le groupe se
-// termine à l'état arrêté (pas de passage de boucle suivant).
+// Groupe : séquentiel ou parallèle, avec boucles (1 passage, n passages, ou infini = 0).
+// - Séquentiel : le groupe démarre son premier enfant ; la suite est la continuation gérée par le
+//   moteur, avec un Auto-Follow implicite pour les enfants sans continuation (R6). Le passage se
+//   termine quand plus aucun enfant n'est actif (post-attentes comprises).
+// - Parallèle : tous les enfants au même instant ; leur continuation est ignorée (R7).
+// Un passage de durée nulle n'est pas répété. Enfant arrêté de l'extérieur : en séquentiel, le
+// groupe passe aussitôt à l'état arrêté ; en parallèle, les autres enfants continuent, puis le
+// groupe se termine à l'état arrêté (pas de passage de boucle suivant).
 class GroupRun final : public ICueRun {
 public:
     explicit GroupRun(RunContext& c) : m_c(c), m_params(*c.cue().paramsAs<GroupParams>()) {}
@@ -89,62 +91,40 @@ public:
         beginIteration();
     }
 
-    void onChildEnded(CueId child, ChildOutcome outcome) override
+    ChildContinuation childContinuation() const override
     {
-        if (m_params.mode == GroupMode::Parallel) {
-            if (outcome == ChildOutcome::Stopped)
-                m_interrupted = true;
-            if (--m_running == 0) {
-                if (m_interrupted)
-                    m_c.interrupt();
-                else
-                    endIteration();
-            }
-            return;
-        }
-        const auto& children = m_c.cue().children();
-        if (m_current >= children.size() || children[m_current] != child)
-            return;
+        return m_params.mode == GroupMode::Sequential ? ChildContinuation::FollowByDefault : ChildContinuation::Ignore;
+    }
+
+    void onChildEnded(CueId, ChildOutcome outcome) override
+    {
         if (outcome == ChildOutcome::Stopped) {
-            m_c.interrupt();
-            return;
+            if (m_params.mode == GroupMode::Sequential) {
+                m_c.interrupt();
+                return;
+            }
+            m_interrupted = true;
         }
-        const Cue* ended = m_c.project().findCue(child);
-        const Duration post = ended ? ended->postWait : Duration(0);
-        const size_t next = m_current + 1;
-        if (post > Duration(0))
-            m_c.schedule(post, [this, next] { startSequentialFrom(next); });
+        if (m_c.activeChildren() > 0)
+            return;
+        if (m_interrupted)
+            m_c.interrupt();
         else
-            startSequentialFrom(next);
+            endIteration();
     }
 
 private:
     void beginIteration()
     {
-        if (m_params.mode == GroupMode::Sequential) {
-            startSequentialFrom(0);
-            return;
-        }
-        m_running = 0;
         m_interrupted = false;
-        for (const CueId& child : m_c.cue().children())
-            if (m_c.startChild(child))
-                ++m_running;
-        if (m_running == 0)
-            endIteration();
-    }
-
-    void startSequentialFrom(size_t index)
-    {
-        const auto& children = m_c.cue().children();
-        for (size_t i = index; i < children.size(); ++i) {
-            if (m_c.startChild(children[i])) {
-                m_current = i;
-                return;
-            }
+        bool started = false;
+        for (const CueId& child : m_c.cue().children()) {
+            started = m_c.startChild(child) || started;
+            if (started && m_params.mode == GroupMode::Sequential)
+                return; // la suite vient de la continuation
         }
-        m_current = children.size();
-        endIteration();
+        if (!started)
+            endIteration();
     }
 
     void endIteration()
@@ -170,8 +150,6 @@ private:
     GroupParams m_params;
     ClockTime m_iterationStart{};
     int m_iteration = 0;
-    size_t m_current = 0;
-    int m_running = 0;
     bool m_interrupted = false;
 };
 

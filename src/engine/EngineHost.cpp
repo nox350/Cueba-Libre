@@ -15,6 +15,7 @@ const char* eventName(EngineEvent::Type type)
     case EngineEvent::Type::PreWaitStarted: return "pré-attente";
     case EngineEvent::Type::Started: return "démarrée";
     case EngineEvent::Type::Finished: return "terminée";
+    case EngineEvent::Type::PostWaitStarted: return "post-attente";
     case EngineEvent::Type::Stopped: return "arrêtée";
     case EngineEvent::Type::Skipped: return "ignorée (désactivée)";
     case EngineEvent::Type::Ignored: return "ignorée (déjà en cours)";

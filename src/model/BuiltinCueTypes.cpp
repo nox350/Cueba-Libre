@@ -1,6 +1,7 @@
 #include "model/BuiltinCueTypes.h"
 
 #include "core/JsonUtil.h"
+#include "model/Project.h"
 #include "model/Validation.h"
 
 #include <QJsonValue>
@@ -90,11 +91,26 @@ public:
             {QStringLiteral("loop"), QJsonObject{{QStringLiteral("count"), p.loop.count}}},
         };
     }
-    void validate(const Cue& cue, const Project&, std::vector<ValidationIssue>& out) const override
+    void validate(const Cue& cue, const Project& project, std::vector<ValidationIssue>& out) const override
     {
-        if (const auto* p = cue.paramsAs<GroupParams>(); p && p->loop.count < 0)
+        const auto* p = cue.paramsAs<GroupParams>();
+        if (!p)
+            return;
+        if (p->loop.count < 0)
             out.push_back({cue.id(), IssueKind::InvalidParams, IssueSeverity::Error,
                            QStringLiteral("Le groupe « %1 » a un nombre de boucles négatif.").arg(cueLabel(cue))});
+        if (p->mode != GroupMode::Parallel)
+            return;
+        // Dans un groupe parallèle, tous les enfants démarrent ensemble : leur continuation est
+        // ignorée à l'exécution (sinon une cue serait lancée deux fois).
+        for (const CueId& childId : cue.children()) {
+            const Cue* child = project.findCue(childId);
+            if (child && child->continueMode != ContinueMode::DoNotContinue)
+                out.push_back({childId, IssueKind::IgnoredContinuation, IssueSeverity::Warning,
+                               QStringLiteral("La continuation de la cue « %1 » est ignorée : elle est dans le groupe "
+                                              "parallèle « %2 ».")
+                                   .arg(cueLabel(*child), cueLabel(cue))});
+        }
     }
 };
 

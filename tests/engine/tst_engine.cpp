@@ -1,6 +1,7 @@
 #include "engine/CueEngine.h"
 #include "support/ManualClock.h"
 #include "support/ModelHelpers.h"
+#include "model/Validation.h"
 
 #include <QtTest>
 
@@ -18,6 +19,7 @@ QString typeName(EngineEvent::Type t)
     case EngineEvent::Type::PreWaitStarted: return QStringLiteral("PreWait");
     case EngineEvent::Type::Started: return QStringLiteral("Start");
     case EngineEvent::Type::Finished: return QStringLiteral("End");
+    case EngineEvent::Type::PostWaitStarted: return QStringLiteral("PostWait");
     case EngineEvent::Type::Stopped: return QStringLiteral("Stop");
     case EngineEvent::Type::Skipped: return QStringLiteral("Skip");
     case EngineEvent::Type::Ignored: return QStringLiteral("Ignore");
@@ -57,6 +59,18 @@ struct Bench {
         return add(cuetype::Wait, number, parent, [&](Cue& c) {
             c.paramsAs<WaitParams>()->duration = d;
             c.postWait = post;
+        });
+    }
+    // Cue Attente (ou Mémo si d == 0) avec continuation.
+    CueId chained(const QString& number, Duration d, ContinueMode mode, Duration post, const ContainerRef& parent,
+                  Duration pre = Duration(0))
+    {
+        return add(d > Duration(0) ? cuetype::Wait : cuetype::Memo, number, parent, [&](Cue& c) {
+            if (auto* w = c.paramsAs<WaitParams>())
+                w->duration = d;
+            c.continueMode = mode;
+            c.postWait = post;
+            c.preWait = pre;
         });
     }
     CueId group(const QString& number, GroupMode mode, const ContainerRef& parent, int loops = 1)
@@ -623,6 +637,229 @@ private slots:
         b.advance(2s);
         QVERIFY(b.trace().contains(QStringLiteral("Start:1.2@1000")));
         QVERIFY(b.trace().contains(QStringLiteral("End:1@1000")));
+    }
+
+    // ---- Phase 2 : Auto-Continue et Auto-Follow (règles R1 à R9, ARCHITECTURE §4.5) ----
+
+    void autoContinueStartsNextFromActionStart()
+    {
+        // R2 : début de l'action (après la pré-attente) + post-attente ; post-attente nulle = ensemble.
+        Bench b;
+        const CueId one = b.chained("1", 2s, ContinueMode::AutoContinue, 1s, b.root(), 500ms);
+        b.add(cuetype::Memo, "2", b.root());
+        b.chained("3", 1s, ContinueMode::AutoContinue, Duration(0), b.root());
+        b.add(cuetype::Memo, "4", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        b.advance(3s);
+        QCOMPARE(b.trace({EngineEvent::Type::PreWaitStarted, EngineEvent::Type::Started, EngineEvent::Type::Finished}),
+                 (QStringList{"PreWait:1@0", "Start:1@500", "Start:2@1500", "End:2@1500", "End:1@2500"}));
+        b.events.clear();
+        b.engine->start(b.project->cueLists().front().children[2]);
+        QCOMPARE(b.trace(), (QStringList{"Start:3@3000", "Start:4@3000", "End:4@3000"}));
+    }
+
+    void autoFollowStartsNextAfterEndPlusPostWait()
+    {
+        // R3 et R5 : fin de l'action + post-attente ; la cue reste active en post-attente.
+        Bench b;
+        const CueId one = b.chained("1", 1s, ContinueMode::AutoFollow, 500ms, b.root());
+        const CueId two = b.add(cuetype::Memo, "2", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        b.advance(1200ms);
+        QCOMPARE(b.engine->state(one), CueRunState::PostWait);
+        QCOMPARE(b.engine->state(two), CueRunState::Idle);
+        b.advance(1s);
+        QCOMPARE(b.trace({EngineEvent::Type::Started, EngineEvent::Type::Finished, EngineEvent::Type::PostWaitStarted}),
+                 (QStringList{"Start:1@0", "End:1@1000", "PostWait:1@1000", "Start:2@1500", "End:2@1500"}));
+        QCOMPARE(b.count(EngineEvent::Type::Finished, one), 1);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void mixedChainExactTimes()
+    {
+        // F1 : AC (post 200 ms) → AF (post 300 ms) → aucune ; la 4e cue ne part pas.
+        Bench b;
+        const CueId one = b.chained("1", 1s, ContinueMode::AutoContinue, 200ms, b.root());
+        b.chained("2", 1s, ContinueMode::AutoFollow, 300ms, b.root());
+        b.chained("3", 500ms, ContinueMode::DoNotContinue, 5s, b.root());
+        const CueId four = b.add(cuetype::Memo, "4", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        for (int i = 0; i < 100; ++i)
+            b.advance(70ms); // réveils irréguliers par rapport aux échéances
+        QCOMPARE(b.trace(), (QStringList{"Start:1@0", "Start:2@200", "End:1@1000", "End:2@1200", "Start:3@1500",
+                                         "End:3@2000"}));
+        QCOMPARE(b.count(EngineEvent::Type::Started, four), 0);
+        QCOMPARE(b.engine->activeCount(), size_t(0)); // la post-attente de 3 (sans continuation) n'attend rien
+    }
+
+    void autoContinuePostWaitLongerThanAction()
+    {
+        Bench b;
+        const CueId one = b.chained("1", Duration(0), ContinueMode::AutoContinue, 1s, b.root());
+        const CueId two = b.add(cuetype::Memo, "2", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        QCOMPARE(b.engine->state(one), CueRunState::PostWait);
+        b.advance(500ms);
+        QCOMPARE(b.engine->state(two), CueRunState::Idle);
+        b.advance(500ms);
+        QCOMPARE(b.trace({EngineEvent::Type::Started, EngineEvent::Type::Finished, EngineEvent::Type::PostWaitStarted}),
+                 (QStringList{"Start:1@0", "End:1@0", "PostWait:1@0", "Start:2@1000", "End:2@1000"}));
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+    }
+
+    void stopCancelsContinuation()
+    {
+        // R4, R5 (F3) : STOP pendant l'action ou la post-attente annule la continuation.
+        Bench b;
+        const CueId af = b.chained("1", 1s, ContinueMode::AutoFollow, 2s, b.root());
+        const CueId afNext = b.add(cuetype::Memo, "2", b.root());
+        const CueId ac = b.chained("3", 5s, ContinueMode::AutoContinue, 1s, b.root());
+        const CueId acNext = b.add(cuetype::Memo, "4", b.root());
+        const CueId af2 = b.chained("5", 1s, ContinueMode::AutoFollow, Duration(0), b.root());
+        const CueId af2Next = b.add(cuetype::Memo, "6", b.root());
+        b.startEngine();
+        b.engine->start(af);
+        b.engine->start(ac);
+        b.engine->start(af2);
+        b.advance(500ms);
+        b.engine->stop(ac);  // avant l'échéance Auto-Continue
+        b.engine->stop(af2); // pendant l'action
+        b.advance(1s);
+        QCOMPARE(b.engine->state(af), CueRunState::PostWait);
+        b.engine->stop(af); // pendant la post-attente
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, af), 1);
+        b.advance(10s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, afNext), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Started, acNext), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Started, af2Next), 0);
+        QVERIFY(!b.engine->nextWakeup());
+    }
+
+    void chainSkipsDisabledCue()
+    {
+        Bench b;
+        const CueId one = b.chained("1", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        const CueId off = b.add(cuetype::Memo, "2", b.root(), [](Cue& c) { c.enabled = false; });
+        const CueId three = b.add(cuetype::Memo, "3", b.root());
+        b.startEngine();
+        b.engine->start(one);
+        QCOMPARE(b.count(EngineEvent::Type::Skipped, off), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Started, three), 1);
+    }
+
+    void goSkipsTheChain()
+    {
+        // R8 : la tête de lecture passe après les cues que la chaîne va déclencher.
+        Bench b;
+        const CueId one = b.chained("1", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        b.add(cuetype::Memo, "2", b.root(), [](Cue& c) { c.enabled = false; });
+        b.chained("3", Duration(0), ContinueMode::AutoContinue, Duration(0), b.root());
+        const CueId four = b.add(cuetype::Memo, "4", b.root());
+        const CueId five = b.add(cuetype::Memo, "5", b.root());
+        const CueId six = b.chained("6", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        b.add(cuetype::Memo, "7", b.root());
+        b.startEngine();
+        b.engine->setPlayhead(one);
+        QVERIFY(b.engine->go().ok());
+        QCOMPARE(b.engine->playhead(), five);
+        QCOMPARE(b.count(EngineEvent::Type::Started, four), 1);
+        b.engine->setPlayhead(six);
+        QVERIFY(b.engine->go().ok());
+        QVERIFY(b.engine->playhead().isNull()); // chaîne jusqu'à la fin de la liste
+    }
+
+    void startCueTriggerFollowsContinuation()
+    {
+        // R9 : la continuation vaut pour une cue lancée par une cue Démarrer.
+        Bench b;
+        const CueId target = b.chained("1", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        const CueId next = b.add(cuetype::Memo, "2", b.root());
+        const CueId start = b.add(cuetype::Start, "3", b.root(), [&](Cue& c) { c.targets = {target}; });
+        b.startEngine();
+        b.engine->start(start);
+        QCOMPARE(b.count(EngineEvent::Type::Started, next), 1);
+    }
+
+    void continuationCyclesAreBounded()
+    {
+        // Cycle sans délai (1 → 2 → Démarrer 1) : 1 est encore active, le déclenchement est ignoré.
+        Bench b;
+        const CueId one = b.chained("1", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        b.add(cuetype::Start, "2", b.root(), [&](Cue& c) { c.targets = {one}; });
+        // Cycle avec délai (3 → 4 qui relance 3 après 10 ms) : au 2e tour, 4 est encore en cours
+        // quand 3 la relance ; le déclenchement est ignoré et le cycle s'éteint (politique Ignore).
+        const CueId three = b.chained("3", Duration(0), ContinueMode::AutoFollow, Duration(0), b.root());
+        const CueId four = b.add(cuetype::Start, "4", b.root(), [&](Cue& c) {
+            c.targets = {three};
+            c.preWait = 10ms;
+        });
+        b.startEngine();
+        b.engine->start(one);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QCOMPARE(b.count(EngineEvent::Type::Ignored, one), 1);
+        QVERIFY(!findTriggerCycles(*b.project).empty()); // signalé statiquement
+
+        b.engine->start(three);
+        b.advance(1s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, three), 2);
+        QCOMPARE(b.count(EngineEvent::Type::Ignored, four), 1);
+        QCOMPARE(b.engine->activeCount(), size_t(0));
+        QVERIFY(!b.engine->nextWakeup());
+    }
+
+    void sequentialGroupWithAutoContinueChild()
+    {
+        // R6 : un enfant en Auto-Continue chevauche la suite ; le groupe attend tous ses enfants.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        b.chained("1.1", 1s, ContinueMode::AutoContinue, Duration(0), ContainerRef::group(g));
+        b.wait("1.2", 2s, ContainerRef::group(g));
+        b.chained("1.3", 500ms, ContinueMode::AutoContinue, 2s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(10s);
+        QCOMPARE(b.trace(), (QStringList{"Start:1@0", "Start:1.1@0", "Start:1.2@0", "End:1.1@1000", "End:1.2@2000",
+                                         "Start:1.3@2000", "End:1.3@2500", "End:1@4000"}));
+    }
+
+    void externalStopDuringChildPostWaitInterruptsGroup()
+    {
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Sequential, b.root());
+        const CueId w = b.wait("1.1", 1s, ContainerRef::group(g), 3s);
+        const CueId after = b.add(cuetype::Memo, "1.2", ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(2s);
+        QCOMPARE(b.engine->state(w), CueRunState::PostWait);
+        b.engine->stop(w);
+        QCOMPARE(b.engine->state(g), CueRunState::Idle);
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, g), 1);
+        b.advance(5s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, after), 0);
+    }
+
+    void parallelGroupIgnoresChildContinuation()
+    {
+        // R7 : jamais de double exécution ; avertissement de validation.
+        Bench b;
+        const CueId g = b.group("1", GroupMode::Parallel, b.root());
+        const CueId first = b.chained("1.1", Duration(0), ContinueMode::AutoFollow, Duration(0), ContainerRef::group(g));
+        const CueId second = b.wait("1.2", 1s, ContainerRef::group(g));
+        b.startEngine();
+        b.engine->start(g);
+        b.advance(2s);
+        QCOMPARE(b.count(EngineEvent::Type::Started, second), 1);
+        QCOMPARE(b.count(EngineEvent::Type::Ignored, second), 0);
+        QCOMPARE(b.count(EngineEvent::Type::Finished, g), 1);
+        const auto issues = validateProject(*b.project);
+        QVERIFY(std::any_of(issues.begin(), issues.end(), [&](const ValidationIssue& i) {
+            return i.cue == first && i.kind == IssueKind::IgnoredContinuation && i.severity == IssueSeverity::Warning;
+        }));
     }
 
     void customTypeRunsWithoutEngineChanges()

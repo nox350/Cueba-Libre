@@ -17,13 +17,14 @@
 
 namespace cueba {
 
-enum class CueRunState { Idle, PreWait, Running };
+enum class CueRunState { Idle, PreWait, Running, PostWait };
 
 struct EngineEvent {
     enum class Type {
-        PreWaitStarted, // pré-attente commencée
-        Started,        // action de la cue commencée
-        Finished,       // action terminée normalement
+        PreWaitStarted,  // pré-attente commencée
+        Started,         // action de la cue commencée
+        Finished,        // action terminée normalement
+        PostWaitStarted, // post-attente avant la continuation (Auto-Continue / Auto-Follow)
         Stopped,        // arrêtée (STOP, cue Arrêter, arrêt d'un parent)
         Skipped,        // désactivée : non exécutée
         Ignored,        // déjà en cours : nouveau déclenchement ignoré
@@ -57,7 +58,8 @@ public:
     CueId playhead() const { return m_playhead; }
 
     // Déclenche la cue de la tête de lecture puis avance celle-ci à la cue suivante du même
-    // conteneur (aucune s'il n'y en a plus). Erreur si aucune tête de lecture.
+    // conteneur, après la chaîne de continuation déclenchée (aucune s'il n'y en a plus).
+    // Erreur si aucune tête de lecture.
     Result<void> go();
     // Déclenche une cue sans déplacer la tête de lecture.
     void start(CueId cue);
@@ -83,6 +85,10 @@ private:
     void beginAction(RunId id);
     void requestEnd(RunId id, EngineEvent::Type outcome);
     void endRun(RunId id, EngineEvent::Type outcome);
+    void stopChildren(RunId id);
+    void cancelTasks(Record& rec);
+    void removeRun(RunId id, ChildOutcome outcome, std::optional<EngineEvent::Type> event);
+    void continueAfter(RunId id);
     void emitEvent(EngineEvent::Type type, CueId cue, const QString& message = {});
     void pump();
     void stopNow(CueId cue);
