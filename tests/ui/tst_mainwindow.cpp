@@ -702,10 +702,10 @@ private slots:
         // H4 : mot de passe juste et faux ; enregistré dans les préférences, jamais en clair.
         {
             MainWindow w;
-            QVERIFY(w.setShowPassword(QStringLiteral("régie")).ok());
+            QVERIFY(w.changeShowPassword({}, QStringLiteral("régie")).ok());
             QVERIFY(w.hasShowPassword());
             w.enterShowMode();
-            QCOMPARE(w.setShowPassword(QString()).error().code, ErrorCode::LockedInShowMode);
+            QCOMPARE(w.changeShowPassword(QStringLiteral("régie"), QString()).error().code, ErrorCode::LockedInShowMode);
             auto wrong = w.leaveShowMode(QStringLiteral("Régie"));
             QVERIFY(!wrong.ok());
             QCOMPARE(w.dispatcher().mode(), AppMode::Show);
@@ -718,8 +718,46 @@ private slots:
         QVERIFY(!file.readAll().contains("gie"));
         MainWindow again; // relu depuis les préférences
         QVERIFY(again.hasShowPassword());
-        QVERIFY(again.setShowPassword(QString()).ok());
+        QVERIFY(!again.changeShowPassword(QString(), QString()).ok());
+        QVERIFY(again.hasShowPassword());
+        QVERIFY(again.changeShowPassword(QStringLiteral("régie"), QString()).ok());
         QVERIFY(!again.hasShowPassword());
+    }
+
+    void passwordChangeRequiresCurrentAndIsIndicated()
+    {
+        // K14 : changer ou retirer le mot de passe demande l'actuel, vérifié par la logique ;
+        // l'indicateur suit l'état, dans les deux modes.
+        MainWindow w;
+        auto* indicator = w.findChild<QLabel*>(QStringLiteral("showPasswordIndicator"));
+        auto* banner = w.findChild<QLabel*>(QStringLiteral("showModeBanner"));
+        QVERIFY(indicator && banner);
+        QVERIFY(indicator->isHidden());
+        QVERIFY(w.changeShowPassword({}, QStringLiteral("régie")).ok()); // aucun mot de passe : rien à vérifier
+        QVERIFY(!indicator->isHidden());
+        QVERIFY(banner->text().contains(QStringLiteral("protégée par mot de passe")));
+        QVERIFY(action(w, "actionLeaveShowMode")->text().contains(QStringLiteral("mot de passe")));
+
+        const auto stored = w.preferences().showModePassword;
+        for (const QString& wrong : {QString(), QStringLiteral("Régie"), QStringLiteral("autre")}) {
+            auto r = w.changeShowPassword(wrong, QStringLiteral("nouveau"));
+            QCOMPARE(r.error().code, ErrorCode::InvalidArgument);
+            QVERIFY(r.error().message.contains(QStringLiteral("actuel incorrect")));
+            QVERIFY(!w.changeShowPassword(wrong, QString()).ok()); // retrait refusé aussi
+        }
+        QCOMPARE(w.preferences().showModePassword, stored);
+        QCOMPARE(PreferencesStore().load().showModePassword, stored); // fichier inchangé
+
+        QVERIFY(w.changeShowPassword(QStringLiteral("régie"), QStringLiteral("nouveau")).ok());
+        w.enterShowMode();
+        QVERIFY(!indicator->isHidden()); // visible aussi en Spectacle
+        QVERIFY(!w.leaveShowMode(QStringLiteral("régie")).ok());
+        QVERIFY(w.leaveShowMode(QStringLiteral("nouveau")).ok());
+        QVERIFY(w.changeShowPassword(QStringLiteral("nouveau"), QString()).ok());
+        QVERIFY(!w.hasShowPassword());
+        QVERIFY(indicator->isHidden());
+        QVERIFY(!banner->text().contains(QStringLiteral("mot de passe")));
+        QVERIFY(!action(w, "actionLeaveShowMode")->text().contains(QStringLiteral("mot de passe")));
     }
 
     void forgottenPasswordRescueProcedure()
@@ -730,7 +768,7 @@ private slots:
         const QString path = PreferencesStore::defaultPath();
         {
             MainWindow w;
-            QVERIFY(w.setShowPassword(QStringLiteral("oublié")).ok());
+            QVERIFY(w.changeShowPassword({}, QStringLiteral("oublié")).ok());
             QCOMPARE(removePasswordBlock(path), 4);
             QVERIFY(w.close());
         }

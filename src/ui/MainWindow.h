@@ -51,8 +51,10 @@ public:
     // Modes. Changer de mode n'arrête jamais une cue. Le verrou est celui du dispatcher.
     void enterShowMode();
     Result<void> leaveShowMode(const QString& password = {});
-    // Mot de passe facultatif pour quitter le Mode Spectacle (vide : aucun). Refusé en Spectacle.
-    Result<void> setShowPassword(const QString& password);
+    // Mot de passe facultatif pour quitter le Mode Spectacle (nouveau vide : retiré). Refusé en
+    // Spectacle, et sans le mot de passe actuel quand il y en a un (vérifié ici, pas seulement
+    // dans la boîte de dialogue).
+    Result<void> changeShowPassword(const QString& current, const QString& newPassword);
     bool hasShowPassword() const { return m_prefs.showModePassword.has_value(); }
     const Preferences& preferences() const { return m_prefs; }
     const ShortcutMap& shortcuts() const { return m_shortcuts; }
@@ -111,6 +113,7 @@ private:
     // actif. Évite d'ouvrir une boîte de dialogue pour rien ; le refus réel reste celui du dispatcher.
     bool refuseInShowMode(const QString& action);
     void onModeChanged();
+    void updatePasswordIndicator();
     void closeOpenEditors();
     void savePreferences();
     void onEngineEvent(const EngineEvent& event);
@@ -180,6 +183,7 @@ private:
     Preferences m_prefs;
     QWidget* m_central = nullptr;
     QLabel* m_banner = nullptr;
+    QLabel* m_passwordIndicator = nullptr;
 
     // Conservés pendant la reconstruction de la liste.
     CueId m_keepCurrent;

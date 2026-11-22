@@ -227,6 +227,14 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
         updateControlPanel();
     });
 
+    // Indicateur permanent : un mot de passe protège la sortie du Mode Spectacle.
+    m_passwordIndicator = new QLabel(QStringLiteral("🔒 Mot de passe Spectacle"), this);
+    m_passwordIndicator->setObjectName(QStringLiteral("showPasswordIndicator"));
+    m_passwordIndicator->setToolTip(QStringLiteral("Quitter le Mode Spectacle demande un mot de passe "
+                                                   "(Édition › Préférences › Mode Spectacle)."));
+    statusBar()->addPermanentWidget(m_passwordIndicator);
+    updatePasswordIndicator();
+
     qApp->installEventFilter(this);
     updateTitle();
     updateActions();
@@ -565,17 +573,35 @@ Result<void> MainWindow::leaveShowMode(const QString& password)
     return {};
 }
 
-Result<void> MainWindow::setShowPassword(const QString& password)
+Result<void> MainWindow::changeShowPassword(const QString& current, const QString& newPassword)
 {
     if (m_dispatcher->mode() == AppMode::Show)
         return Error{ErrorCode::LockedInShowMode,
                      QStringLiteral("Le mot de passe ne se change pas en Mode Spectacle.")};
-    if (password.isEmpty())
+    // K14 : changer ou retirer un mot de passe existant demande le mot de passe actuel.
+    if (m_prefs.showModePassword && !verifyPassword(current, *m_prefs.showModePassword)) {
+        qCWarning(lcUi) << "Changement du mot de passe du Mode Spectacle refusé : mot de passe actuel incorrect";
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Mot de passe actuel incorrect : le mot de passe du Mode Spectacle n'a pas changé.")};
+    }
+    if (newPassword.isEmpty())
         m_prefs.showModePassword.reset();
     else
-        m_prefs.showModePassword = makePasswordHash(password);
+        m_prefs.showModePassword = makePasswordHash(newPassword);
     savePreferences();
+    updatePasswordIndicator();
     return {};
+}
+
+void MainWindow::updatePasswordIndicator()
+{
+    const bool protectedExit = hasShowPassword();
+    m_passwordIndicator->setVisible(protectedExit);
+    m_banner->setText(protectedExit ? QStringLiteral("MODE SPECTACLE — structure, propriétés et routage verrouillés — "
+                                                     "sortie protégée par mot de passe")
+                                    : QStringLiteral("MODE SPECTACLE — structure, propriétés et routage verrouillés"));
+    m_leaveShow->setText(protectedExit ? QStringLiteral("Revenir en Mode &Édition (mot de passe)…")
+                                       : QStringLiteral("Revenir en Mode &Édition…"));
 }
 
 void MainWindow::savePreferences()
@@ -1038,6 +1064,17 @@ void MainWindow::actSetShowPassword()
     if (refuseInShowMode(QStringLiteral("Changement du mot de passe")))
         return;
     bool ok = false;
+    QString current;
+    if (hasShowPassword()) {
+        current = QInputDialog::getText(this, QStringLiteral("Mot de passe du Mode Spectacle"),
+                                        QStringLiteral("Mot de passe actuel :"), QLineEdit::Password, {}, &ok);
+        if (!ok)
+            return;
+        if (!verifyPassword(current, *m_prefs.showModePassword)) {
+            QMessageBox::warning(this, QStringLiteral("Mot de passe"), QStringLiteral("Mot de passe actuel incorrect."));
+            return;
+        }
+    }
     const QString first = QInputDialog::getText(
         this, QStringLiteral("Mot de passe du Mode Spectacle"),
         QStringLiteral("Nouveau mot de passe pour quitter le Mode Spectacle (vide : aucun mot de passe).\n"
@@ -1056,7 +1093,7 @@ void MainWindow::actSetShowPassword()
             return;
         }
     }
-    if (auto r = setShowPassword(first); !r.ok())
+    if (auto r = changeShowPassword(current, first); !r.ok())
         showError(r.error().message);
     else
         showStatus(first.isEmpty() ? QStringLiteral("Mot de passe du Mode Spectacle retiré.")
