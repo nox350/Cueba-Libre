@@ -4,21 +4,24 @@ Framework : **Qt Test**, lancé par `ctest`. Les tests d'interface s'exécutent 
 
 ## Tests automatisés
 
-Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **11/11 réussis**, en Debug et en Release (0 avertissement `-Wall -Wextra -Wpedantic`), et sous AddressSanitizer + UBSan (aucune erreur, aucune fuite).
+Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **14/14 réussis** en Debug et sous AddressSanitizer + UBSan (0 avertissement `-Wall -Wextra -Wpedantic`, aucune erreur, aucune fuite). Release : dernières mesures à l'étape 8 (voir ci-dessous).
 
-| Exécutable | Fonctions de test | Couvre (critères de la ROADMAP) |
+| Exécutable | Cas de test (lignes de données incluses) | Couvre (critères de la ROADMAP) |
 |---|---|---|
 | `tst_core` | 9 | UUID, `Result<T>`, horloges, entiers JSON exacts (A1) |
 | `tst_cuenumber` | 23 | Analyse, tri naturel, unicité sans casse (A3, A4) |
 | `tst_model` | 18 | Arbre, imbrication sur 8 niveaux, cycles de contenance, validation, boucles Start (A2, A5 à A8) |
 | `tst_commands` | 18 | Toutes les commandes : apply/revert identiques en JSON, 100 opérations aléatoires, verrou Spectacle ; **mesure** de copie du projet à 5 000 cues (B1 à B4) |
 | `tst_project` | 27 | Aller-retour complet, noms Unicode (accents, combinants, hors BMP), version future, type inconnu, fichiers corrompus, processus tué pendant l'enregistrement, chemins relatifs (C1 à C6) |
+| `tst_listcommands` | 12 | Opérations de liste : aller-retour de chaque opération, dupliquer et coller (nouveaux UUID, cibles remappées, entre projets), regrouper une sélection discontinue, dissocier, déplacer, renuméroter (permutations, conflits), incrément, fragment JSON du presse-papiers, refus en Mode Spectacle |
+| `tst_settings` | 6 | Préférences machine : aller-retour, version future et fichier corrompu jamais écrasés, mot de passe salé et vérifié, chemin par défaut, procédure de secours S1 et erreur de manipulation |
 | `tst_scheduler` | 4 | Ordre des tâches, annulation |
 | `tst_media_api` | 2 | Chaque en-tête compile seul ; interfaces abstraites ; `Subscription` |
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
-| `tst_engine` | 27 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur (A9, D1 à D8) |
+| `tst_engine` | 40 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur, Auto-Continue / Auto-Follow (règles R1 à R9), PANIC et Tout arrêter globaux (A9, D1 à D8) |
 | `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
-| `tst_mainwindow` | 12 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, refus avec message, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, Enregistrer/Ouvrir/Nouveau, suppression d'une cue en cours (arrêtée ; refusée en Spectacle sans rien arrêter), **mesure** à 5 000 cues |
+| `tst_mainwindow` | 26 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, fichiers, modes Édition / Spectacle (verrou par chaque voie, bascule sans arrêt, mot de passe, procédure S1), commandes générales, états visibles, liste complète (menu contextuel, copier-coller, renuméroter, filtre), **mesure** à 5 000 cues |
+| `tst_inspector` | 6 | Sections Général, Minutage et enchaînement, Notes et section du type ; modifications par la couche de commandes, annuler/rétablir, numéro en double refusé, lecture seule en Spectacle et pour un type inconnu, saisie en attente validée avant le Spectacle |
 
 ### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
 | Mesure | Debug | Release | Seuil du test |
