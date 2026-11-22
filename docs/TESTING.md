@@ -16,6 +16,7 @@ Dernière exécution complète : **2026-11-22** (fin de phase 2), Linux Mint 22 
 | `tst_listcommands` | 17 | Opérations de liste : aller-retour de chaque opération, dupliquer et coller (nouveaux UUID, cibles remappées, entre projets), regrouper une sélection discontinue, dissocier, déplacer, renuméroter (permutations, conflits), incrément, fragment JSON du presse-papiers, création depuis des fichiers (refus sans type média, trois dispositions avec un type de test), remarque d'enchaînement en entrant dans un groupe parallèle ou en sortant, Monter / Descendre (une cue, une suite, une sélection discontinue, bord du conteneur, voisine masquée), Entrer dans le groupe précédent / Sortir du groupe, refus en Mode Spectacle |
 | `tst_settings` | 6 | Préférences machine : aller-retour, version future et fichier corrompu jamais écrasés, mot de passe salé et vérifié, chemin par défaut, procédure de secours S1 et erreur de manipulation |
 | `tst_ffmpeg_license` | 4 | FFmpeg en LGPL 2.1+ : licence de chaque bibliothèque, options de `./configure`, bibliothèques réellement chargées depuis `CUEBA_FFMPEG_ROOT`, refus d'une licence GPL / LGPL 3, d'une option interdite ou d'une autre FFmpeg (critère N1) |
+| `audio-probe` (outil, hors ctest) | — | Prototype de mesure P1 à P6 ; énumération vérifiée sans son le 2026-11-22 ; mesures de lecture : procédure P3-0 |
 | `tst_scheduler` | 4 | Ordre des tâches, annulation |
 | `tst_media_api` | 2 | Chaque en-tête compile seul ; interfaces abstraites ; `Subscription` |
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
@@ -137,6 +138,71 @@ Les tests automatiques passent sur la plateforme offscreen ; le vrai clavier et 
 9. Revenir en Édition avec « essai ». Mode › Mot de passe du Mode Spectacle… ouvre l'onglet Mode Spectacle. Saisir un mauvais mot de passe actuel et un nouveau : refus, la boîte reste ouverte, rien ne change. Puis le bon et « Retirer le mot de passe » : l'indicateur disparaît.
 10. En Mode Spectacle : Édition › Préférences… est grisé.
 Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11, clavier AZERTY). Couvre L2.
+
+### P3-0 — Prototype `audio-probe` : choix de la bibliothèque audio (phase 3, étape 1, critères P1 à P6)
+Outil en ligne de commande, hors de l'application : `build/tools/audio-probe/audio-probe` (dans les commandes ci-dessous, `audio-probe` désigne ce chemin). Il joue des **sinusoïdes à −14 dBFS** : **baissez le volume du système vers 20 % avant chaque essai**, et ne gardez pas le casque sur les oreilles pendant les essais longs. Chaque périphérique a sa propre hauteur : le premier `--device` joue 440 Hz, le deuxième 660 Hz.
+
+Constats déjà faits le 2026-11-22, par l'énumération seule et sans aucun son :
+- le backend PulseAudio voit les 3 sorties de `pactl list short sinks` ;
+- le JACK de miniaudio n'expose qu'un « Default Playback Device » ;
+- l'ALC897 analogique n'est pas une sortie PipeWire tant que la carte est en profil numérique (IEC958).
+
+0. **Préparation.**
+   - Si des haut-parleurs ou un casque sont branchés sur la prise analogique : `pavucontrol` › onglet Configuration › « Family 17h/19h HD Audio Controller » › profil « Stéréo analogique ».
+   - Vérifier ensuite avec `pactl list short sinks` qu'une sortie `analog-stereo` existe.
+   - Fermer les applications qui jouent du son.
+1. **P1, énumération** (1 min). Joindre les fichiers produits :
+   ```
+   audio-probe list --backend all --report ~/p1-miniaudio.json
+   pw-jack audio-probe list --backend jack --report ~/p1-jack.json
+   pactl list short sinks > ~/p1-pactl.txt ; aplay -l > ~/p1-aplay.txt ; pw-cli ls Node > ~/p1-pwcli.txt
+   ```
+2. **P2 et P6, deux sorties pendant 30 min à 256 trames** (critère : 0 xrun).
+   - Dans un second terminal, lancer `pw-top` et noter la colonne **ERR** des deux flux « audio-probe » au début et à la fin.
+   - Commande :
+     ```
+     audio-probe play --backend pulse --device "Razer" --device "analog" --period 256 --seconds 1800 --report ~/p2-256.json
+     ```
+   - Sans sortie analogique, remplacer `"analog"` par `"HDMI"` (ou une autre sortie écoutable).
+   - Pendant l'essai, écouter les deux sorties : chacune doit jouer sa propre hauteur, sans coupure ni craquement.
+3. **P2 à 128 trames, pour information** (10 min) : même commande avec `--period 128 --seconds 600 --report ~/p2-128.json`, avec `pw-top` à côté.
+4. **P3, 8 canaux** (1 min, **silencieux** : la sortie est un périphérique virtuel).
+   - Créer un périphérique PipeWire virtuel de 8 canaux :
+     ```
+     pactl load-module module-null-sink sink_name=cueba_test8 channels=8 channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right,side-left,side-right sink_properties=device.description=Cueba-Test-8-canaux
+     ```
+   - La commande affiche un numéro de module : le noter.
+   - Lancer la mesure :
+     ```
+     audio-probe multichannel --backend pulse --play "Cueba-Test-8" --record "Monitor of Cueba-Test-8" --report ~/p3-pulse.json
+     ```
+   - L'outil analyse lui-même chaque canal et affiche « RÉUSSI » ou « ÉCHEC ».
+   - Puis retirer le périphérique virtuel : `pactl unload-module <numéro>`.
+   - Si vous avez une interface de plus de 2 canaux, refaire la mesure avec elle, en remplaçant les noms.
+5. **P4, charge** (5 min) :
+   ```
+   audio-probe play --backend pulse --device "Razer" --voices 32 --period 256 --seconds 300 --report ~/p4.json
+   ```
+   À relever : « callback max … % de la période ». Le critère est < 50 %.
+6. **P5, débranchement** (5 min) :
+   - Lancer :
+     ```
+     audio-probe play --backend pulse --device "Razer" --device "analog" --seconds 300 --report ~/p5.json
+     ```
+   - Vers 60 s, **débrancher** la Razer. Noter si sa sinusoïde (440 Hz) **passe sur une autre sortie** ou se tait.
+   - Vers 120 s, la **rebrancher**.
+   - Laisser finir. L'outil affiche « DISPARU », « RÉAPPARU » et « rouvert » avec les instants. Vérifier que l'autre sortie n'a eu aucun callback en retard.
+7. **JACK servi par PipeWire, pour comparer** (5 min) :
+   ```
+   pw-jack audio-probe play --backend jack --device 0 --period 256 --seconds 300 --report ~/p2-jack.json
+   ```
+8. **À me renvoyer** :
+   - les fichiers `~/p1-*`, `~/p2-*.json`, `~/p3-pulse.json`, `~/p4.json` et `~/p5.json` ;
+   - les valeurs ERR de `pw-top` ;
+   - ce que vous avez entendu (coupures, craquements, son déplacé au débranchement) ;
+   - les périphériques réellement écoutables.
+
+Résultat : à exécuter par l'utilisateur. La décision (miniaudio confirmée, RtAudio, ou PipeWire natif) se prendra à partir de ces résultats.
 
 ## Procédures de secours
 

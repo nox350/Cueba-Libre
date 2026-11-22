@@ -4,10 +4,12 @@
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.
+- Étape 1 : outil de mesure `tools/audio-probe` (miniaudio, backends ALSA, PulseAudio et JACK, sans backend « null ») : énumération, plusieurs sorties, 8 canaux avec analyse automatique, charge, débranchement, dérive. Procédure P3-0.
 ### Résolu
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 ### Vérifié
-- Étape 0 : `ctest` 17/17 en Debug, Linux Mint 22.
+- Étape 0 : `ctest` 17/17 en Debug, Release et ASan/UBSan, Linux Mint 22.
+- Étape 1 : `audio-probe` compilé sans avertissement ; énumération essayée sans son ; mesures de lecture à faire par l'utilisateur.
 
 ## [Non publié] — Phase 2 (2026-11-22, terminée et validée)
 ### Ajouté
