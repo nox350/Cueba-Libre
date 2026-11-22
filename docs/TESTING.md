@@ -81,5 +81,14 @@ Résultat : validé par l'utilisateur le 2026-11-22 avec les étapes 0 à 5 (ré
 5. Cue précédente / suivante : sautent les cues désactivées.
 Résultat : à exécuter par l'utilisateur.
 
+### P2-3 — Liste complète (phase 2, étape 7)
+1. Créer 5 cues. Clic droit sur une sélection : couper, copier, coller, dupliquer, supprimer, regrouper, dissocier, renuméroter, couleur, activer/désactiver, mettre dans un groupe / sortir, développer/réduire tout. Chaque entrée agit, et Ctrl+Z l'annule en une étape.
+2. Copier des cues, Fichier › Nouveau, Coller : les cues arrivent avec de nouveaux identifiants ; les cibles absentes sont retirées avec un message dans la barre d'état.
+3. Couleur : pastille devant le nom et teinte légère de la ligne.
+4. Recherche (Ctrl+F) : « ete » ne trouve pas « été » ; un groupe contenant une cue trouvée reste affiché. Filtre par type.
+5. Avec un filtre qui masque la cue suivante : GO, puis regarder « Prochaine » (cue masquée) ; GO lance bien cette cue.
+6. En Mode Spectacle : le menu contextuel n'offre plus que Copier et Développer/Réduire.
+Résultat : à exécuter par l'utilisateur.
+
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

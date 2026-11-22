@@ -2,15 +2,20 @@
 
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
+#include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
 #include "settings/Preferences.h"
 
 #include <QMainWindow>
 
 #include <memory>
+#include <optional>
 #include <unordered_set>
 
 class QAction;
+class QComboBox;
+class QLineEdit;
+class QMenu;
 class QLabel;
 class QKeyEvent;
 class QTreeView;
@@ -18,6 +23,7 @@ class QTreeView;
 namespace cueba::ui {
 
 class ControlPanel;
+class CueFilterProxy;
 class CueTreeModel;
 
 // Fenêtre principale minimale de la phase 1 : liste des cues, création, modification directe,
@@ -46,6 +52,19 @@ public:
     bool hasShowPassword() const { return m_prefs.showModePassword.has_value(); }
     const Preferences& preferences() const { return m_prefs; }
 
+    // Opérations de la liste (sur la sélection), utilisées par les menus et par les tests.
+    void copySelection();
+    Result<void> pasteClipboard();
+    Result<void> duplicateSelection();
+    Result<void> groupSelection();
+    Result<void> ungroupCurrent(ReferencePolicy policy);
+    Result<void> renumberSelection(qint64 start, qint64 increment);
+    Result<void> setSelectionColor(CueColor color);
+    Result<void> setSelectionEnabled(bool enabled);
+    void setFilter(const QString& text, const CueTypeId& type = {});
+    // Menu contextuel de la liste (mêmes actions que les menus de la fenêtre).
+    QMenu* createContextMenu();
+
     CommandDispatcher& dispatcher() { return *m_dispatcher; }
     EngineHost& engine() { return *m_engine; }
     CueTreeModel* cueModel() const { return m_model; }
@@ -54,6 +73,9 @@ public:
     CueId currentCue() const;
     std::vector<CueId> selectedCues() const;
     void selectCue(CueId cue);
+    void selectCues(const std::vector<CueId>& cues);
+    // Index de la vue (à travers le filtre) d'une cue ; invalide si elle est masquée.
+    QModelIndex viewIndex(CueId cue, int column = 0) const;
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -79,6 +101,15 @@ private:
 
     // Confirmations (boîtes de dialogue). Faux : l'opération est abandonnée.
     bool confirmDiscardChanges();
+    // Cues qui ciblent des cues supprimées : demande s'il faut retirer ou garder ces cibles.
+    std::optional<ReferencePolicy> askReferencePolicy(const QStringList& referencing);
+    QStringList cuesTargeting(const std::vector<CueId>& removedRoots) const;
+    Result<void> applyListEdit(ListEditResult edit);
+    void buildListActions(QMenu* editMenu, QMenu* cueMenu);
+    void onFilterChanged();
+    void restoreExpansion();
+    CueId cueAtView(const QModelIndex& index) const;
+    CueListId listAtView(const QModelIndex& index) const;
     bool confirmStopRunningCues(const QString& action);
 
     void actNew();
@@ -89,6 +120,12 @@ private:
     void actRedo();
     void actDelete();
     void actToggleEnabled();
+    void actCut();
+    void actPaste();
+    void actDuplicate();
+    void actGroup();
+    void actUngroup();
+    void actRenumber();
     void actIndent();
     void actOutdent();
     void actEnterShowMode();
@@ -112,6 +149,10 @@ private:
     std::unique_ptr<CommandDispatcher> m_dispatcher;
     EngineHost* m_engine = nullptr;
     CueTreeModel* m_model = nullptr;
+    CueFilterProxy* m_proxy = nullptr;
+    QLineEdit* m_search = nullptr;
+    QComboBox* m_typeFilter = nullptr;
+    bool m_followingPlayhead = false; // sélection déplacée par le moteur : ne pas renvoyer la tête de lecture
     QTreeView* m_view = nullptr;
     QString m_filePath;
     std::unique_ptr<PreferencesStore> m_prefsStore;
@@ -135,6 +176,18 @@ private:
     QAction* m_redo = nullptr;
     QAction* m_delete = nullptr;
     QAction* m_toggleEnabled = nullptr;
+    QAction* m_cut = nullptr;
+    QAction* m_copy = nullptr;
+    QAction* m_paste = nullptr;
+    QAction* m_duplicate = nullptr;
+    QAction* m_group = nullptr;
+    QAction* m_ungroup = nullptr;
+    QAction* m_renumber = nullptr;
+    QAction* m_find = nullptr;
+    QAction* m_expandAll = nullptr;
+    QAction* m_collapseAll = nullptr;
+    QMenu* m_colorMenu = nullptr;
+    std::vector<QAction*> m_colorActions;
     QAction* m_indent = nullptr;
     QAction* m_outdent = nullptr;
     QAction* m_go = nullptr;

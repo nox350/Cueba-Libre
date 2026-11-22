@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 
 #include "ControlPanel.h"
+#include "CueIcons.h"
+#include "CueFilter.h"
 #include "CueTreeModel.h"
 #include "commands/ListCommands.h"
 #include "log/Log.h"
@@ -16,6 +18,7 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -67,9 +70,12 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     m_engine->setProject(m_dispatcher->snapshot());
 
     m_model = new CueTreeModel(*m_dispatcher, this);
+    m_proxy = new CueFilterProxy(this);
+    m_proxy->setSourceModel(m_model);
     m_view = new QTreeView(this);
     m_view->setObjectName(QStringLiteral("cueList"));
-    m_view->setModel(m_model);
+    m_view->setModel(m_proxy);
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
     m_view->setItemDelegate(new CueItemDelegate(m_view));
     m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -95,7 +101,25 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
                                            "font-weight: bold; padding: 6px; letter-spacing: 1px; }"));
     m_banner->hide();
     layout->addWidget(m_banner);
+
+    // Recherche et filtre par type (affichage seulement).
+    auto* filterBar = new QHBoxLayout;
+    filterBar->setContentsMargins(6, 4, 6, 4);
+    m_search = new QLineEdit(m_central);
+    m_search->setObjectName(QStringLiteral("searchField"));
+    m_search->setPlaceholderText(QStringLiteral("Rechercher (numéro, nom, notes)"));
+    m_search->setClearButtonEnabled(true);
+    m_typeFilter = new QComboBox(m_central);
+    m_typeFilter->setObjectName(QStringLiteral("typeFilter"));
+    m_typeFilter->addItem(QStringLiteral("Tous les types"), QString());
+    for (const CueTypeId& type : {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop})
+        m_typeFilter->addItem(cueTypeIcon(type), m_types->find(type)->displayName(), type);
+    filterBar->addWidget(m_search, 1);
+    filterBar->addWidget(m_typeFilter);
+    layout->addLayout(filterBar);
     layout->addWidget(m_view);
+    connect(m_search, &QLineEdit::textChanged, this, &MainWindow::onFilterChanged);
+    connect(m_typeFilter, &QComboBox::currentIndexChanged, this, &MainWindow::onFilterChanged);
     setCentralWidget(m_central);
 
     buildMenus();
@@ -109,6 +133,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     QAction* toggleControls = controlDock->toggleViewAction();
     toggleControls->setObjectName(QStringLiteral("actionToggleControlDock"));
     view->addAction(toggleControls);
+    view->addSeparator();
+    view->addAction(m_expandAll);
+    view->addAction(m_collapseAll);
 
     connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
         m_engine->setProject(m_dispatcher->snapshot());
@@ -119,15 +146,28 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     connect(m_dispatcher.get(), &CommandDispatcher::undoStackChanged, this, &MainWindow::updateActions);
     connect(m_dispatcher.get(), &CommandDispatcher::modeChanged, this, &MainWindow::onModeChanged);
 
-    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, &MainWindow::onModelAboutToReset);
-    connect(m_model, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
+    connect(m_proxy, &QAbstractItemModel::modelAboutToBeReset, this, &MainWindow::onModelAboutToReset);
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
     connect(m_model, &CueTreeModel::editFailed, this, &MainWindow::showError);
-    connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { m_collapsed.insert(m_model->cueAt(i)); });
-    connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { m_collapsed.erase(m_model->cueAt(i)); });
+    // Groupes réduits : mémorisés seulement hors filtre (le filtre développe tout).
+    connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) {
+        if (!m_proxy->isActive())
+            m_collapsed.insert(cueAtView(i));
+    });
+    connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) {
+        if (!m_proxy->isActive())
+            m_collapsed.erase(cueAtView(i));
+    });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
-        m_engine->setPlayhead(currentCue());
+        if (!m_followingPlayhead)
+            m_engine->setPlayhead(currentCue());
         updateActions();
         updateControlPanel();
+    });
+    connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QMenu* menu = createContextMenu();
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->popup(m_view->viewport()->mapToGlobal(pos));
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
 
@@ -138,11 +178,17 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
         updateControlPanel();
     });
     connect(m_engine, &EngineHost::operationFailed, this, &MainWindow::showError);
+    // Après un GO, la sélection suit la tête de lecture, sans la renvoyer au moteur. Si la cue
+    // suivante est masquée par le filtre, la sélection est vidée : la tête de lecture reste
+    // celle du moteur (affichée dans « Prochaine »).
     connect(m_engine, &EngineHost::playheadAdvanced, this, [this](CueId playhead) {
-        if (playhead.isNull())
+        m_followingPlayhead = true;
+        if (playhead.isNull() || !viewIndex(playhead).isValid())
             m_view->selectionModel()->clear();
         else
             selectCue(playhead);
+        m_followingPlayhead = false;
+        updateControlPanel();
     });
 
     qApp->installEventFilter(this);
@@ -161,6 +207,7 @@ MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
     m_view->setModel(nullptr);
+    delete m_proxy;
     delete m_model;
     delete m_engine; // arrête les cues et le thread moteur
 }
@@ -225,6 +272,7 @@ void MainWindow::buildMenus()
                          QKeySequence(Qt::CTRL | Qt::Key_BracketRight), &MainWindow::actIndent);
     m_outdent = addAction(cueMenu, QStringLiteral("actionOutdent"), QStringLiteral("Sortir du groupe"),
                           QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), &MainWindow::actOutdent);
+    buildListActions(editMenu, cueMenu);
 
     QMenu* run = menuBar()->addMenu(QStringLiteral("E&xécution"));
     m_go = addAction(run, QStringLiteral("actionGo"), QStringLiteral("GO"), QKeySequence(Qt::Key_Space),
@@ -268,24 +316,46 @@ void MainWindow::updateTitle()
     setWindowModified(m_dispatcher->isModified());
 }
 
-CueId MainWindow::currentCue() const { return m_model->cueAt(m_view->selectionModel()->currentIndex()); }
+CueId MainWindow::cueAtView(const QModelIndex& index) const { return m_model->cueAt(m_proxy->mapToSource(index)); }
+CueListId MainWindow::listAtView(const QModelIndex& index) const { return m_model->listAt(m_proxy->mapToSource(index)); }
+
+QModelIndex MainWindow::viewIndex(CueId cue, int column) const
+{
+    return m_proxy->mapFromSource(m_model->indexOf(cue, column));
+}
+
+CueId MainWindow::currentCue() const { return cueAtView(m_view->selectionModel()->currentIndex()); }
 
 std::vector<CueId> MainWindow::selectedCues() const
 {
     std::vector<CueId> ids;
     for (const QModelIndex& index : m_view->selectionModel()->selectedRows())
-        if (const CueId id = m_model->cueAt(index); !id.isNull())
+        if (const CueId id = cueAtView(index); !id.isNull())
             ids.push_back(id);
     return ids;
 }
 
 void MainWindow::selectCue(CueId cue)
 {
-    const QModelIndex index = m_model->indexOf(cue);
+    const QModelIndex index = viewIndex(cue);
     if (!index.isValid())
         return;
     m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     m_view->scrollTo(index);
+}
+
+void MainWindow::selectCues(const std::vector<CueId>& cues)
+{
+    QItemSelection selection;
+    for (const CueId& id : cues)
+        if (const QModelIndex i = viewIndex(id); i.isValid())
+            selection.select(i, viewIndex(id, CueTreeModel::ColumnCount - 1));
+    m_view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    if (!cues.empty())
+        if (const QModelIndex first = viewIndex(cues.front()); first.isValid()) {
+            m_view->selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);
+            m_view->scrollTo(first);
+        }
 }
 
 void MainWindow::updateActions()
@@ -317,11 +387,25 @@ void MainWindow::updateActions()
 
     const CueId current = currentCue();
     const Cue* cue = p.findCue(current);
-    m_go->setEnabled(cue != nullptr);
+    m_go->setEnabled(cue != nullptr || p.findCue(m_engine->status().playhead));
     m_previous->setEnabled(!neighbourCue(false).isNull());
     m_next->setEnabled(!neighbourCue(true).isNull());
-    m_toggleEnabled->setEnabled(editing && cue != nullptr);
-    m_toggleEnabled->setText(cue && !cue->enabled ? QStringLiteral("Activer la cue") : QStringLiteral("Désactiver la cue"));
+    bool allEnabled = true;
+    for (const CueId& id : selection)
+        allEnabled = allEnabled && p.findCue(id)->enabled;
+    m_toggleEnabled->setEnabled(editing && !selection.empty());
+    m_toggleEnabled->setText(allEnabled ? QStringLiteral("Désactiver la sélection") : QStringLiteral("Activer la sélection"));
+    m_cut->setEnabled(editing && !selection.empty());
+    m_copy->setEnabled(!selection.empty());
+    m_paste->setEnabled(editing);
+    m_duplicate->setEnabled(editing && !selection.empty());
+    m_group->setEnabled(editing && !selection.empty());
+    const ICueType* currentType = cue ? p.types().find(cue->type()) : nullptr;
+    m_ungroup->setEnabled(editing && currentType && currentType->isContainer());
+    m_renumber->setEnabled(editing && !selection.empty());
+    m_colorMenu->setEnabled(editing && !selection.empty());
+    for (QAction* a : m_colorActions)
+        a->setEnabled(editing && !selection.empty());
 
     bool canIndent = false, canOutdent = false;
     if (cue) {
@@ -429,7 +513,8 @@ void MainWindow::onEngineEvent(const EngineEvent& event)
 
 void MainWindow::updateControlPanel()
 {
-    const Cue* next = m_dispatcher->project().findCue(currentCue());
+    const CueId playhead = m_engine->status().playhead.isNull() ? currentCue() : m_engine->status().playhead;
+    const Cue* next = m_dispatcher->project().findCue(playhead);
     m_controlPanel->setNextCue(next ? cueLabel(*next) : QString());
     m_controlPanel->setRunningCount(static_cast<int>(m_engine->status().active.size()));
     m_controlPanel->setLastError(m_lastError);
@@ -474,18 +559,28 @@ void MainWindow::onModelAboutToReset()
     m_keepSelection = selectedCues();
 }
 
-void MainWindow::onModelReset()
+void MainWindow::restoreExpansion()
 {
     m_view->expandAll();
+    if (m_proxy->isActive())
+        return; // filtre actif : tout est développé pour montrer les résultats
     for (const CueId& id : m_collapsed)
-        if (const QModelIndex i = m_model->indexOf(id); i.isValid())
+        if (const QModelIndex i = viewIndex(id); i.isValid())
             m_view->collapse(i);
+}
+
+void MainWindow::onModelReset()
+{
+    // collapse() ci-dessous émettrait « collapsed » : l'ensemble est déjà le bon.
+    const std::unordered_set<CueId> collapsed = m_collapsed;
+    restoreExpansion();
+    m_collapsed = collapsed;
     QItemSelection selection;
     for (const CueId& id : m_keepSelection)
-        if (const QModelIndex i = m_model->indexOf(id); i.isValid())
-            selection.select(i, m_model->indexOf(id, CueTreeModel::ColumnCount - 1));
+        if (const QModelIndex i = viewIndex(id); i.isValid())
+            selection.select(i, viewIndex(id, CueTreeModel::ColumnCount - 1));
     m_view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
-    if (const QModelIndex i = m_model->indexOf(m_keepCurrent); i.isValid())
+    if (const QModelIndex i = viewIndex(m_keepCurrent); i.isValid())
         m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
     m_keepCurrent = {};
     m_keepSelection.clear();
@@ -559,11 +654,11 @@ Result<void> MainWindow::createCue(const CueTypeId& type)
     ContainerRef parent = ContainerRef::list(p.cueLists().front().id);
     int index = -1;
     const QModelIndex current = m_view->selectionModel()->currentIndex();
-    if (const CueId c = m_model->cueAt(current); !c.isNull()) {
+    if (const CueId c = cueAtView(current); !c.isNull()) {
         const auto loc = p.locationOf(c);
         parent = loc->parent;
         index = loc->index + 1;
-    } else if (const CueListId list = m_model->listAt(current); !list.isNull()) {
+    } else if (const CueListId list = listAtView(current); !list.isNull()) {
         parent = ContainerRef::list(list);
     }
     const CueId id = cue.id();
@@ -754,33 +849,23 @@ void MainWindow::actDelete()
                != QMessageBox::Yes)
         return;
 
-    ReferencePolicy policy = ReferencePolicy::Keep;
-    if (!referencing.isEmpty()) {
-        QMessageBox box(QMessageBox::Question, QStringLiteral("Cues ciblées"),
-                        QStringLiteral("Ces cues ciblent des cues supprimées : %1.").arg(referencing.join(QStringLiteral(", "))),
-                        QMessageBox::NoButton, this);
-        QPushButton* clear = box.addButton(QStringLiteral("Retirer ces cibles"), QMessageBox::AcceptRole);
-        QPushButton* keep = box.addButton(QStringLiteral("Conserver les cibles cassées"), QMessageBox::DestructiveRole);
-        box.addButton(QStringLiteral("Annuler"), QMessageBox::RejectRole);
-        box.exec();
-        if (box.clickedButton() == clear)
-            policy = ReferencePolicy::Clear;
-        else if (box.clickedButton() != keep)
-            return;
-    }
-    if (auto r = deleteCues(ids, policy); !r.ok())
+    const auto policy = askReferencePolicy(referencing);
+    if (!policy)
+        return;
+    if (auto r = deleteCues(ids, *policy); !r.ok())
         showError(r.error().message);
 }
 
 void MainWindow::actToggleEnabled()
 {
-    const Cue* cue = m_dispatcher->project().findCue(currentCue());
-    if (!cue)
+    const Project& p = m_dispatcher->project();
+    const std::vector<CueId> selection = selectedCues();
+    if (selection.empty())
         return;
-    auto command = edit::enabled(m_dispatcher->project(), cue->id(), !cue->enabled);
-    if (!command.ok())
-        return showError(command.error().message);
-    if (auto r = m_dispatcher->execute(std::move(command).value()); !r.ok())
+    bool allEnabled = true;
+    for (const CueId& id : selection)
+        allEnabled = allEnabled && p.findCue(id)->enabled;
+    if (auto r = setSelectionEnabled(!allEnabled); !r.ok())
         showError(r.error().message);
 }
 
@@ -796,7 +881,7 @@ void MainWindow::actIndent()
     if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, ContainerRef::group(previous), -1)); !r.ok())
         showError(r.error().message);
     m_collapsed.erase(previous);
-    if (const QModelIndex i = m_model->indexOf(previous); i.isValid())
+    if (const QModelIndex i = viewIndex(previous); i.isValid())
         m_view->expand(i);
 }
 
@@ -864,10 +949,8 @@ void MainWindow::actSetShowPassword()
 
 void MainWindow::actGo()
 {
-    const CueId cue = currentCue();
-    if (cue.isNull())
-        return;
-    m_engine->setPlayhead(cue); // l'ordre des opérations est conservé par la file du moteur
+    // La tête de lecture a été transmise au moteur à chaque changement de sélection (même file
+    // d'opérations, donc avant ce GO) ; après un GO, c'est le moteur qui la fait avancer.
     m_engine->go();
 }
 

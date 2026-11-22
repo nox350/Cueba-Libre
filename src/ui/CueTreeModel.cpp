@@ -6,6 +6,7 @@
 #include "commands/CueCommands.h"
 #include "model/BuiltinCueTypes.h"
 
+#include <QAbstractProxyModel>
 #include <QBrush>
 #include <QColor>
 #include <QComboBox>
@@ -273,6 +274,8 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             return cueTypeIcon(cue.type());
         if (index.column() == Number && cue.id() == m_status.playhead)
             return playheadIcon();
+        if (index.column() == Name && cue.color != CueColor::None)
+            return colorChip(cue.color);
         return {};
     }
     if (role == Qt::ToolTipRole) {
@@ -302,6 +305,11 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
         if (it != m_status.active.end()) {
             QColor c(it->second == CueRunState::Running ? theme::kRunning : theme::kWaiting);
             c.setAlpha(80);
+            return QBrush(c);
+        }
+        if (cue.color != CueColor::None) { // teinte légère de la couleur de la cue
+            QColor c = cueColorValue(cue.color);
+            c.setAlpha(38);
             return QBrush(c);
         }
     }
@@ -412,9 +420,13 @@ bool CueTreeModel::setData(const QModelIndex& index, const QVariant& value, int 
 QWidget* CueItemDelegate::createEditor(QWidget* parent, const QStyleOptionViewItem& option,
                                        const QModelIndex& index) const
 {
-    const auto* model = qobject_cast<const CueTreeModel*>(index.model());
-    if (model && index.column() == CueTreeModel::Action) {
-        const Cue* cue = model->project().findCue(model->cueAt(index));
+    // L'index peut venir du filtre (proxy) : on remonte au modèle des cues.
+    QModelIndex source = index;
+    while (const auto* proxy = qobject_cast<const QAbstractProxyModel*>(source.model()))
+        source = proxy->mapToSource(source);
+    const auto* model = qobject_cast<const CueTreeModel*>(source.model());
+    if (model && source.column() == CueTreeModel::Action) {
+        const Cue* cue = model->project().findCue(model->cueAt(source));
         if (cue && cue->paramsAs<GroupParams>()) {
             auto* combo = new QComboBox(parent);
             combo->addItems({groupModeText(GroupMode::Sequential), groupModeText(GroupMode::Parallel)});

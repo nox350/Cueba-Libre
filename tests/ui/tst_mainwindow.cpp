@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QClipboard>
 #include <QLabel>
 #include <QLoggingCategory>
 #include <QDockWidget>
@@ -19,6 +20,8 @@
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QtTest>
+
+#include <functional>
 
 using namespace cueba;
 using namespace cueba::ui;
@@ -47,6 +50,17 @@ struct SignalPeek : QObject {
         return (o->*(&SignalPeek::isSignalConnected))(signal);
     }
 };
+
+// Répond « Oui » à la prochaine boîte de question modale (confirmation de suppression).
+void acceptNextQuestion()
+{
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+}
+
+std::vector<CueId> rootCues(MainWindow& w) { return w.dispatcher().project().cueLists().front().children; }
 
 void setWaitDuration(MainWindow& w, CueId id, const QString& text)
 {
@@ -79,21 +93,34 @@ private slots:
 
     void everyMenuActionHasARealAction()
     {
-        // E2 : aucun élément de menu visible sans action branchée.
+        // E2 / I2 : aucun élément de menu visible sans action branchée, sous-menus et menu
+        // contextuel compris.
         MainWindow w;
         const QMetaMethod triggered = QMetaMethod::fromSignal(&QAction::triggered);
         int count = 0;
-        for (QAction* menuAction : w.menuBar()->actions()) {
-            QVERIFY(menuAction->menu());
-            QVERIFY2(!menuAction->menu()->actions().isEmpty(), qPrintable(menuAction->text()));
-            for (QAction* a : menuAction->menu()->actions()) {
+        std::function<void(QMenu*)> visit = [&](QMenu* menu) {
+            QVERIFY2(!menu->actions().isEmpty(), qPrintable(menu->title()));
+            for (QAction* a : menu->actions()) {
                 if (a->isSeparator())
                     continue;
+                if (a->menu()) {
+                    visit(a->menu());
+                    continue;
+                }
                 ++count;
                 QVERIFY2(SignalPeek::connected(a, triggered), qPrintable(a->text()));
             }
+        };
+        for (QAction* menuAction : w.menuBar()->actions()) {
+            QVERIFY(menuAction->menu());
+            visit(menuAction->menu());
         }
-        QCOMPARE(count, 26); // Fichier 5, Édition 3, Cue 8, Exécution 6, Mode 3, Affichage 1
+        // Fichier 5, Édition 8, Cue 11 + 7 couleurs, Exécution 6, Mode 3, Affichage 3
+        QCOMPARE(count, 43);
+        count = 0;
+        std::unique_ptr<QMenu> context(w.createContextMenu());
+        visit(context.get());
+        QCOMPARE(count, 20); // 5 presse-papiers/suppression, 3 groupes, 7 couleurs, activation, 2 groupes, 2 affichage
     }
 
     void createAndEditWithUndo()
@@ -161,7 +188,7 @@ private slots:
         setWaitDuration(w, wait, QStringLiteral("30"));
 
         // Dans le champ de saisie du nom : l'espace s'écrit, GO ne part pas ; Échap annule la saisie.
-        const QModelIndex nameIndex = w.cueModel()->indexOf(wait, CueTreeModel::Name);
+        const QModelIndex nameIndex = w.viewIndex(wait, CueTreeModel::Name);
         w.cueView()->setCurrentIndex(nameIndex);
         w.cueView()->edit(nameIndex);
         auto* editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
@@ -182,7 +209,7 @@ private slots:
         QCOMPARE(w.engine().state(wait), CueRunState::Running);
 
         // Échap dans un champ de saisie n'arrête rien ; dans la liste, il arrête tout.
-        w.cueView()->edit(w.cueModel()->indexOf(wait, CueTreeModel::Name));
+        w.cueView()->edit(w.viewIndex(wait, CueTreeModel::Name));
         editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
         QVERIFY(editor);
         QTest::keyClick(editor, Qt::Key_Escape);
@@ -216,7 +243,7 @@ private slots:
             w.engine().start(wait);
             w.engine().sync();
             QCOMPARE(w.engine().state(wait), CueRunState::Running);
-            w.cueView()->edit(w.cueModel()->indexOf(wait, CueTreeModel::Name));
+            w.cueView()->edit(w.viewIndex(wait, CueTreeModel::Name));
             auto* editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
             QVERIFY(editor);
             QTest::keyClicks(editor, QStringLiteral("texte")); // saisie réelle (setText ne la marque pas)
@@ -447,7 +474,13 @@ private slots:
         QTest::keyClick(w.cueView(), Qt::Key_BracketLeft, Qt::ControlModifier);
 
         // Menus : chaque action d'édition, même réactivée de force, est refusée par la logique.
-        const QStringList editing = {"actionNew", "actionOpen", "actionUndo", "actionRedo", "actionDelete",
+        w.selectCue(memo);
+        w.copySelection(); // copier reste permis en Spectacle (lecture seule)
+        QVERIFY(QApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(kFragmentMimeType)));
+        QCOMPARE(w.pasteClipboard().error().code, ErrorCode::LockedInShowMode);
+        const QStringList editing = {"actionCut", "actionPaste", "actionDuplicate", "actionGroup", "actionUngroup",
+                                     "actionRenumber", "actionColor_red", "actionColor_none",
+                                     "actionNew", "actionOpen", "actionUndo", "actionRedo", "actionDelete",
                                      "actionToggleEnabled", "actionIndent", "actionOutdent", "actionSetShowPassword",
                                      "actionNew_memo", "actionNew_wait", "actionNew_group", "actionNew_start",
                                      "actionNew_stop"};
@@ -510,7 +543,7 @@ private slots:
         auto* banner = w.findChild<QLabel*>(QStringLiteral("showModeBanner"));
         QVERIFY(banner && !banner->isVisible());
 
-        w.cueView()->edit(w.cueModel()->indexOf(memo, CueTreeModel::Name));
+        w.cueView()->edit(w.viewIndex(memo, CueTreeModel::Name));
         QPointer<QLineEdit> editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
         QVERIFY(editor);
         QTest::keyClicks(editor, QStringLiteral("abandon")); // QTest ne simule que l'ASCII
@@ -581,7 +614,7 @@ private slots:
         action(w, "actionToggleEnabled")->trigger();
         w.selectCue(one);
         auto* next = w.findChild<QLabel*>(QStringLiteral("nextCueLabel"));
-        QVERIFY(next->text().endsWith(QStringLiteral("1")));
+        QTRY_VERIFY(next->text().endsWith(QStringLiteral("1")));
         action(w, "actionNext")->trigger();
         QCOMPARE(w.currentCue(), three);
         QVERIFY(!action(w, "actionNext")->isEnabled());
@@ -650,6 +683,126 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&again));
         QVERIFY(!again.findChild<QDockWidget*>(QStringLiteral("controlDock"))->isVisible());
         QVERIFY(!action(again, "actionToggleControlDock")->isChecked());
+    }
+
+    void listOperationsFromTheWindow()
+    {
+        // I4 : copier/coller, dupliquer, couper, regrouper/dissocier, renuméroter, couleur, activation.
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(w.createCue(cuetype::Memo).ok());
+        const std::vector<CueId> base = rootCues(w);
+        w.selectCues({base[0], base[1]});
+        w.copySelection();
+        w.selectCue(base[2]);
+        QVERIFY(w.pasteClipboard().ok());
+        QCOMPARE(rootCues(w).size(), size_t(5));
+        QCOMPARE(w.selectedCues().size(), size_t(2)); // les copies sont sélectionnées
+        QCOMPARE(w.dispatcher().project().findCue(rootCues(w)[3])->number.text(), QStringLiteral("4"));
+        action(w, "actionUndo")->trigger();
+        QCOMPARE(rootCues(w), base);
+
+        w.selectCue(base[0]);
+        QVERIFY(w.duplicateSelection().ok());
+        QCOMPARE(rootCues(w).size(), size_t(4));
+        action(w, "actionUndo")->trigger();
+
+        w.selectCues({base[0], base[2]});
+        QVERIFY(w.groupSelection().ok());
+        const CueId group = w.currentCue();
+        QCOMPARE(w.dispatcher().project().findCue(group)->children(), (std::vector<CueId>{base[0], base[2]}));
+        QVERIFY(action(w, "actionUngroup")->isEnabled());
+        QVERIFY(w.ungroupCurrent(ReferencePolicy::Keep).ok());
+        QCOMPARE(rootCues(w), (std::vector<CueId>{base[0], base[2], base[1]})); // enfants à la place du groupe
+        action(w, "actionUndo")->trigger();
+        action(w, "actionUndo")->trigger();
+        QCOMPARE(rootCues(w), base);
+
+        w.selectCues(base);
+        QVERIFY(w.renumberSelection(10, 10).ok());
+        QCOMPARE(w.dispatcher().project().findCue(base[2])->number.text(), QStringLiteral("30"));
+        action(w, "actionColor_blue")->trigger();
+        QVERIFY(w.dispatcher().project().findCue(base[1])->color == CueColor::Blue);
+        QVERIFY(!w.cueModel()->indexOf(base[1], CueTreeModel::Name).data(Qt::DecorationRole).isNull());
+        action(w, "actionToggleEnabled")->trigger(); // toutes activées → toutes désactivées
+        for (const CueId& id : base)
+            QVERIFY(!w.dispatcher().project().findCue(id)->enabled);
+        action(w, "actionUndo")->trigger(); // une seule étape d'annulation
+        for (const CueId& id : base)
+            QVERIFY(w.dispatcher().project().findCue(id)->enabled);
+
+        w.selectCue(base[1]);
+        acceptNextQuestion();
+        action(w, "actionCut")->trigger();
+        QCOMPARE(rootCues(w).size(), size_t(2));
+        w.selectCue(base[2]);
+        QVERIFY(w.pasteClipboard().ok());
+        QCOMPARE(w.dispatcher().project().findCue(rootCues(w)[2])->number.text(), QStringLiteral("20")); // numéro libre gardé
+    }
+
+    void filterSearchAndType()
+    {
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 1
+        QVERIFY(w.createCue(cuetype::Wait).ok());  // 2
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 3
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 4, dans le groupe ensuite
+        const std::vector<CueId> ids = rootCues(w);
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(ids[0], CueTreeModel::Name), QStringLiteral("Été indien")));
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(ids[3], CueTreeModel::Name), QStringLiteral("Entrée")));
+        setWaitDuration(w, ids[1], QStringLiteral("30"));
+        w.selectCue(ids[3]);
+        action(w, "actionIndent")->trigger(); // 4 dans le groupe 3
+
+        // Pas de normalisation des accents ; casse ignorée.
+        w.setFilter(QStringLiteral("ete"));
+        QVERIFY(!w.viewIndex(ids[0]).isValid());
+        w.setFilter(QStringLiteral("ÉTÉ"));
+        QVERIFY(w.viewIndex(ids[0]).isValid());
+        QVERIFY(!w.viewIndex(ids[1]).isValid());
+        // Le groupe qui contient une cue retenue reste affiché (et développé).
+        w.setFilter(QStringLiteral("entrée"));
+        QVERIFY(w.viewIndex(ids[2]).isValid());
+        QVERIFY(w.viewIndex(ids[3]).isValid());
+        QVERIFY(w.cueView()->isExpanded(w.viewIndex(ids[2])));
+        // Par numéro, et par type.
+        w.setFilter(QStringLiteral("2"));
+        QVERIFY(w.viewIndex(ids[1]).isValid() && !w.viewIndex(ids[0]).isValid());
+        w.setFilter({}, cuetype::Memo);
+        QVERIFY(w.viewIndex(ids[0]).isValid() && !w.viewIndex(ids[1]).isValid());
+
+        // GO suit l'ordre réel du projet : la cue 2, masquée, part au GO suivant.
+        w.selectCue(ids[0]);
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().status().playhead, ids[1]);
+        QTRY_VERIFY(w.findChild<QLabel*>(QStringLiteral("nextCueLabel"))->text().endsWith(QStringLiteral("2")));
+        QVERIFY(action(w, "actionGo")->isEnabled());
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(w.engine().state(ids[1]), CueRunState::Running);
+
+        w.setFilter({});
+        QVERIFY(w.viewIndex(ids[1]).isValid());
+        w.engine().stopAll();
+    }
+
+    void filterCostWith5000Cues()
+    {
+        // M2 : filtre à 5 000 cues (le seuil de 50 ms vaut pour la version Release, voir TESTING.md).
+        MainWindow w;
+        QVERIFY(w.dispatcher().replaceProject(test::makeLargeProject(w.dispatcher().project().typesPtr())).ok());
+        std::vector<qint64> us;
+        for (int i = 0; i < 10; ++i) {
+            QElapsedTimer t;
+            t.start();
+            w.setFilter(i % 2 ? QStringLiteral("réglage") : QStringLiteral("12.3"));
+            us.push_back(t.nsecsElapsed() / 1000);
+        }
+        std::sort(us.begin(), us.end());
+        qInfo("Filtre sur 5 000 cues : médiane %lld µs, max %lld µs", static_cast<long long>(us[us.size() / 2]),
+              static_cast<long long>(us.back()));
+        QVERIFY2(us[us.size() / 2] < 500000, "plus de 500 ms par filtrage");
     }
 
     // Mesure : modification d'une cue dans un projet de 5 000 cues, jusqu'à la liste reconstruite

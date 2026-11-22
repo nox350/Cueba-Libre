@@ -43,10 +43,12 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Interface | Fenêtre minimale de phase 1 : liste en arbre, création des 5 types, modification directe (numéro, nom, pré/post-attente, durée, mode et boucles de groupe, cibles par numéro), activer/désactiver, mettre dans un groupe / sortir, supprimer avec choix pour les cibles (une cue en cours est arrêtée après confirmation) | 1 | implémenté et testé (`tst_mainwindow`) ; **incomplet** : une seule fenêtre, pas de gestion des listes (affichées, non modifiables), pas de notes ni de couleur dans l'interface |
 | Interface | Thème sombre original, icônes de types dessinées par le programme, panneau « Commandes générales » (GO, STOP, Tout arrêter, PANIC, Précédente, Suivante, prochaine cue, cues en cours, dernière erreur), menu Affichage, disposition restaurée | 2 | implémenté et testé (`tst_mainwindow`) ; rendu vérifié par capture hors écran ; procédure P2-2 à exécuter |
 | Interface | États visibles : prochaine (marque), en cours, pré-attente, post-attente, terminée, arrêtée, échec (avec message) | 2 | implémenté et testé (`tst_mainwindow`) |
-| Interface | Liste des cues complète, inspecteur | 2 | non commencé |
+| Interface | Liste complète : menu contextuel, regrouper/dissocier, renuméroter (départ, pas), couleurs (pastille et teinte), activer/désactiver la sélection, développer/réduire tout, recherche (numéro, nom, notes ; sans normalisation des accents) et filtre par type | 2 | implémenté et testé (`tst_mainwindow`) ; avec un filtre, GO suit l'ordre réel du projet (prochaine cue masquée affichée dans « Prochaine ») ; procédure P2-3 à exécuter |
+| Interface | Inspecteur | 2 | non commencé (étape 8) |
 | Commandes | Opérations de liste : coller (nouveaux UUID, cibles remappées), dupliquer, regrouper, dissocier, déplacer plusieurs cues, renuméroter, couleur et activation sur plusieurs cues ; fragment JSON `application/x-cueba-libre-cues+json` | 2 | commandes implémentées et testées (`tst_listcommands`) ; **interface : étapes 7 et 9** |
-| Interface | Copier-coller, glisser-déposer (interne et fichiers) | 2 | non commencé |
-| Interface | Renumérotation automatique | 2 | non commencé |
+| Interface | Copier, couper, coller, dupliquer (presse-papiers, entre projets) | 2 | implémenté et testé (`tst_mainwindow`, `tst_listcommands`) |
+| Interface | Glisser-déposer (interne et fichiers) | 2 | non commencé (étape 9) |
+| Interface | Numérotation automatique des nouvelles cues (pas réglable dans les préférences) et renumérotation d'une sélection | 2 | implémenté et testé (`tst_listcommands`, `tst_mainwindow`) |
 | Interface | Raccourcis clavier | 2 | non commencé |
 | Audio | Détection des périphériques, sorties multiples | 3 | non commencé |
 | Audio | Décodage (FFmpeg LGPL) | 3 | non commencé |

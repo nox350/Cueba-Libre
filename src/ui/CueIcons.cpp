@@ -84,6 +84,55 @@ QIcon cueTypeIcon(const CueTypeId& type)
     return *it;
 }
 
+QColor cueColorValue(CueColor color)
+{
+    switch (color) {
+    case CueColor::None: return {};
+    case CueColor::Red: return QColor(0xe5484d);
+    case CueColor::Orange: return QColor(0xf08c2e);
+    case CueColor::Yellow: return QColor(0xe8c547);
+    case CueColor::Green: return QColor(0x46a758);
+    case CueColor::Blue: return QColor(0x3e8ed0);
+    case CueColor::Purple: return QColor(0x9b6bd6);
+    }
+    return {};
+}
+
+QString cueColorName(CueColor color)
+{
+    switch (color) {
+    case CueColor::None: return QStringLiteral("Aucune");
+    case CueColor::Red: return QStringLiteral("Rouge");
+    case CueColor::Orange: return QStringLiteral("Orange");
+    case CueColor::Yellow: return QStringLiteral("Jaune");
+    case CueColor::Green: return QStringLiteral("Vert");
+    case CueColor::Blue: return QStringLiteral("Bleu");
+    case CueColor::Purple: return QStringLiteral("Violet");
+    }
+    return {};
+}
+
+QIcon colorChip(CueColor color)
+{
+    static QHash<int, QIcon> cache;
+    const int key = static_cast<int>(color);
+    if (!cache.contains(key)) {
+        const QColor c = cueColorValue(color);
+        cache.insert(key, draw([c](QPainter& p) {
+            if (c.isValid()) {
+                p.setBrush(c);
+                p.setPen(Qt::NoPen);
+                p.drawEllipse(QRectF(3, 3, 10, 10));
+            } else {
+                p.setPen(pen(theme::kMuted, 1.2));
+                p.drawEllipse(QRectF(3.5, 3.5, 9, 9));
+                p.drawLine(QPointF(5, 11), QPointF(11, 5));
+            }
+        }));
+    }
+    return cache.value(key);
+}
+
 QIcon playheadIcon()
 {
     static const QIcon icon = draw([](QPainter& p) {
