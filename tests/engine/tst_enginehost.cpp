@@ -1,0 +1,118 @@
+#include "engine/EngineHost.h"
+#include "support/ModelHelpers.h"
+
+#include <QElapsedTimer>
+#include <QSignalSpy>
+#include <QtTest>
+
+using namespace cueba;
+using namespace cueba::test;
+using namespace std::chrono_literals;
+
+namespace {
+
+struct HostBench {
+    std::shared_ptr<CueTypeRegistry> types = createBuiltinCueTypeRegistry();
+    ProjectBuilder builder{ProjectId::generate(), QStringLiteral("Hôte"), types};
+    CueListId list = CueListId::generate();
+    EngineHost host{createBuiltinExecutorRegistry()};
+    std::vector<EngineEvent> events;
+    QObject guard;
+
+    HostBench()
+    {
+        if (!builder.addCueList(list, QStringLiteral("L")).ok())
+            qFatal("liste");
+        QObject::connect(&host, &EngineHost::eventOccurred, &guard, [this](const EngineEvent& e) { events.push_back(e); });
+    }
+    CueId wait(const QString& number, Duration d, const ContainerRef& parent)
+    {
+        Cue c = makeCue(*types, cuetype::Wait, number);
+        c.paramsAs<WaitParams>()->duration = d;
+        return addCue(builder, std::move(c), parent);
+    }
+    void publish() { host.setProject(std::make_shared<const Project>(builder.project())); }
+    int count(EngineEvent::Type t, CueId cue) const
+    {
+        return static_cast<int>(std::count_if(events.begin(), events.end(),
+                                              [&](const EngineEvent& e) { return e.type == t && e.cue == cue; }));
+    }
+};
+
+} // namespace
+
+class TstEngineHost : public QObject {
+    Q_OBJECT
+private slots:
+    void goRunsInEngineThreadAndAdvances()
+    {
+        HostBench b;
+        const CueId w1 = b.wait("1", 60ms, ContainerRef::list(b.list));
+        const CueId w2 = b.wait("2", 10ms, ContainerRef::list(b.list));
+        b.publish();
+        b.host.setPlayhead(w1);
+        QElapsedTimer timer;
+        qint64 elapsed = -1; // mesuré à la réception du signal, pas au sondage de QTRY
+        QObject::connect(&b.host, &EngineHost::eventOccurred, &b.guard, [&](const EngineEvent& e) {
+            if (e.type == EngineEvent::Type::Finished && e.cue == w1)
+                elapsed = timer.nsecsElapsed() / 1000;
+        });
+        timer.start();
+        b.host.go();
+        b.host.sync();
+        QCOMPARE(b.host.state(w1), CueRunState::Running);
+        QCOMPARE(b.host.status().playhead, w2);
+        QVERIFY(b.host.hasActiveCues());
+        QTRY_COMPARE_WITH_TIMEOUT(b.count(EngineEvent::Type::Finished, w1), 1, 2000);
+        qInfo("Attente de 60 ms terminée et reçue par le thread de l'interface après %lld µs",
+              static_cast<long long>(elapsed));
+        QVERIFY(elapsed >= 60000);
+        QVERIFY2(elapsed < 60000 + 20000, "réveil du moteur ou livraison beaucoup trop tardifs");
+        QTRY_VERIFY(!b.host.hasActiveCues());
+    }
+
+    void goWithoutPlayheadReportsFailure()
+    {
+        HostBench b;
+        b.publish();
+        QSignalSpy failed(&b.host, &EngineHost::operationFailed);
+        b.host.go();
+        b.host.sync();
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(failed.at(0).at(0).toString().contains(QStringLiteral("tête de lecture")));
+    }
+
+    void stopAndStopAll()
+    {
+        HostBench b;
+        const CueId w1 = b.wait("1", 10s, ContainerRef::list(b.list));
+        const CueId w2 = b.wait("2", 10s, ContainerRef::list(b.list));
+        b.publish();
+        b.host.start(w1);
+        b.host.start(w2);
+        b.host.sync();
+        QCOMPARE(b.host.status().active.size(), size_t(2));
+        b.host.stop(w1);
+        b.host.sync();
+        QCOMPARE(b.host.state(w1), CueRunState::Idle);
+        QCOMPARE(b.host.state(w2), CueRunState::Running);
+        b.host.stopAll();
+        b.host.sync();
+        QVERIFY(!b.host.hasActiveCues());
+        QCOMPARE(b.count(EngineEvent::Type::Stopped, w2), 1);
+    }
+
+    void destructionWithRunningCuesIsClean()
+    {
+        auto b = std::make_unique<HostBench>();
+        const CueId w = b->wait("1", 10s, ContainerRef::list(b->list));
+        b->publish();
+        b->host.start(w);
+        b->host.sync();
+        QCOMPARE(b->host.state(w), CueRunState::Running);
+        b.reset(); // arrête les cues et le thread, sans attente de 10 s ni accès invalide
+    }
+};
+
+QTEST_GUILESS_MAIN(TstEngineHost)
+#include "tst_enginehost.moc"

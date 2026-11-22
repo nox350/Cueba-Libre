@@ -1,7 +1,9 @@
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
+#include "support/LargeProject.h"
 #include "support/ModelHelpers.h"
 
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -409,6 +411,30 @@ private slots:
         QVERIFY(!edit::groupLoop(p, f.g1, LoopConfig{-1}).ok());
         QVERIFY(!edit::targets(p, f.m2, {f.g1}).ok());            // un Mémo n'a pas de cible
         QVERIFY(!edit::targets(p, f.s3, {CueId::generate()}).ok());
+    }
+
+    // Mesure (risque signalé à l'étape 6) : coût de la copie immuable du projet transmise au
+    // moteur après chaque modification, sur 5 000 cues. Seuil large : il détecte une régression
+    // grossière, pas une performance fine (les chiffres sont affichés et reportés dans TESTING.md).
+    void snapshotCostWith5000Cues()
+    {
+        auto types = createBuiltinCueTypeRegistry();
+        CommandDispatcher d(makeLargeProject(types));
+        QCOMPARE(d.project().cueCount(), size_t(5000));
+        const CueId target = d.project().cueLists().front().children.front();
+        std::vector<qint64> us;
+        for (int i = 0; i < 30; ++i) {
+            QVERIFY(d.execute(must(edit::name(d.project(), target, QStringLiteral("Nom %1").arg(i)))).ok());
+            QElapsedTimer t;
+            t.start();
+            const auto snap = d.snapshot();
+            us.push_back(t.nsecsElapsed() / 1000);
+            QCOMPARE(snap->cueCount(), size_t(5000));
+        }
+        std::sort(us.begin(), us.end());
+        qInfo("Copie du projet (5 000 cues) : médiane %lld µs, max %lld µs sur 30 essais",
+              static_cast<long long>(us[us.size() / 2]), static_cast<long long>(us.back()));
+        QVERIFY2(us[us.size() / 2] < 200000, "copie de plus de 200 ms");
     }
 };
 

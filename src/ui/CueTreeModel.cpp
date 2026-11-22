@@ -1,0 +1,372 @@
+#include "CueTreeModel.h"
+
+#include "TimeText.h"
+#include "commands/CueCommands.h"
+#include "model/BuiltinCueTypes.h"
+
+#include <QBrush>
+#include <QColor>
+#include <QComboBox>
+#include <QRegularExpression>
+
+namespace cueba::ui {
+
+QString groupModeText(GroupMode mode)
+{
+    return mode == GroupMode::Parallel ? QStringLiteral("Parallèle") : QStringLiteral("Séquentiel");
+}
+
+CueTreeModel::CueTreeModel(CommandDispatcher& dispatcher, QObject* parent)
+    : QAbstractItemModel(parent), m_dispatcher(dispatcher)
+{
+    connect(&m_dispatcher, &CommandDispatcher::projectChanged, this, &CueTreeModel::rebuild);
+    rebuild();
+}
+
+void CueTreeModel::rebuild()
+{
+    beginResetModel();
+    m_project = m_dispatcher.snapshot();
+    m_nodes.clear();
+    m_byCue.clear();
+    m_root.children.clear();
+    m_issues.clear();
+    for (ValidationIssue& issue : validateProject(*m_project))
+        m_issues[issue.cue].push_back(std::move(issue));
+
+    auto addNode = [this](Node* parent, const CueList* list, const Cue* cue) {
+        auto node = std::make_unique<Node>();
+        node->list = list;
+        node->cue = cue;
+        node->parent = parent;
+        node->row = static_cast<int>(parent->children.size());
+        parent->children.push_back(node.get());
+        if (cue)
+            m_byCue.emplace(cue->id(), node.get());
+        m_nodes.push_back(std::move(node));
+        return parent->children.back();
+    };
+    // Parcours itératif (profondeur d'imbrication non bornée).
+    for (const CueList& list : m_project->cueLists()) {
+        Node* listNode = addNode(&m_root, &list, nullptr);
+        std::vector<std::pair<Node*, const std::vector<CueId>*>> stack{{listNode, &list.children}};
+        while (!stack.empty()) {
+            auto [parent, ids] = stack.back();
+            stack.pop_back();
+            for (const CueId& id : *ids) {
+                const Cue* cue = m_project->findCue(id);
+                if (!cue)
+                    continue;
+                Node* node = addNode(parent, &list, cue);
+                if (!cue->children().empty())
+                    stack.emplace_back(node, &cue->children());
+            }
+        }
+    }
+    endResetModel();
+}
+
+CueTreeModel::Node* CueTreeModel::nodeAt(const QModelIndex& index) const
+{
+    return index.isValid() ? static_cast<Node*>(index.internalPointer()) : const_cast<Node*>(&m_root);
+}
+
+CueId CueTreeModel::cueAt(const QModelIndex& index) const
+{
+    const Node* n = index.isValid() ? nodeAt(index) : nullptr;
+    return n && n->cue ? n->cue->id() : CueId();
+}
+
+CueListId CueTreeModel::listAt(const QModelIndex& index) const
+{
+    const Node* n = index.isValid() ? nodeAt(index) : nullptr;
+    return n && n->list ? n->list->id : CueListId();
+}
+
+QModelIndex CueTreeModel::indexOf(CueId cue, int column) const
+{
+    const auto it = m_byCue.find(cue);
+    return it == m_byCue.end() ? QModelIndex() : createIndex(it->second->row, column, it->second);
+}
+
+void CueTreeModel::setEngineStatus(const EngineStatus& status)
+{
+    std::vector<CueId> changed;
+    for (const auto& [cue, state] : status.active) {
+        const auto old = m_status.active.find(cue);
+        if (old == m_status.active.end() || old->second != state)
+            changed.push_back(cue);
+    }
+    for (const auto& [cue, state] : m_status.active)
+        if (!status.active.count(cue))
+            changed.push_back(cue);
+    m_status = status;
+    for (const CueId& cue : changed) {
+        const QModelIndex first = indexOf(cue, 0);
+        if (first.isValid())
+            emit dataChanged(first, indexOf(cue, ColumnCount - 1));
+    }
+}
+
+QModelIndex CueTreeModel::index(int row, int column, const QModelIndex& parent) const
+{
+    const Node* p = nodeAt(parent);
+    if (row < 0 || column < 0 || column >= ColumnCount || row >= static_cast<int>(p->children.size()))
+        return {};
+    return createIndex(row, column, p->children[static_cast<size_t>(row)]);
+}
+
+QModelIndex CueTreeModel::parent(const QModelIndex& child) const
+{
+    if (!child.isValid())
+        return {};
+    Node* p = nodeAt(child)->parent;
+    return p == &m_root || !p ? QModelIndex() : createIndex(p->row, 0, p);
+}
+
+int CueTreeModel::rowCount(const QModelIndex& parent) const
+{
+    if (parent.isValid() && parent.column() != 0)
+        return 0;
+    return static_cast<int>(nodeAt(parent)->children.size());
+}
+
+int CueTreeModel::columnCount(const QModelIndex&) const { return ColumnCount; }
+
+QVariant CueTreeModel::headerData(int section, Qt::Orientation orientation, int role) const
+{
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+        return {};
+    switch (section) {
+    case Number: return QStringLiteral("Numéro");
+    case Name: return QStringLiteral("Nom");
+    case Type: return QStringLiteral("Type");
+    case PreWait: return QStringLiteral("Pré-attente");
+    case Action: return QStringLiteral("Action");
+    case Loops: return QStringLiteral("Boucles");
+    case PostWait: return QStringLiteral("Post-attente");
+    case State: return QStringLiteral("État");
+    }
+    return {};
+}
+
+QString CueTreeModel::actionText(const Cue& cue) const
+{
+    if (const auto* w = cue.paramsAs<WaitParams>())
+        return formatDuration(w->duration);
+    if (const auto* g = cue.paramsAs<GroupParams>())
+        return groupModeText(g->mode);
+    const ICueType* type = m_project->types().find(cue.type());
+    if (type && type->usesTargets()) {
+        QStringList names;
+        for (const CueId& t : cue.targets) {
+            const Cue* target = m_project->findCue(t);
+            names << (target ? (target->number.isEmpty() ? cueLabel(*target) : target->number.text())
+                             : QStringLiteral("(introuvable)"));
+        }
+        return names.join(QStringLiteral(", "));
+    }
+    return {};
+}
+
+QString CueTreeModel::stateText(const Cue& cue) const
+{
+    const auto it = m_status.active.find(cue.id());
+    if (it != m_status.active.end())
+        return it->second == CueRunState::PreWait ? QStringLiteral("Pré-attente") : QStringLiteral("En cours");
+    if (!cue.enabled)
+        return QStringLiteral("Désactivée");
+    if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end())
+        return hasErrors(issues->second) ? QStringLiteral("Invalide") : QStringLiteral("Attention");
+    return {};
+}
+
+QVariant CueTreeModel::data(const QModelIndex& index, int role) const
+{
+    if (!index.isValid())
+        return {};
+    const Node* node = nodeAt(index);
+    if (!node->cue) { // ligne de liste
+        if ((role == Qt::DisplayRole) && index.column() == Name)
+            return node->list->name;
+        return {};
+    }
+    const Cue& cue = *node->cue;
+    const auto* group = cue.paramsAs<GroupParams>();
+
+    if (role == Qt::DisplayRole || role == Qt::EditRole) {
+        switch (index.column()) {
+        case Number: return cue.number.text();
+        case Name: return cue.name;
+        case Type: {
+            const ICueType* type = m_project->types().find(cue.type());
+            return type ? type->displayName() : QStringLiteral("Inconnu (%1)").arg(cue.type());
+        }
+        case PreWait: return formatDuration(cue.preWait);
+        case Action: return actionText(cue);
+        case Loops:
+            if (!group)
+                return {};
+            return group->loop.isInfinite() ? QStringLiteral("∞") : QString::number(group->loop.count);
+        case PostWait: return formatDuration(cue.postWait);
+        case State: return stateText(cue);
+        }
+    }
+    if (role == Qt::ToolTipRole) {
+        const auto issues = m_issues.find(cue.id());
+        if (issues == m_issues.end())
+            return {};
+        QStringList lines;
+        for (const ValidationIssue& issue : issues->second)
+            lines << issue.message;
+        return lines.join(QLatin1Char('\n'));
+    }
+    if (role == Qt::ForegroundRole) {
+        if (!cue.enabled)
+            return QBrush(QColor(128, 128, 128));
+        if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end() && hasErrors(issues->second))
+            return QBrush(QColor(200, 40, 40));
+    }
+    if (role == Qt::BackgroundRole) {
+        const auto it = m_status.active.find(cue.id());
+        if (it != m_status.active.end())
+            return QBrush(it->second == CueRunState::Running ? QColor(46, 160, 67, 70) : QColor(230, 160, 20, 70));
+    }
+    return {};
+}
+
+Qt::ItemFlags CueTreeModel::flags(const QModelIndex& index) const
+{
+    if (!index.isValid())
+        return Qt::NoItemFlags;
+    Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
+    const Node* node = nodeAt(index);
+    if (!node->cue)
+        return f;
+    const Cue& cue = *node->cue;
+    const ICueType* type = m_project->types().find(cue.type());
+    bool editable = false;
+    switch (index.column()) {
+    case Number:
+    case Name:
+    case PreWait:
+    case PostWait: editable = type != nullptr; break;
+    case Action: editable = cue.paramsAs<WaitParams>() || cue.paramsAs<GroupParams>() || (type && type->usesTargets()); break;
+    case Loops: editable = cue.paramsAs<GroupParams>() != nullptr; break;
+    default: break;
+    }
+    return editable ? f | Qt::ItemIsEditable : f;
+}
+
+Result<std::unique_ptr<ICommand>> CueTreeModel::editCommand(const Cue& cue, int column, const QVariant& value) const
+{
+    const Project& p = m_dispatcher.project();
+    const QString text = value.toString();
+    switch (column) {
+    case Number: return edit::number(p, cue.id(), text);
+    case Name: return edit::name(p, cue.id(), text);
+    case PreWait:
+    case PostWait: {
+        auto d = parseDuration(text);
+        if (!d.ok())
+            return d.error();
+        return column == PreWait ? edit::preWait(p, cue.id(), d.value()) : edit::postWait(p, cue.id(), d.value());
+    }
+    case Loops: {
+        const QString t = text.trimmed();
+        bool ok = false;
+        const int n = t == QStringLiteral("∞") ? 0 : t.toInt(&ok);
+        if (t != QStringLiteral("∞") && (!ok || n < 0))
+            return Error{ErrorCode::InvalidArgument,
+                         QStringLiteral("Boucles « %1 » invalide : un nombre entier, ou 0 (ou ∞) pour l'infini.").arg(t)};
+        return edit::groupLoop(p, cue.id(), LoopConfig{n});
+    }
+    case Action: {
+        if (cue.paramsAs<WaitParams>()) {
+            auto d = parseDuration(text);
+            if (!d.ok())
+                return d.error();
+            return edit::waitDuration(p, cue.id(), d.value());
+        }
+        if (cue.paramsAs<GroupParams>()) {
+            const QString t = text.trimmed();
+            if (t.compare(groupModeText(GroupMode::Sequential), Qt::CaseInsensitive) == 0)
+                return edit::groupMode(p, cue.id(), GroupMode::Sequential);
+            if (t.compare(groupModeText(GroupMode::Parallel), Qt::CaseInsensitive) == 0)
+                return edit::groupMode(p, cue.id(), GroupMode::Parallel);
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("Mode de groupe « %1 » inconnu.").arg(t)};
+        }
+        // Cibles : numéros de cues séparés par des virgules, points-virgules ou espaces.
+        std::vector<CueId> targets;
+        static const QRegularExpression sep(QStringLiteral("[,;\\s]+"));
+        for (const QString& part : text.split(sep, Qt::SkipEmptyParts)) {
+            auto number = CueNumber::parse(part);
+            if (!number.ok())
+                return number.error();
+            const Cue* target = p.findByNumber(number.value());
+            if (!target)
+                return Error{ErrorCode::NotFound, QStringLiteral("Aucune cue ne porte le numéro « %1 ».").arg(part)};
+            targets.push_back(target->id());
+        }
+        return edit::targets(p, cue.id(), std::move(targets));
+    }
+    default: break;
+    }
+    return Error{ErrorCode::InvalidArgument, QStringLiteral("Cette colonne n'est pas modifiable.")};
+}
+
+bool CueTreeModel::setData(const QModelIndex& index, const QVariant& value, int role)
+{
+    if (role != Qt::EditRole || !(flags(index) & Qt::ItemIsEditable))
+        return false;
+    const Cue* cue = m_dispatcher.project().findCue(cueAt(index));
+    if (!cue)
+        return false;
+    if (data(index, Qt::EditRole).toString() == value.toString())
+        return true; // aucune modification : pas d'étape d'annulation vide
+    auto command = editCommand(*cue, index.column(), value);
+    if (!command.ok()) {
+        emit editFailed(command.error().message);
+        return false;
+    }
+    if (auto r = m_dispatcher.execute(std::move(command).value()); !r.ok()) {
+        emit editFailed(r.error().message);
+        return false;
+    }
+    return true;
+}
+
+QWidget* CueItemDelegate::createEditor(QWidget* parent, const QStyleOptionViewItem& option,
+                                       const QModelIndex& index) const
+{
+    const auto* model = qobject_cast<const CueTreeModel*>(index.model());
+    if (model && index.column() == CueTreeModel::Action) {
+        const Cue* cue = model->project().findCue(model->cueAt(index));
+        if (cue && cue->paramsAs<GroupParams>()) {
+            auto* combo = new QComboBox(parent);
+            combo->addItems({groupModeText(GroupMode::Sequential), groupModeText(GroupMode::Parallel)});
+            return combo;
+        }
+    }
+    return QStyledItemDelegate::createEditor(parent, option, index);
+}
+
+void CueItemDelegate::setEditorData(QWidget* editor, const QModelIndex& index) const
+{
+    if (auto* combo = qobject_cast<QComboBox*>(editor)) {
+        combo->setCurrentText(index.data(Qt::EditRole).toString());
+        return;
+    }
+    QStyledItemDelegate::setEditorData(editor, index);
+}
+
+void CueItemDelegate::setModelData(QWidget* editor, QAbstractItemModel* model, const QModelIndex& index) const
+{
+    if (auto* combo = qobject_cast<QComboBox*>(editor)) {
+        model->setData(index, combo->currentText(), Qt::EditRole);
+        return;
+    }
+    QStyledItemDelegate::setModelData(editor, model, index);
+}
+
+} // namespace cueba::ui

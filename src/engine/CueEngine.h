@@ -12,6 +12,8 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace cueba {
 
@@ -66,6 +68,8 @@ public:
     std::optional<ClockTime> nextWakeup() const { return m_scheduler.nextDue(); }
     CueRunState state(CueId cue) const;
     size_t activeCount() const { return m_byCue.size(); }
+    // État de chaque cue active (pré-attente ou en cours).
+    std::vector<std::pair<CueId, CueRunState>> activeStates() const;
 
     static constexpr int kMaxTriggerDepth = 64;
     static constexpr size_t kMaxTasksPerTick = 100000;

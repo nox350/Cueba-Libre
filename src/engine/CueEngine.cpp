@@ -83,6 +83,15 @@ CueRunState CueEngine::state(CueId cue) const
     return it == m_byCue.end() ? CueRunState::Idle : find(it->second)->state;
 }
 
+std::vector<std::pair<CueId, CueRunState>> CueEngine::activeStates() const
+{
+    std::vector<std::pair<CueId, CueRunState>> out;
+    out.reserve(m_byCue.size());
+    for (const auto& [cue, run] : m_byCue)
+        out.emplace_back(cue, find(run)->state);
+    return out;
+}
+
 void CueEngine::emitEvent(EngineEvent::Type type, CueId cue, const QString& message)
 {
     if (m_handler)

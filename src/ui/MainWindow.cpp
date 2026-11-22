@@ -1,12 +1,626 @@
 #include "MainWindow.h"
 
+#include "CueTreeModel.h"
+#include "log/Log.h"
+#include "model/BuiltinCueTypes.h"
+#include "model/ModelMutator.h"
+#include "model/Validation.h"
+#include "project/ProjectFormat.h"
+
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QKeySequenceEdit>
+#include <QLineEdit>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QStatusBar>
+#include <QTextEdit>
+#include <QTreeView>
+
 namespace cueba::ui {
 
-MainWindow::MainWindow(QWidget* parent)
-    : QMainWindow(parent)
+namespace {
+
+const QString kUntitled = QStringLiteral("Sans titre");
+const QString kFileFilter = QStringLiteral("Projets Cueba - Libre (*.cueba);;Tous les fichiers (*)");
+
+} // namespace
+
+bool isTextInput(const QWidget* widget)
 {
-    setWindowTitle(QStringLiteral("Cueba - Libre"));
+    for (const QWidget* w = widget; w; w = w->isWindow() ? nullptr : w->parentWidget()) {
+        if (qobject_cast<const QLineEdit*>(w) || qobject_cast<const QTextEdit*>(w)
+            || qobject_cast<const QPlainTextEdit*>(w) || qobject_cast<const QAbstractSpinBox*>(w)
+            || qobject_cast<const QComboBox*>(w) || qobject_cast<const QKeySequenceEdit*>(w))
+            return true;
+    }
+    return false;
+}
+
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent),
+      m_types(createBuiltinCueTypeRegistry()),
+      m_dispatcher(std::make_unique<CommandDispatcher>(ProjectBuilder::createEmpty(kUntitled, m_types)))
+{
     resize(1280, 800);
+
+    m_engine = new EngineHost(createBuiltinExecutorRegistry(), this);
+    m_engine->setProject(m_dispatcher->snapshot());
+
+    m_model = new CueTreeModel(*m_dispatcher, this);
+    m_view = new QTreeView(this);
+    m_view->setObjectName(QStringLiteral("cueList"));
+    m_view->setModel(m_model);
+    m_view->setItemDelegate(new CueItemDelegate(m_view));
+    m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_view->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_view->setUniformRowHeights(true);
+    m_view->setAlternatingRowColors(true);
+    m_view->header()->setStretchLastSection(false);
+    m_view->header()->setSectionResizeMode(CueTreeModel::Name, QHeaderView::Stretch);
+    m_view->setColumnWidth(CueTreeModel::Number, 160);
+    m_view->expandAll();
+    setCentralWidget(m_view);
+
+    buildMenus();
+
+    connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
+        m_engine->setProject(m_dispatcher->snapshot());
+        updateTitle();
+        updateActions();
+    });
+    connect(m_dispatcher.get(), &CommandDispatcher::modifiedChanged, this, &MainWindow::updateTitle);
+    connect(m_dispatcher.get(), &CommandDispatcher::undoStackChanged, this, &MainWindow::updateActions);
+
+    connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, &MainWindow::onModelAboutToReset);
+    connect(m_model, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
+    connect(m_model, &CueTreeModel::editFailed, this, &MainWindow::showError);
+    connect(m_view, &QTreeView::collapsed, this, [this](const QModelIndex& i) { m_collapsed.insert(m_model->cueAt(i)); });
+    connect(m_view, &QTreeView::expanded, this, [this](const QModelIndex& i) { m_collapsed.erase(m_model->cueAt(i)); });
+    connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        m_engine->setPlayhead(currentCue());
+        updateActions();
+    });
+    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
+
+    connect(m_engine, &EngineHost::eventOccurred, this, &MainWindow::onEngineEvent);
+    connect(m_engine, &EngineHost::statusChanged, this, [this] {
+        m_model->setEngineStatus(m_engine->status());
+        updateActions();
+    });
+    connect(m_engine, &EngineHost::operationFailed, this, &MainWindow::showError);
+    connect(m_engine, &EngineHost::playheadAdvanced, this, [this](CueId playhead) {
+        if (playhead.isNull())
+            m_view->selectionModel()->clear();
+        else
+            selectCue(playhead);
+    });
+
+    qApp->installEventFilter(this);
+    updateTitle();
+    updateActions();
+}
+
+MainWindow::~MainWindow()
+{
+    qApp->removeEventFilter(this);
+    m_view->setModel(nullptr);
+    delete m_model;
+    delete m_engine; // arrête les cues et le thread moteur
+}
+
+QAction* MainWindow::addAction(QMenu* menu, const QString& name, const QString& text, const QKeySequence& shortcut,
+                               void (MainWindow::*slot)())
+{
+    QAction* action = menu->addAction(text);
+    action->setObjectName(name);
+    action->setShortcut(shortcut);
+    connect(action, &QAction::triggered, this, slot);
+    return action;
+}
+
+void MainWindow::buildMenus()
+{
+    QMenu* file = menuBar()->addMenu(QStringLiteral("&Fichier"));
+    addAction(file, QStringLiteral("actionNew"), QStringLiteral("&Nouveau"), QKeySequence::New, &MainWindow::actNew);
+    addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QKeySequence::Open, &MainWindow::actOpen);
+    m_save = file->addAction(QStringLiteral("&Enregistrer"));
+    m_save->setObjectName(QStringLiteral("actionSave"));
+    m_save->setShortcut(QKeySequence::Save);
+    connect(m_save, &QAction::triggered, this, [this] { actSave(); });
+    QAction* saveAs = file->addAction(QStringLiteral("Enregistrer &sous…"));
+    saveAs->setObjectName(QStringLiteral("actionSaveAs"));
+    saveAs->setShortcut(QKeySequence::SaveAs);
+    connect(saveAs, &QAction::triggered, this, [this] { actSaveAs(); });
+    file->addSeparator();
+    QAction* quit = file->addAction(QStringLiteral("&Quitter"));
+    quit->setObjectName(QStringLiteral("actionQuit"));
+    quit->setShortcut(QKeySequence::Quit);
+    connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu* editMenu = menuBar()->addMenu(QStringLiteral("É&dition"));
+    m_undo = addAction(editMenu, QStringLiteral("actionUndo"), QStringLiteral("&Annuler"), QKeySequence::Undo,
+                       &MainWindow::actUndo);
+    m_redo = addAction(editMenu, QStringLiteral("actionRedo"), QStringLiteral("&Rétablir"), QKeySequence::Redo,
+                       &MainWindow::actRedo);
+    editMenu->addSeparator();
+    m_delete = addAction(editMenu, QStringLiteral("actionDelete"), QStringLiteral("&Supprimer"), QKeySequence::Delete,
+                         &MainWindow::actDelete);
+
+    QMenu* cueMenu = menuBar()->addMenu(QStringLiteral("&Cue"));
+    const CueTypeId creatable[] = {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop};
+    int key = Qt::Key_1;
+    for (const CueTypeId& type : creatable) {
+        const ICueType* t = m_types->find(type);
+        QAction* a = cueMenu->addAction(QStringLiteral("Nouvelle cue %1").arg(t->displayName()));
+        a->setObjectName(QStringLiteral("actionNew_%1").arg(type));
+        a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key(key++)));
+        connect(a, &QAction::triggered, this, [this, type] {
+            if (auto r = createCue(type); !r.ok())
+                showError(r.error().message);
+        });
+    }
+    cueMenu->addSeparator();
+    m_toggleEnabled = addAction(cueMenu, QStringLiteral("actionToggleEnabled"), QStringLiteral("Désactiver la cue"),
+                                {}, &MainWindow::actToggleEnabled);
+    m_indent = addAction(cueMenu, QStringLiteral("actionIndent"), QStringLiteral("Mettre dans le groupe précédent"),
+                         QKeySequence(Qt::CTRL | Qt::Key_BracketRight), &MainWindow::actIndent);
+    m_outdent = addAction(cueMenu, QStringLiteral("actionOutdent"), QStringLiteral("Sortir du groupe"),
+                          QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), &MainWindow::actOutdent);
+
+    QMenu* run = menuBar()->addMenu(QStringLiteral("E&xécution"));
+    m_go = addAction(run, QStringLiteral("actionGo"), QStringLiteral("GO"), QKeySequence(Qt::Key_Space),
+                     &MainWindow::actGo);
+    m_stop = addAction(run, QStringLiteral("actionStop"), QStringLiteral("Arrêter la sélection"), {},
+                       &MainWindow::actStop);
+    m_stopAll = addAction(run, QStringLiteral("actionStopAll"), QStringLiteral("Tout arrêter"),
+                          QKeySequence(Qt::Key_Escape), &MainWindow::actStopAll);
+}
+
+// ---------------------------------------------------------------------------------------------
+// État de la fenêtre
+
+void MainWindow::updateTitle()
+{
+    const QString name = m_filePath.isEmpty() ? m_dispatcher->project().name() : QFileInfo(m_filePath).completeBaseName();
+    setWindowTitle(QStringLiteral("%1[*] — Cueba - Libre").arg(name.isEmpty() ? kUntitled : name));
+    setWindowModified(m_dispatcher->isModified());
+}
+
+CueId MainWindow::currentCue() const { return m_model->cueAt(m_view->selectionModel()->currentIndex()); }
+
+std::vector<CueId> MainWindow::selectedCues() const
+{
+    std::vector<CueId> ids;
+    for (const QModelIndex& index : m_view->selectionModel()->selectedRows())
+        if (const CueId id = m_model->cueAt(index); !id.isNull())
+            ids.push_back(id);
+    return ids;
+}
+
+void MainWindow::selectCue(CueId cue)
+{
+    const QModelIndex index = m_model->indexOf(cue);
+    if (!index.isValid())
+        return;
+    m_view->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    m_view->scrollTo(index);
+}
+
+void MainWindow::updateActions()
+{
+    const Project& p = m_dispatcher->project();
+    m_undo->setEnabled(m_dispatcher->canUndo());
+    m_undo->setText(m_dispatcher->canUndo() ? QStringLiteral("&Annuler « %1 »").arg(m_dispatcher->undoText())
+                                            : QStringLiteral("&Annuler"));
+    m_redo->setEnabled(m_dispatcher->canRedo());
+    m_redo->setText(m_dispatcher->canRedo() ? QStringLiteral("&Rétablir « %1 »").arg(m_dispatcher->redoText())
+                                            : QStringLiteral("&Rétablir"));
+
+    const std::vector<CueId> selection = selectedCues();
+    m_delete->setEnabled(!selection.empty());
+    bool anySelectedActive = false;
+    for (const CueId& id : selection)
+        anySelectedActive = anySelectedActive || m_engine->state(id) != CueRunState::Idle;
+    m_stop->setEnabled(anySelectedActive);
+    m_stopAll->setEnabled(m_engine->hasActiveCues());
+
+    const CueId current = currentCue();
+    const Cue* cue = p.findCue(current);
+    m_go->setEnabled(cue != nullptr);
+    m_toggleEnabled->setEnabled(cue != nullptr);
+    m_toggleEnabled->setText(cue && !cue->enabled ? QStringLiteral("Activer la cue") : QStringLiteral("Désactiver la cue"));
+
+    bool canIndent = false, canOutdent = false;
+    if (cue) {
+        const auto loc = p.locationOf(current);
+        const auto* siblings = p.childrenOf(loc->parent);
+        if (loc->index > 0) {
+            const CueId previous = (*siblings)[static_cast<size_t>(loc->index - 1)];
+            canIndent = p.canContainChildren(ContainerRef::group(previous));
+        }
+        canOutdent = !loc->parent.isList();
+    }
+    m_indent->setEnabled(canIndent);
+    m_outdent->setEnabled(canOutdent);
+}
+
+void MainWindow::showStatus(const QString& message) { statusBar()->showMessage(message, 10000); }
+
+void MainWindow::showError(const QString& message)
+{
+    qCWarning(lcUi).noquote() << message;
+    showStatus(message);
+}
+
+void MainWindow::onEngineEvent(const EngineEvent& event)
+{
+    if ((event.type == EngineEvent::Type::Error || event.type == EngineEvent::Type::Warning) && !event.message.isEmpty())
+        showStatus(event.message);
+}
+
+void MainWindow::onModelAboutToReset()
+{
+    if (m_keepCurrent.isNull())
+        m_keepCurrent = currentCue();
+    m_keepSelection = selectedCues();
+}
+
+void MainWindow::onModelReset()
+{
+    m_view->expandAll();
+    for (const CueId& id : m_collapsed)
+        if (const QModelIndex i = m_model->indexOf(id); i.isValid())
+            m_view->collapse(i);
+    QItemSelection selection;
+    for (const CueId& id : m_keepSelection)
+        if (const QModelIndex i = m_model->indexOf(id); i.isValid())
+            selection.select(i, m_model->indexOf(id, CueTreeModel::ColumnCount - 1));
+    m_view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    if (const QModelIndex i = m_model->indexOf(m_keepCurrent); i.isValid())
+        m_view->selectionModel()->setCurrentIndex(i, QItemSelectionModel::NoUpdate);
+    m_keepCurrent = {};
+    m_keepSelection.clear();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opérations
+
+void MainWindow::newProject()
+{
+    if (auto r = m_dispatcher->replaceProject(ProjectBuilder::createEmpty(kUntitled, m_types)); !r.ok()) {
+        showError(r.error().message);
+        return;
+    }
+    m_filePath.clear();
+    m_collapsed.clear();
+    m_dispatcher->markSaved();
+    updateTitle();
+}
+
+Result<void> MainWindow::openFile(const QString& path)
+{
+    auto loaded = loadProjectFile(path, m_types);
+    if (!loaded.ok())
+        return loaded.error();
+    if (auto r = m_dispatcher->replaceProject(std::move(loaded).value()); !r.ok())
+        return r;
+    m_filePath = path;
+    m_collapsed.clear();
+    m_dispatcher->markSaved();
+    updateTitle();
+    qCInfo(lcProject).noquote() << "Projet ouvert :" << path;
+    const auto issues = validateProject(m_dispatcher->project());
+    if (!issues.empty())
+        showStatus(QStringLiteral("Projet ouvert : %1 problème(s) détecté(s), voir la colonne État.").arg(issues.size()));
+    else
+        showStatus(QStringLiteral("Projet ouvert."));
+    return {};
+}
+
+Result<void> MainWindow::saveToFile(const QString& path)
+{
+    if (auto r = saveProjectFile(m_dispatcher->project(), path); !r.ok())
+        return r;
+    m_filePath = path;
+    m_dispatcher->markSaved();
+    updateTitle();
+    qCInfo(lcProject).noquote() << "Projet enregistré :" << path;
+    showStatus(QStringLiteral("Projet enregistré."));
+    return {};
+}
+
+Result<void> MainWindow::createCue(const CueTypeId& type)
+{
+    auto created = m_types->createCue(type);
+    if (!created.ok())
+        return created.error();
+    Cue cue = std::move(created).value();
+
+    // Numéro libre : le plus grand numéro entier du projet, plus un.
+    const Project& p = m_dispatcher->project();
+    qint64 highest = 0;
+    p.forEachCue([&](const Cue& c, int) {
+        bool ok = false;
+        const qint64 n = c.number.text().toLongLong(&ok);
+        if (ok)
+            highest = std::max(highest, n);
+    });
+    if (auto number = CueNumber::parse(QString::number(highest + 1)); number.ok())
+        cue.number = number.value();
+
+    // Après la cue courante, au même niveau ; sinon à la fin de la liste choisie (ou de la première).
+    ContainerRef parent = ContainerRef::list(p.cueLists().front().id);
+    int index = -1;
+    const QModelIndex current = m_view->selectionModel()->currentIndex();
+    if (const CueId c = m_model->cueAt(current); !c.isNull()) {
+        const auto loc = p.locationOf(c);
+        parent = loc->parent;
+        index = loc->index + 1;
+    } else if (const CueListId list = m_model->listAt(current); !list.isNull()) {
+        parent = ContainerRef::list(list);
+    }
+    const CueId id = cue.id();
+    if (auto r = m_dispatcher->execute(std::make_unique<CreateCueCommand>(std::move(cue), parent, index)); !r.ok())
+        return r;
+    selectCue(id);
+    return {};
+}
+
+Result<void> MainWindow::deleteCues(const std::vector<CueId>& ids, ReferencePolicy policy)
+{
+    const Project& p = m_dispatcher->project();
+    // Une cue dont un ancêtre est aussi supprimé part avec lui.
+    std::vector<CueId> roots;
+    for (const CueId& id : ids) {
+        bool covered = false;
+        for (const CueId& other : ids)
+            covered = covered || (other != id && p.isAncestorOrSelf(other, id));
+        if (!covered)
+            roots.push_back(id);
+    }
+    if (roots.empty())
+        return {};
+    return m_dispatcher->execute(std::make_unique<DeleteCuesCommand>(std::move(roots), policy));
+}
+
+bool MainWindow::confirmDiscardChanges()
+{
+    if (!m_dispatcher->isModified())
+        return true;
+    QMessageBox box(QMessageBox::Warning, QStringLiteral("Modifications non enregistrées"),
+                    QStringLiteral("Le projet a des modifications non enregistrées."), QMessageBox::NoButton, this);
+    QPushButton* save = box.addButton(QStringLiteral("Enregistrer"), QMessageBox::AcceptRole);
+    QPushButton* discard = box.addButton(QStringLiteral("Ne pas enregistrer"), QMessageBox::DestructiveRole);
+    box.addButton(QStringLiteral("Annuler"), QMessageBox::RejectRole);
+    box.setDefaultButton(save);
+    box.exec();
+    if (box.clickedButton() == save)
+        return actSave();
+    return box.clickedButton() == discard;
+}
+
+bool MainWindow::confirmStopRunningCues(const QString& action)
+{
+    m_engine->sync();
+    if (!m_engine->hasActiveCues())
+        return true;
+    QMessageBox box(QMessageBox::Warning, QStringLiteral("Cues en cours"),
+                    QStringLiteral("Des cues sont en cours. %1 les arrêtera.").arg(action), QMessageBox::NoButton, this);
+    QPushButton* stop = box.addButton(QStringLiteral("Arrêter les cues et continuer"), QMessageBox::DestructiveRole);
+    box.addButton(QStringLiteral("Annuler"), QMessageBox::RejectRole);
+    box.exec();
+    if (box.clickedButton() != stop)
+        return false;
+    m_engine->stopAll();
+    m_engine->sync();
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Actions des menus
+
+void MainWindow::actNew()
+{
+    if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Créer un nouveau projet")))
+        newProject();
+}
+
+void MainWindow::actOpen()
+{
+    if (!confirmDiscardChanges() || !confirmStopRunningCues(QStringLiteral("Ouvrir un projet")))
+        return;
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Ouvrir un projet"),
+                                                      QFileInfo(m_filePath).absolutePath(), kFileFilter);
+    if (path.isEmpty())
+        return;
+    if (auto r = openFile(path); !r.ok()) {
+        qCWarning(lcProject).noquote() << r.error().message;
+        QMessageBox::warning(this, QStringLiteral("Ouverture impossible"), r.error().message);
+    }
+}
+
+bool MainWindow::actSave()
+{
+    if (m_filePath.isEmpty())
+        return actSaveAs();
+    if (auto r = saveToFile(m_filePath); !r.ok()) {
+        qCWarning(lcProject).noquote() << r.error().message;
+        QMessageBox::warning(this, QStringLiteral("Enregistrement impossible"), r.error().message);
+        return false;
+    }
+    return true;
+}
+
+bool MainWindow::actSaveAs()
+{
+    const QString suggested = m_filePath.isEmpty() ? m_dispatcher->project().name() + QStringLiteral(".cueba") : m_filePath;
+    QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer le projet sous"), suggested, kFileFilter);
+    if (path.isEmpty())
+        return false;
+    if (QFileInfo(path).suffix().isEmpty())
+        path += QStringLiteral(".cueba");
+    if (auto r = saveToFile(path); !r.ok()) {
+        qCWarning(lcProject).noquote() << r.error().message;
+        QMessageBox::warning(this, QStringLiteral("Enregistrement impossible"), r.error().message);
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::actUndo()
+{
+    if (auto r = m_dispatcher->undo(); !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actRedo()
+{
+    if (auto r = m_dispatcher->redo(); !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actDelete()
+{
+    const std::vector<CueId> ids = selectedCues();
+    if (ids.empty())
+        return;
+    const Project& p = m_dispatcher->project();
+    auto deleted = [&](CueId id) {
+        for (const CueId& root : ids)
+            if (p.isAncestorOrSelf(root, id))
+                return true;
+        return false;
+    };
+
+    bool running = false;
+    QStringList referencing;
+    p.forEachCue([&](const Cue& c, int) {
+        if (deleted(c.id())) {
+            running = running || m_engine->state(c.id()) != CueRunState::Idle;
+            return;
+        }
+        for (const CueId& t : c.targets)
+            if (deleted(t)) {
+                referencing << cueLabel(c);
+                break;
+            }
+    });
+
+    if (running && QMessageBox::question(this, QStringLiteral("Cues en cours"),
+                                         QStringLiteral("Des cues à supprimer sont en cours : elles continueront "
+                                                        "jusqu'à leur fin (Tout arrêter reste possible). Supprimer ?"))
+                       != QMessageBox::Yes)
+        return;
+
+    ReferencePolicy policy = ReferencePolicy::Keep;
+    if (!referencing.isEmpty()) {
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Cues ciblées"),
+                        QStringLiteral("Ces cues ciblent des cues supprimées : %1.").arg(referencing.join(QStringLiteral(", "))),
+                        QMessageBox::NoButton, this);
+        QPushButton* clear = box.addButton(QStringLiteral("Retirer ces cibles"), QMessageBox::AcceptRole);
+        QPushButton* keep = box.addButton(QStringLiteral("Conserver les cibles cassées"), QMessageBox::DestructiveRole);
+        box.addButton(QStringLiteral("Annuler"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() == clear)
+            policy = ReferencePolicy::Clear;
+        else if (box.clickedButton() != keep)
+            return;
+    }
+    if (auto r = deleteCues(ids, policy); !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actToggleEnabled()
+{
+    const Cue* cue = m_dispatcher->project().findCue(currentCue());
+    if (!cue)
+        return;
+    auto command = edit::enabled(m_dispatcher->project(), cue->id(), !cue->enabled);
+    if (!command.ok())
+        return showError(command.error().message);
+    if (auto r = m_dispatcher->execute(std::move(command).value()); !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actIndent()
+{
+    const Project& p = m_dispatcher->project();
+    const CueId cue = currentCue();
+    const auto loc = p.locationOf(cue);
+    if (!loc || loc->index == 0)
+        return;
+    const CueId previous = (*p.childrenOf(loc->parent))[static_cast<size_t>(loc->index - 1)];
+    m_keepCurrent = cue;
+    if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, ContainerRef::group(previous), -1)); !r.ok())
+        showError(r.error().message);
+    m_collapsed.erase(previous);
+    if (const QModelIndex i = m_model->indexOf(previous); i.isValid())
+        m_view->expand(i);
+}
+
+void MainWindow::actOutdent()
+{
+    const Project& p = m_dispatcher->project();
+    const CueId cue = currentCue();
+    const auto loc = p.locationOf(cue);
+    if (!loc || loc->parent.isList())
+        return;
+    const auto groupLoc = p.locationOf(loc->parent.groupId());
+    m_keepCurrent = cue;
+    if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, groupLoc->parent, groupLoc->index + 1));
+        !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actGo()
+{
+    const CueId cue = currentCue();
+    if (cue.isNull())
+        return;
+    m_engine->setPlayhead(cue); // l'ordre des opérations est conservé par la file du moteur
+    m_engine->go();
+}
+
+void MainWindow::actStop()
+{
+    for (const CueId& id : selectedCues())
+        if (m_engine->state(id) != CueRunState::Idle)
+            m_engine->stop(id);
+}
+
+void MainWindow::actStopAll() { m_engine->stopAll(); }
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Quitter")))
+        event->accept();
+    else
+        event->ignore();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    // Dans un champ de saisie, les touches sans Ctrl/Alt/Méta restent à la saisie : accepter
+    // ShortcutOverride empêche le raccourci (GO, Tout arrêter, Supprimer) de se déclencher.
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        const auto modifiers = key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+        if (!modifiers && isTextInput(QApplication::focusWidget())) {
+            key->accept();
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 } // namespace cueba::ui

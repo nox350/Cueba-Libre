@@ -1,0 +1,203 @@
+#include "engine/EngineHost.h"
+
+#include "log/Log.h"
+
+#include <QCoreApplication>
+#include <QTimer>
+
+namespace cueba {
+
+namespace {
+
+const char* eventName(EngineEvent::Type type)
+{
+    switch (type) {
+    case EngineEvent::Type::PreWaitStarted: return "pré-attente";
+    case EngineEvent::Type::Started: return "démarrée";
+    case EngineEvent::Type::Finished: return "terminée";
+    case EngineEvent::Type::Stopped: return "arrêtée";
+    case EngineEvent::Type::Skipped: return "ignorée (désactivée)";
+    case EngineEvent::Type::Ignored: return "ignorée (déjà en cours)";
+    case EngineEvent::Type::Warning: return "avertissement";
+    case EngineEvent::Type::Error: return "erreur";
+    }
+    return "?";
+}
+
+} // namespace
+
+// Vit dans le thread moteur. Le gestionnaire d'événements du moteur ne fait que collecter :
+// il ne rappelle jamais le moteur. Les événements collectés partent après chaque opération.
+class EngineHost::Worker final : public QObject {
+public:
+    Worker(EngineHost* host, std::shared_ptr<const ExecutorRegistry> executors)
+        : m_host(host), m_engine(m_clock, std::move(executors)), m_timer(this)
+    {
+        m_timer.setSingleShot(true);
+        m_timer.setTimerType(Qt::PreciseTimer);
+        connect(&m_timer, &QTimer::timeout, this, [this] { run([](CueEngine& e) { e.tick(); }); });
+        m_engine.setEventHandler([this](const EngineEvent& e) { m_pending.push_back(e); });
+    }
+
+    void run(const std::function<void(CueEngine&)>& operation)
+    {
+        operation(m_engine);
+        publish();
+        reschedule();
+    }
+
+    void fail(const QString& message)
+    {
+        qCWarning(lcEngine).noquote() << message;
+        QMetaObject::invokeMethod(m_host, [host = m_host, message] { emit host->operationFailed(message); },
+                                  Qt::QueuedConnection);
+    }
+
+    void notifyPlayhead(CueId playhead)
+    {
+        QMetaObject::invokeMethod(m_host, [host = m_host, playhead] { emit host->playheadAdvanced(playhead); },
+                                  Qt::QueuedConnection);
+    }
+
+    void setProject(std::shared_ptr<const Project> project)
+    {
+        m_project = project;
+        run([&project](CueEngine& e) { e.setProject(std::move(project)); });
+    }
+
+
+private:
+    void publish()
+    {
+        for (const EngineEvent& e : m_pending) {
+            const bool problem = e.type == EngineEvent::Type::Error || e.type == EngineEvent::Type::Warning;
+            const Cue* cue = m_project && !e.cue.isNull() ? m_project->findCue(e.cue) : nullptr;
+            const QString text = QStringLiteral("Cue %1 : %2%3")
+                                     .arg(cue ? QStringLiteral("« %1 » (%2)").arg(cueLabel(*cue), e.cue.toString())
+                                              : e.cue.isNull() ? QStringLiteral("—") : e.cue.toString(),
+                                          QString::fromUtf8(eventName(e.type)),
+                                          e.message.isEmpty() ? QString() : QStringLiteral(" — ") + e.message);
+            if (problem)
+                qCWarning(lcEngine).noquote() << text;
+            else
+                qCInfo(lcEngine).noquote() << text;
+        }
+        EngineStatus status;
+        status.playhead = m_engine.playhead();
+        for (const auto& [cue, state] : m_engine.activeStates())
+            status.active.emplace(cue, state);
+        QMetaObject::invokeMethod(
+            m_host,
+            [host = m_host, events = std::exchange(m_pending, {}), status = std::move(status)]() mutable {
+                host->m_status = std::move(status);
+                for (const EngineEvent& e : events)
+                    emit host->eventOccurred(e);
+                emit host->statusChanged();
+            },
+            Qt::QueuedConnection);
+    }
+
+    void reschedule()
+    {
+        const auto next = m_engine.nextWakeup();
+        if (!next) {
+            m_timer.stop();
+            return;
+        }
+        // Arrondi au-dessus : le moteur n'est jamais réveillé avant l'échéance. Un réveil en
+        // retard ne décale rien, car les enchaînements suivent le temps logique.
+        const auto delay = std::chrono::ceil<std::chrono::milliseconds>(*next - m_clock.now());
+        m_timer.start(std::max<std::chrono::milliseconds::rep>(0, delay.count()));
+    }
+
+    EngineHost* m_host;
+    SteadyClock m_clock;
+    CueEngine m_engine;
+    QTimer m_timer;
+    std::vector<EngineEvent> m_pending;
+    std::shared_ptr<const Project> m_project; // pour nommer les cues dans le journal
+};
+
+EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObject* parent) : QObject(parent)
+{
+    m_thread.setObjectName(QStringLiteral("cueba-engine"));
+    m_worker = new Worker(this, std::move(executors));
+    m_worker->moveToThread(&m_thread);
+    connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    m_thread.start(QThread::TimeCriticalPriority);
+}
+
+EngineHost::~EngineHost()
+{
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->run([](CueEngine& e) { e.stopAll(); }); },
+                              Qt::BlockingQueuedConnection);
+    m_thread.quit();
+    m_thread.wait();
+}
+
+void EngineHost::post(std::function<void(CueEngine&)> operation)
+{
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, op = std::move(operation)] { w->run(op); },
+                              Qt::QueuedConnection);
+}
+
+void EngineHost::setProject(std::shared_ptr<const Project> project)
+{
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, project = std::move(project)] { w->setProject(project); },
+                              Qt::QueuedConnection);
+}
+
+void EngineHost::setPlayhead(CueId cue)
+{
+    post([cue](CueEngine& e) { e.setPlayhead(cue); });
+}
+
+void EngineHost::go()
+{
+    QMetaObject::invokeMethod(
+        m_worker,
+        [w = m_worker] {
+            Result<void> result;
+            CueId playhead;
+            w->run([&](CueEngine& e) {
+                result = e.go();
+                playhead = e.playhead();
+            });
+            if (!result.ok())
+                w->fail(result.error().message);
+            else
+                w->notifyPlayhead(playhead);
+        },
+        Qt::QueuedConnection);
+}
+
+void EngineHost::start(CueId cue)
+{
+    post([cue](CueEngine& e) { e.start(cue); });
+}
+
+void EngineHost::stop(CueId cue)
+{
+    post([cue](CueEngine& e) { e.stop(cue); });
+}
+
+void EngineHost::stopAll()
+{
+    post([](CueEngine& e) { e.stopAll(); });
+}
+
+CueRunState EngineHost::state(CueId cue) const
+{
+    const auto it = m_status.active.find(cue);
+    return it == m_status.active.end() ? CueRunState::Idle : it->second;
+}
+
+void EngineHost::sync()
+{
+    // Les opérations déposées avant celle-ci sont traitées ; leurs publications sont déjà dans la
+    // file de ce thread, et sont livrées par le traitement des événements qui suit.
+    QMetaObject::invokeMethod(m_worker, [] {}, Qt::BlockingQueuedConnection);
+    QCoreApplication::sendPostedEvents(this);
+}
+
+} // namespace cueba

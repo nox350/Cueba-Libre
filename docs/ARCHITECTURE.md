@@ -507,6 +507,13 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
 
 ---
 
+**État (phase 1, étape 9)** :
+- `EngineHost` (`src/engine/EngineHost.h`) héberge le `CueEngine` dans un `QThread` dédié (`cueba-engine`, priorité `TimeCriticalPriority`), avec `SteadyClock` et un `QTimer` précis réglé sur la prochaine échéance (arrondi au-dessus, jamais en avance).
+- Toutes les opérations (GO, STOP, Tout arrêter, tête de lecture, nouveau projet) sont déposées dans la file Qt du thread moteur. Les événements et l'état (`EngineStatus` : tête de lecture, cues actives) reviennent par signaux, dans le thread de l'interface. Le gestionnaire d'événements du moteur ne fait que collecter : il ne rappelle jamais le moteur.
+- Le moteur reçoit la copie immuable du projet (`CommandDispatcher::snapshot()`) après chaque commande. L'interface affiche la même copie partagée : une seule copie par modification.
+- Mesures (Linux Mint 22, Release) : copie d'un projet de 5 000 cues **0,7 ms** de médiane (2,1 ms au pire). Modification d'une cue jusqu'à la liste reconstruite **7,7 ms** de médiane (35 ms en Debug). Fin d'une attente de 60 ms reçue par l'interface après **60,4 ms**.
+- Raccourcis d'exploitation (Espace = GO, Échap = Tout arrêter, Suppr) : ils ne s'appliquent **pas** quand le focus est dans un champ de saisie. Un filtre d'événements accepte `ShortcutOverride` pour les touches sans Ctrl/Alt/Méta, et la touche reste à la saisie.
+
 ## 9. Stratégie de test
 
 ### 9.1 Automatisable (ctest, Qt Test, `QT_QPA_PLATFORM=offscreen`)

@@ -3,12 +3,12 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 8). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
+Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 9).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|
 | Socle | Fenêtre principale vide « Cueba - Libre » | 0 | Compilée et testée (`tst_mainwindow`, Linux Mint 22, offscreen) ; affichage X11 : procédure P0-1 à faire par l'utilisateur |
-| Projet | Nouveau, ouvrir, enregistrer, enregistrer sous (logique) | 1 | logique implémentée et testée ; **menus non faits** (étape 9) |
+| Projet | Nouveau, ouvrir, enregistrer, enregistrer sous | 1 | implémenté et testé (`tst_project`, `tst_mainwindow` sans boîtes de dialogue) ; confirmation si modifications non enregistrées ou cues en cours ; boîtes de dialogue : procédure manuelle P1-1 (`TESTING.md`) |
 | Projet | Dupliquer un projet | 9 | non commencé |
 | Projet | Format JSON v1 versionné (refus des versions futures) | 1 | implémenté et testé (`tst_project`) ; migrations : aucune à écrire tant que seul le format 1 existe |
 | Projet | Écriture atomique | 1 | implémenté et testé sous Linux (`tst_project` C5, vérification strace) |
@@ -32,13 +32,14 @@ Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 8). Les modules logiq
 | Groupes | Boucles (1, n, infini) | 1 | implémenté et testé (`tst_engine`) |
 | Groupes | Manuel | 7 | non commencé |
 | Groupes | Timeline | 7 | non commencé |
-| Commandes | Couche de commandes, annuler / rétablir | 1 | implémenté et testé (`tst_commands`) ; menus Annuler/Rétablir non faits (étape 9) |
-| Exécution | GO, STOP, tête de lecture | 1 | moteur implémenté et testé (`tst_engine`) ; **pas encore hébergé dans un thread ni relié à l'interface** (étape 9) |
+| Commandes | Couche de commandes, annuler / rétablir | 1 | implémenté et testé (`tst_commands`, menus Annuler/Rétablir dans `tst_mainwindow`) |
+| Exécution | GO, STOP, Tout arrêter, tête de lecture | 1 | implémenté et testé (`tst_engine`, `tst_enginehost` : thread dédié, horloge réelle ; `tst_mainwindow` : GO avance la sélection, Espace sans effet dans un champ de saisie) |
 | Exécution | Auto-continue, auto-follow | 7 | non commencé |
 | Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
 | Modes | Interface des modes Édition / Spectacle | 2 | non commencé |
 | Modes | Mode Répétition | 8 | non commencé |
-| Interface | Liste des cues, inspecteur | 2 | non commencé |
+| Interface | Fenêtre minimale de phase 1 : liste en arbre, création des 5 types, modification directe (numéro, nom, pré/post-attente, durée, mode et boucles de groupe, cibles par numéro), activer/désactiver, mettre dans un groupe / sortir, supprimer avec choix pour les cibles | 1 | implémenté et testé (`tst_mainwindow`) ; **incomplet** : une seule fenêtre, pas de gestion des listes (affichées, non modifiables), pas de notes ni de couleur dans l'interface |
+| Interface | Liste des cues complète, inspecteur | 2 | non commencé |
 | Interface | Copier-coller, glisser-déposer (interne et fichiers) | 2 | non commencé |
 | Interface | Renumérotation automatique | 2 | non commencé |
 | Interface | Raccourcis clavier | 2 | non commencé |
@@ -64,6 +65,6 @@ Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 8). Les modules logiq
 | Cue Cart | Lanceur | 7 | non commencé |
 | Bibliothèque | Bibliothèque multimédia, sondage de durée réelle, miniatures | 3 / 4 | non commencé |
 | Régie | Régie intégrée du spectacle | 8 | non commencé |
-| Fiabilité | Journal (catégories, fichier par session, rotation, écriture asynchrone) | 1 | implémenté et testé (`tst_log`, dont 8 threads concurrents et passage ASan/UBSan) ; refus en Mode Spectacle journalisés. Les événements du moteur seront journalisés à l'étape 9 |
+| Fiabilité | Journal (catégories, fichier par session, rotation, écriture asynchrone) | 1 | implémenté et testé (`tst_log`, dont 8 threads concurrents et passage ASan/UBSan) ; refus en Mode Spectacle journalisés. événements du moteur journalisés (`cueba.engine`) |
 | Fiabilité | Récupération après erreur, journal de récupération | 9 | non commencé |
 | Distribution | Paquets Linux, installateur Windows, bundle macOS | 9 | non commencé |

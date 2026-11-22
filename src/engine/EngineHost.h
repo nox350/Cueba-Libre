@@ -1,0 +1,63 @@
+#pragma once
+
+#include "engine/CueEngine.h"
+
+#include <QObject>
+#include <QThread>
+
+#include <memory>
+#include <unordered_map>
+
+namespace cueba {
+
+// État du moteur publié vers le thread propriétaire : copie en lecture, jamais modifiable.
+struct EngineStatus {
+    CueId playhead;
+    std::unordered_map<CueId, CueRunState> active;
+};
+
+// Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock) et un
+// minuteur précis. Toutes les méthodes publiques s'appellent depuis le thread propriétaire
+// (l'interface) ; elles déposent l'opération dans la file du thread moteur et rendent la main
+// aussitôt. Les événements et l'état reviennent par signaux, dans le thread propriétaire.
+class EngineHost : public QObject {
+    Q_OBJECT
+public:
+    explicit EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObject* parent = nullptr);
+    // Arrête toutes les cues, puis le thread moteur.
+    ~EngineHost() override;
+
+    void setProject(std::shared_ptr<const Project> project);
+    void setPlayhead(CueId cue);
+    void go();
+    void start(CueId cue);
+    void stop(CueId cue);
+    void stopAll();
+
+    // Dernier état reçu du thread moteur.
+    const EngineStatus& status() const { return m_status; }
+    CueRunState state(CueId cue) const;
+    bool hasActiveCues() const { return !m_status.active.empty(); }
+
+    // Attend que toutes les opérations déjà déposées aient été traitées et que leurs événements
+    // soient livrés (tests et fermeture). Ne pas appeler depuis un gestionnaire d'événement.
+    void sync();
+
+    class Worker;
+
+signals:
+    void eventOccurred(const cueba::EngineEvent& event);
+    void statusChanged();
+    void operationFailed(const QString& message);
+    // Après un GO réussi : nouvelle position de la tête de lecture (nulle en fin de liste).
+    void playheadAdvanced(cueba::CueId playhead);
+
+private:
+    void post(std::function<void(CueEngine&)> operation);
+
+    QThread m_thread;
+    Worker* m_worker = nullptr; // appartient au thread moteur, détruit à sa fin
+    EngineStatus m_status;
+};
+
+} // namespace cueba
