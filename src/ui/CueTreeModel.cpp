@@ -1,5 +1,7 @@
 #include "CueTreeModel.h"
 
+#include "CueIcons.h"
+#include "Theme.h"
 #include "TimeText.h"
 #include "commands/CueCommands.h"
 #include "model/BuiltinCueTypes.h"
@@ -101,7 +103,12 @@ void CueTreeModel::setEngineStatus(const EngineStatus& status)
     for (const auto& [cue, state] : m_status.active)
         if (!status.active.count(cue))
             changed.push_back(cue);
+    const CueId oldPlayhead = m_status.playhead;
     m_status = status;
+    if (oldPlayhead != status.playhead) {
+        refreshCell(oldPlayhead, Number, {Qt::DecorationRole});
+        refreshCell(status.playhead, Number, {Qt::DecorationRole});
+    }
     // Seuls le fond de la ligne et la colonne État changent. Ne jamais signaler les autres
     // colonnes : Qt rechargerait un éditeur ouvert et effacerait la saisie en cours.
     for (const CueId& cue : changed) {
@@ -116,6 +123,34 @@ void CueTreeModel::setEngineStatus(const EngineStatus& status)
                 emit dataChanged(cell, cell, {Qt::BackgroundRole});
             }
     }
+}
+
+void CueTreeModel::refreshCell(CueId cue, int column, const QList<int>& roles)
+{
+    if (const QModelIndex cell = indexOf(cue, column); cell.isValid())
+        emit dataChanged(cell, cell, roles);
+}
+
+void CueTreeModel::noteEvent(const EngineEvent& event)
+{
+    if (event.cue.isNull())
+        return;
+    switch (event.type) {
+    case EngineEvent::Type::PreWaitStarted:
+    case EngineEvent::Type::Started: m_outcomes.erase(event.cue); break;
+    case EngineEvent::Type::Finished:
+    case EngineEvent::Type::Stopped:
+    case EngineEvent::Type::Error: m_outcomes[event.cue] = Outcome{event.type, event.message}; break;
+    default: return;
+    }
+    refreshCell(event.cue, State, {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole});
+}
+
+void CueTreeModel::clearOutcomes()
+{
+    beginResetModel();
+    m_outcomes.clear();
+    endResetModel();
 }
 
 QModelIndex CueTreeModel::index(int row, int column, const QModelIndex& parent) const
@@ -188,6 +223,13 @@ QString CueTreeModel::stateText(const Cue& cue) const
         case CueRunState::PostWait: return QStringLiteral("Post-attente");
         default: return QStringLiteral("En cours");
         }
+    if (const auto outcome = m_outcomes.find(cue.id()); outcome != m_outcomes.end()) {
+        switch (outcome->second.type) {
+        case EngineEvent::Type::Finished: return QStringLiteral("Terminée");
+        case EngineEvent::Type::Stopped: return QStringLiteral("Arrêtée");
+        default: return QStringLiteral("Échec");
+        }
+    }
     if (!cue.enabled)
         return QStringLiteral("Désactivée");
     if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end())
@@ -226,25 +268,42 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
         case State: return stateText(cue);
         }
     }
+    if (role == Qt::DecorationRole) {
+        if (index.column() == Type)
+            return cueTypeIcon(cue.type());
+        if (index.column() == Number && cue.id() == m_status.playhead)
+            return playheadIcon();
+        return {};
+    }
     if (role == Qt::ToolTipRole) {
+        QStringList lines;
+        if (const auto outcome = m_outcomes.find(cue.id());
+            outcome != m_outcomes.end() && outcome->second.type == EngineEvent::Type::Error)
+            lines << QStringLiteral("Échec : %1").arg(outcome->second.message);
         const auto issues = m_issues.find(cue.id());
         if (issues == m_issues.end())
-            return {};
-        QStringList lines;
+            return lines.isEmpty() ? QVariant() : QVariant(lines.join(QLatin1Char('\n')));
         for (const ValidationIssue& issue : issues->second)
             lines << issue.message;
         return lines.join(QLatin1Char('\n'));
     }
     if (role == Qt::ForegroundRole) {
+        if (index.column() == State) {
+            if (const auto o = m_outcomes.find(cue.id()); o != m_outcomes.end() && !m_status.active.count(cue.id()))
+                return QBrush(QColor(o->second.type == EngineEvent::Type::Error ? theme::kFailure : theme::kMuted));
+        }
         if (!cue.enabled)
-            return QBrush(QColor(128, 128, 128));
+            return QBrush(QColor(theme::kMuted));
         if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end() && hasErrors(issues->second))
-            return QBrush(QColor(200, 40, 40));
+            return QBrush(QColor(theme::kFailure));
     }
     if (role == Qt::BackgroundRole) {
         const auto it = m_status.active.find(cue.id());
-        if (it != m_status.active.end())
-            return QBrush(it->second == CueRunState::Running ? QColor(46, 160, 67, 70) : QColor(230, 160, 20, 70));
+        if (it != m_status.active.end()) {
+            QColor c(it->second == CueRunState::Running ? theme::kRunning : theme::kWaiting);
+            c.setAlpha(80);
+            return QBrush(c);
+        }
     }
     return {};
 }

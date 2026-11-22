@@ -1,5 +1,8 @@
 add_library(cueba_ui STATIC
+    ControlPanel.h ControlPanel.cpp
+    CueIcons.h CueIcons.cpp
     CueTreeModel.h CueTreeModel.cpp
+    Theme.h Theme.cpp
     MainWindow.h MainWindow.cpp
     TimeText.h TimeText.cpp)
 target_include_directories(cueba_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

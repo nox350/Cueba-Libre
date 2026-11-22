@@ -10,6 +10,9 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QLabel>
+#include <QLoggingCategory>
+#include <QDockWidget>
+#include <QToolButton>
 #include <QPointer>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -59,6 +62,8 @@ private slots:
     {
         // Jamais les préférences réelles de l'utilisateur.
         QStandardPaths::setTestModeEnabled(true);
+        // Le journal de l'application est vérifié par tst_log : pas de bruit ici.
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
     }
     void init() { QFile::remove(PreferencesStore::defaultPath()); }
 
@@ -88,7 +93,7 @@ private slots:
                 QVERIFY2(SignalPeek::connected(a, triggered), qPrintable(a->text()));
             }
         }
-        QCOMPARE(count, 23); // Fichier 5, Édition 3, Cue 8, Exécution 4, Mode 3
+        QCOMPARE(count, 26); // Fichier 5, Édition 3, Cue 8, Exécution 6, Mode 3, Affichage 1
     }
 
     void createAndEditWithUndo()
@@ -543,6 +548,108 @@ private slots:
         QVERIFY(again.hasShowPassword());
         QVERIFY(again.setShowPassword(QString()).ok());
         QVERIFY(!again.hasShowPassword());
+    }
+
+    void controlPanelButtonsCarryRealActions()
+    {
+        // I2 : chaque bouton des commandes générales porte une action branchée et suit son état.
+        MainWindow w;
+        auto* panel = w.findChild<QWidget*>(QStringLiteral("controlPanel"));
+        QVERIFY(panel);
+        const auto buttons = panel->findChildren<QToolButton*>();
+        QCOMPARE(buttons.size(), 6);
+        const QMetaMethod triggered = QMetaMethod::fromSignal(&QAction::triggered);
+        for (QToolButton* b : buttons) {
+            QVERIFY2(b->defaultAction(), qPrintable(b->objectName()));
+            QVERIFY2(SignalPeek::connected(b->defaultAction(), triggered), qPrintable(b->objectName()));
+            QCOMPARE(b->isEnabled(), b->defaultAction()->isEnabled());
+        }
+        QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("goButton"))->defaultAction(), action(w, "actionGo"));
+        QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("panicButton"))->defaultAction(), action(w, "actionPanic"));
+    }
+
+    void previousNextSkipDisabledCues()
+    {
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId one = cueByNumber(w, "1")->id();
+        const CueId two = cueByNumber(w, "2")->id();
+        const CueId three = cueByNumber(w, "3")->id();
+        w.selectCue(two);
+        action(w, "actionToggleEnabled")->trigger();
+        w.selectCue(one);
+        auto* next = w.findChild<QLabel*>(QStringLiteral("nextCueLabel"));
+        QVERIFY(next->text().endsWith(QStringLiteral("1")));
+        action(w, "actionNext")->trigger();
+        QCOMPARE(w.currentCue(), three);
+        QVERIFY(!action(w, "actionNext")->isEnabled());
+        action(w, "actionPrevious")->trigger();
+        QCOMPARE(w.currentCue(), one);
+        QVERIFY(!action(w, "actionPrevious")->isEnabled());
+        w.cueView()->selectionModel()->clear();
+        QVERIFY(action(w, "actionNext")->isEnabled());
+        action(w, "actionNext")->trigger();
+        QCOMPARE(w.currentCue(), one);
+        // Utilisables en Mode Spectacle.
+        w.enterShowMode();
+        QVERIFY(action(w, "actionNext")->isEnabled());
+    }
+
+    void outcomesAndPlayheadAreShown()
+    {
+        // I3 : terminée, arrêtée, échec (avec message), et marque de la prochaine cue.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Stop).ok());
+        const CueId memo = cueByNumber(w, "1")->id();
+        const CueId wait = cueByNumber(w, "2")->id();
+        const CueId stop = cueByNumber(w, "3")->id();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(stop, CueTreeModel::Action), QStringLiteral("1")));
+        QVERIFY(w.deleteCues({memo}, ReferencePolicy::Keep).ok()); // cible cassée : la cue 3 échouera
+        auto state = [&](CueId id) { return w.cueModel()->indexOf(id, CueTreeModel::State).data().toString(); };
+
+        w.selectCue(wait);
+        QTRY_VERIFY(!w.cueModel()->indexOf(wait, CueTreeModel::Number).data(Qt::DecorationRole).isNull());
+        QVERIFY(!w.cueModel()->indexOf(wait, CueTreeModel::Type).data(Qt::DecorationRole).isNull());
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(state(wait), QStringLiteral("En cours"));
+        QTRY_VERIFY(w.cueModel()->indexOf(wait, CueTreeModel::Number).data(Qt::DecorationRole).isNull());
+        QTRY_COMPARE(w.currentCue(), stop);
+        action(w, "actionGo")->trigger(); // cible absente : échec
+        QTRY_COMPARE(state(stop), QStringLiteral("Échec"));
+        QVERIFY(w.cueModel()->indexOf(stop, CueTreeModel::State).data(Qt::ToolTipRole).toString().startsWith(QStringLiteral("Échec")));
+        QVERIFY(!w.findChild<QLabel*>(QStringLiteral("lastErrorLabel"))->text().isEmpty());
+        QCOMPARE(w.findChild<QLabel*>(QStringLiteral("runningLabel"))->text(), QStringLiteral("1 cue en cours"));
+        action(w, "actionStopAll")->trigger();
+        QTRY_COMPARE(state(wait), QStringLiteral("Arrêtée"));
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId memo2 = w.currentCue();
+        action(w, "actionGo")->trigger();
+        QTRY_COMPARE(state(memo2), QStringLiteral("Terminée"));
+    }
+
+    void panelLayoutIsRestored()
+    {
+        // L3 : la disposition des panneaux est enregistrée à la fermeture et restaurée.
+        {
+            MainWindow w;
+            w.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&w));
+            auto* dock = w.findChild<QDockWidget*>(QStringLiteral("controlDock"));
+            QVERIFY(dock && dock->isVisible());
+            dock->hide();
+            QVERIFY(w.close());
+            QVERIFY(!w.preferences().windowState.isEmpty());
+        }
+        MainWindow again;
+        again.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&again));
+        QVERIFY(!again.findChild<QDockWidget*>(QStringLiteral("controlDock"))->isVisible());
+        QVERIFY(!action(again, "actionToggleControlDock")->isChecked());
     }
 
     // Mesure : modification d'une cue dans un projet de 5 000 cues, jusqu'à la liste reconstruite

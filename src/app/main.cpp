@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "Theme.h"
 #include "log/Log.h"
 
 #include <QApplication>
@@ -8,6 +9,7 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Cueba - Libre"));
     QApplication::setOrganizationName(QStringLiteral("cueba-libre"));
+    cueba::ui::applyTheme(app);
 
     // Sans journal fichier, l'application fonctionne quand même : les messages vont sur stderr.
     auto logger = cueba::log::FileLogger::start();

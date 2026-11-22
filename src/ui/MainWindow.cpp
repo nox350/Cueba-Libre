@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "ControlPanel.h"
 #include "CueTreeModel.h"
 #include "commands/ListCommands.h"
 #include "log/Log.h"
@@ -12,6 +13,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -82,6 +84,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     // Bandeau et cadre du Mode Spectacle : impossibles à confondre avec le Mode Édition.
     m_central = new QWidget(this);
     m_central->setObjectName(QStringLiteral("centralFrame"));
+    m_central->setAttribute(Qt::WA_StyledBackground); // nécessaire pour dessiner le cadre de la feuille de style
     auto* layout = new QVBoxLayout(m_central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -96,6 +99,16 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     setCentralWidget(m_central);
 
     buildMenus();
+
+    m_controlPanel = new ControlPanel({m_go, m_stop, m_stopAll, m_panic, m_previous, m_next}, this);
+    auto* controlDock = new QDockWidget(QStringLiteral("Commandes générales"), this);
+    controlDock->setObjectName(QStringLiteral("controlDock"));
+    controlDock->setWidget(m_controlPanel);
+    addDockWidget(Qt::TopDockWidgetArea, controlDock);
+    QMenu* view = menuBar()->addMenu(QStringLiteral("&Affichage"));
+    QAction* toggleControls = controlDock->toggleViewAction();
+    toggleControls->setObjectName(QStringLiteral("actionToggleControlDock"));
+    view->addAction(toggleControls);
 
     connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
         m_engine->setProject(m_dispatcher->snapshot());
@@ -114,6 +127,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
         m_engine->setPlayhead(currentCue());
         updateActions();
+        updateControlPanel();
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
 
@@ -121,6 +135,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     connect(m_engine, &EngineHost::statusChanged, this, [this] {
         m_model->setEngineStatus(m_engine->status());
         updateActions();
+        updateControlPanel();
     });
     connect(m_engine, &EngineHost::operationFailed, this, &MainWindow::showError);
     connect(m_engine, &EngineHost::playheadAdvanced, this, [this](CueId playhead) {
@@ -133,6 +148,11 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     qApp->installEventFilter(this);
     updateTitle();
     updateActions();
+    if (!m_prefs.windowGeometry.isEmpty())
+        restoreGeometry(m_prefs.windowGeometry);
+    if (!m_prefs.windowState.isEmpty())
+        restoreState(m_prefs.windowState);
+    updateControlPanel();
     if (const auto& problem = m_prefsStore->problem())
         showStatus(problem->message);
 }
@@ -215,6 +235,10 @@ void MainWindow::buildMenus()
                           QKeySequence(Qt::Key_Escape), &MainWindow::actStopAll);
     run->addSeparator();
     m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), {}, &MainWindow::actPanic);
+    run->addSeparator();
+    m_previous = addAction(run, QStringLiteral("actionPrevious"), QStringLiteral("Cue précédente"), {},
+                           &MainWindow::actPrevious);
+    m_next = addAction(run, QStringLiteral("actionNext"), QStringLiteral("Cue suivante"), {}, &MainWindow::actNext);
 
     QMenu* mode = menuBar()->addMenu(QStringLiteral("&Mode"));
     m_enterShow = addAction(mode, QStringLiteral("actionEnterShowMode"), QStringLiteral("Passer en Mode &Spectacle"), {},
@@ -294,6 +318,8 @@ void MainWindow::updateActions()
     const CueId current = currentCue();
     const Cue* cue = p.findCue(current);
     m_go->setEnabled(cue != nullptr);
+    m_previous->setEnabled(!neighbourCue(false).isNull());
+    m_next->setEnabled(!neighbourCue(true).isNull());
     m_toggleEnabled->setEnabled(editing && cue != nullptr);
     m_toggleEnabled->setText(cue && !cue->enabled ? QStringLiteral("Activer la cue") : QStringLiteral("Désactiver la cue"));
 
@@ -346,7 +372,10 @@ void MainWindow::onModeChanged()
     m_view->setEditTriggers(show ? QAbstractItemView::NoEditTriggers
                                  : QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_banner->setVisible(show);
-    m_central->setStyleSheet(show ? QStringLiteral("QWidget#centralFrame { border: 3px solid #c2410c; }") : QString());
+    // Cadre : la marge du conteneur laisse la bordure visible autour de la liste.
+    m_central->setStyleSheet(show ? QStringLiteral("QWidget#centralFrame { border: 4px solid #c2410c; }") : QString());
+    const int frame = show ? 4 : 0;
+    m_central->layout()->setContentsMargins(frame, 0, frame, frame);
     qCInfo(lcUi) << (show ? "Mode Spectacle" : "Mode Édition");
     showStatus(show ? QStringLiteral("Mode Spectacle : le spectacle est verrouillé. GO, STOP et PANIC restent actifs.")
                     : QStringLiteral("Mode Édition."));
@@ -389,8 +418,53 @@ void MainWindow::savePreferences()
 
 void MainWindow::onEngineEvent(const EngineEvent& event)
 {
+    m_model->noteEvent(event);
     if ((event.type == EngineEvent::Type::Error || event.type == EngineEvent::Type::Warning) && !event.message.isEmpty())
         showStatus(event.message);
+    if (event.type == EngineEvent::Type::Error && !event.message.isEmpty()) {
+        m_lastError = event.message;
+        updateControlPanel();
+    }
+}
+
+void MainWindow::updateControlPanel()
+{
+    const Cue* next = m_dispatcher->project().findCue(currentCue());
+    m_controlPanel->setNextCue(next ? cueLabel(*next) : QString());
+    m_controlPanel->setRunningCount(static_cast<int>(m_engine->status().active.size()));
+    m_controlPanel->setLastError(m_lastError);
+}
+
+CueId MainWindow::neighbourCue(bool forward) const
+{
+    const Project& p = m_dispatcher->project();
+    const CueId current = currentCue();
+    if (current.isNull()) {
+        if (!forward)
+            return {};
+        for (const CueId& id : p.cueLists().front().children)
+            if (p.findCue(id)->enabled)
+                return id;
+        return {};
+    }
+    const auto loc = p.locationOf(current);
+    const auto& siblings = *p.childrenOf(loc->parent);
+    for (int i = loc->index + (forward ? 1 : -1); i >= 0 && i < static_cast<int>(siblings.size()); i += forward ? 1 : -1)
+        if (p.findCue(siblings[static_cast<size_t>(i)])->enabled)
+            return siblings[static_cast<size_t>(i)];
+    return {};
+}
+
+void MainWindow::actPrevious()
+{
+    if (const CueId c = neighbourCue(false); !c.isNull())
+        selectCue(c);
+}
+
+void MainWindow::actNext()
+{
+    if (const CueId c = neighbourCue(true); !c.isNull())
+        selectCue(c);
 }
 
 void MainWindow::onModelAboutToReset()
@@ -428,8 +502,11 @@ void MainWindow::newProject()
     }
     m_filePath.clear();
     m_collapsed.clear();
+    m_lastError.clear();
+    m_model->clearOutcomes();
     m_dispatcher->markSaved();
     updateTitle();
+    updateControlPanel();
 }
 
 Result<void> MainWindow::openFile(const QString& path)
@@ -441,6 +518,9 @@ Result<void> MainWindow::openFile(const QString& path)
         return r;
     m_filePath = path;
     m_collapsed.clear();
+    m_lastError.clear();
+    m_model->clearOutcomes();
+    updateControlPanel();
     m_dispatcher->markSaved();
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet ouvert :" << path;
@@ -821,10 +901,14 @@ QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Quitter")))
+    if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Quitter"))) {
+        m_prefs.windowGeometry = saveGeometry();
+        m_prefs.windowState = saveState();
+        savePreferences();
         event->accept();
-    else
+    } else {
         event->ignore();
+    }
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)

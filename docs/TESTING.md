@@ -71,6 +71,14 @@ Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 2
 4. Espace (GO), Échap, F12 : actifs.
 5. Mode › Mot de passe… est grisé. Revenir en Mode Édition : retour immédiat sans mot de passe.
 6. Définir un mot de passe, repasser en Spectacle, essayer de revenir avec un mot de passe faux (refus), puis le bon.
+Résultat : validé par l'utilisateur le 2026-11-22 avec les étapes 0 à 5 (résultat détaillé non communiqué).
+
+### P2-2 — Thème, panneaux et commandes générales (phase 2, étape 6)
+1. Lancer l'application. Attendu : thème sombre, panneau « Commandes générales » en haut (GO, Arrêter la sélection, Tout arrêter, PANIC, Cue précédente, Cue suivante), icône par type de cue dans la colonne Type.
+2. Créer Mémo, Attente (30 s), Arrêter. Sélectionner l'attente : marque ▶ dans la colonne Numéro, « Prochaine : 2 ». Cliquer GO : ligne verte « En cours », « 1 cue en cours ».
+3. Lancer la cue Arrêter sans cible valide (supprimer sa cible d'abord) : « Échec » en rouge, infobulle avec le message, « Dernière erreur » dans le panneau.
+4. Affichage › Commandes générales : masquer, déplacer le panneau (en bas par exemple), quitter, relancer. Attendu : la disposition est retrouvée.
+5. Cue précédente / suivante : sautent les cues désactivées.
 Résultat : à exécuter par l'utilisateur.
 
 ## Stratégie

@@ -29,6 +29,10 @@ public:
     CueListId listAt(const QModelIndex& index) const; // liste de la ligne (ou de la cue)
     QModelIndex indexOf(CueId cue, int column = 0) const;
     void setEngineStatus(const EngineStatus& status);
+    // Dernière issue de chaque cue (terminée, arrêtée, échec), tenue d'après les événements du
+    // moteur et effacée au déclenchement suivant. clearOutcomes : nouveau projet.
+    void noteEvent(const EngineEvent& event);
+    void clearOutcomes();
 
     QModelIndex index(int row, int column, const QModelIndex& parent = {}) const override;
     QModelIndex parent(const QModelIndex& child) const override;
@@ -55,6 +59,7 @@ private:
     Node* nodeAt(const QModelIndex& index) const;
     QString actionText(const Cue& cue) const;
     QString stateText(const Cue& cue) const;
+    void refreshCell(CueId cue, int column, const QList<int>& roles);
     Result<std::unique_ptr<ICommand>> editCommand(const Cue& cue, int column, const QVariant& value) const;
 
     CommandDispatcher& m_dispatcher;
@@ -64,6 +69,11 @@ private:
     std::unordered_map<CueId, Node*> m_byCue;
     std::unordered_map<CueId, std::vector<ValidationIssue>> m_issues;
     EngineStatus m_status;
+    struct Outcome {
+        EngineEvent::Type type;
+        QString message;
+    };
+    std::unordered_map<CueId, Outcome> m_outcomes;
 };
 
 // Éditeur à liste déroulante pour le mode des groupes ; éditeur texte ailleurs.

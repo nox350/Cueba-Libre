@@ -17,6 +17,7 @@ class QTreeView;
 
 namespace cueba::ui {
 
+class ControlPanel;
 class CueTreeModel;
 
 // Fenêtre principale minimale de la phase 1 : liste des cues, création, modification directe,
@@ -93,6 +94,12 @@ private:
     void actEnterShowMode();
     void actLeaveShowMode();
     void actSetShowPassword();
+    void actPrevious();
+    void actNext();
+    // Sœur éligible (activée) avant ou après la cue courante ; sans cue courante, la première
+    // de la première liste (pour « suivante »).
+    CueId neighbourCue(bool forward) const;
+    void updateControlPanel();
     void actGo();
     void actStop();
     void actStopAll();
@@ -134,6 +141,10 @@ private:
     QAction* m_stop = nullptr;
     QAction* m_stopAll = nullptr;
     QAction* m_panic = nullptr;
+    QAction* m_previous = nullptr;
+    QAction* m_next = nullptr;
+    ControlPanel* m_controlPanel = nullptr;
+    QString m_lastError;
     std::vector<std::pair<QKeySequence, QAction*>> m_globalShortcuts;
 };
 
