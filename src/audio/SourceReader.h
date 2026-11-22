@@ -1,0 +1,76 @@
+#pragma once
+
+// Lecture d'un fichier audio avec FFmpeg (LGPL) : décodage, conversion en float entrelacé à la
+// fréquence du périphérique (swresample), zone [début, fin[ et boucles exactes à l'échantillon de
+// la source. Jamais appelé depuis un thread temps réel : il alloue et lit le disque.
+
+#include "core/Result.h"
+#include "media_api/MediaTypes.h"
+
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace cueba::audio {
+
+// Ce que FFmpeg sait réellement du fichier (aucune valeur inventée).
+struct MediaInfo {
+    QString path;
+    QString format;      // démultiplexeur (« wav », « mp3 », « mov,mp4,m4a… »)
+    QString codec;       // décodeur (« pcm_s16le », « aac »…)
+    int sampleRate = 0;  // fréquence de la source
+    int channels = 0;
+    QStringList channelNames; // noms FFmpeg (« FL », « FR »…) ; vide si la disposition est inconnue
+    std::optional<MediaTime> duration; // annoncée par le conteneur ; vide si inconnue
+};
+
+// Sonde un fichier : ouvre le conteneur et le flux audio, sans décoder tout le fichier.
+Result<MediaInfo> probe(const QString& path);
+
+// Durée exacte en trames de la source, par décodage complet (lent : à faire hors du chemin critique).
+Result<std::int64_t> countFrames(const QString& path);
+
+class SourceReader {
+public:
+    SourceReader();
+    ~SourceReader();
+    SourceReader(const SourceReader&) = delete;
+    SourceReader& operator=(const SourceReader&) = delete;
+
+    // Ouvre le fichier et prépare la conversion vers outputRate (canaux conservés).
+    Result<MediaInfo> open(const QString& path, int outputRate);
+    // Zone lue : [in, out[ (out vide : jusqu'à la fin réelle). loops : 1, n, ou 0 = infini.
+    // À régler avant la première lecture, ou suivi d'un seek().
+    void setRegion(MediaTime in, std::optional<MediaTime> out, int loops);
+    // Repart de « position » (dans la zone), boucle en cours conservée.
+    Result<void> seek(MediaTime position);
+
+    // Écrit au plus « frames » trames entrelacées (channels() canaux) ; renvoie le nombre écrit.
+    // 0 : fin de la lecture (dernière boucle terminée) ou erreur (voir error()).
+    std::size_t read(float* destination, std::size_t frames);
+    bool finished() const { return m_finished; }
+    const std::optional<Error>& error() const { return m_error; }
+    int channels() const { return m_channels; }
+    int outputRate() const { return m_outputRate; }
+    int loopIndex() const { return m_loopIndex; } // boucle en cours (0 = première)
+
+private:
+    struct Impl;
+    bool decodeMore();
+    void endOfRegion();
+    std::unique_ptr<Impl> d;
+    std::vector<float> m_pending; // trames converties pas encore lues
+    std::size_t m_pendingPos = 0;
+    int m_channels = 0;
+    int m_outputRate = 0;
+    int m_loops = 1;
+    int m_loopIndex = 0;
+    std::int64_t m_seekTarget = 0; // trames de la source antérieures à cette position écartées (positionnement)
+    bool m_finished = false;
+    std::optional<Error> m_error;
+};
+
+} // namespace cueba::audio

@@ -130,6 +130,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 | `cueba_engine` | Exécution des cues : GO/STOP, groupes, auto-continue/auto-follow, exécuteurs par type | model, scheduler, media_api |
 | `cueba_ffmpeg` | **Phase 3, étape 0** : accès commun à FFmpeg 9.0.2 LGPL (`ffmpeg::info`, `ffmpeg::checkLicense`), lié par l'application et, ensuite, par l'audio et la vidéo. CMake ne trouve FFmpeg que dans `CUEBA_FFMPEG_ROOT` | core, FFmpeg |
 | `cueba_audio_rt` | **Phase 3, étape 2** : cœur temps réel, sans Qt ni `cueba_core` (une inclusion Qt n'y compilerait pas). `SpscRing` / `SpscQueue` (un producteur, un consommateur, sans verrou), `Mixer` (une instance par périphérique ouvert : `render()` est la seule fonction appelée par le thread temps réel, sans allocation, vérifié par test) | — |
+| `cueba_audio` (début) | **Phase 3, étape 3** : `audio::probe`, `audio::countFrames`, `SourceReader` (FFmpeg + swresample vers float entrelacé ; zone et boucles en trames de la source ; le rééchantillonneur n'est pas vidé à la jonction d'une boucle, d'où une suite continue). Jamais appelé depuis le thread temps réel | core, media_api, audio_rt, ffmpeg |
 | `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
 | `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
 | `cueba_render` | Rendu OpenGL des surfaces, fenêtres de sortie | video, media_api, Qt Gui |
