@@ -1,6 +1,7 @@
 #include "PreferencesDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
@@ -117,6 +118,29 @@ private slots:
         d.accept();
         QCOMPARE(rec.calls, 1);
         QCOMPARE(rec.prefs.shortcuts.at(QStringLiteral("go")), QStringLiteral("Return"));
+    }
+
+    void audioTab()
+    {
+        // Sans moteur audio : liste désactivée, message clair.
+        Recorder rec;
+        PreferencesDialog none(Preferences{}, defaultShortcuts(), rec.apply());
+        QVERIFY(!field<QComboBox>(none, "prefAudioOutput")->isEnabled());
+        QVERIFY(field<QLabel>(none, "prefAudioHelp")->text().contains(QStringLiteral("indisponible")));
+        // Sortie choisie auparavant mais absente aujourd'hui : gardée, et signalée.
+        Preferences prefs;
+        prefs.audioOutputs[QStringLiteral("Principale")] = QStringLiteral("alsa_output.debranchee");
+        AudioDeviceInfo present;
+        present.persistentId = QStringLiteral("alsa_output.presente");
+        present.name = QStringLiteral("Présente");
+        present.maxOutputChannels = 2;
+        PreferencesDialog d(prefs, defaultShortcuts(), rec.apply(), nullptr, std::vector<AudioDeviceInfo>{present});
+        auto* combo = field<QComboBox>(d, "prefAudioOutput");
+        QCOMPARE(combo->count(), 3);
+        QVERIFY(combo->currentText().contains(QStringLiteral("(absente)")));
+        QCOMPARE(d.preferences().audioOutputs.at(QStringLiteral("Principale")), QStringLiteral("alsa_output.debranchee"));
+        combo->setCurrentIndex(0); // « (aucune) »
+        QVERIFY(!d.preferences().audioOutputs.count(QStringLiteral("Principale")));
     }
 
     void passwordSection()

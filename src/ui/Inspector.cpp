@@ -7,6 +7,8 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -121,6 +123,129 @@ private:
     int m_current = 1;
 };
 
+// Cue Audio : fichier, niveau, boucles, fondus. L'inspecteur ne lit jamais le fichier : il en
+// garde seulement le chemin (le moteur audio le lit au chargement).
+class AudioSection final : public InspectorSection {
+public:
+    AudioSection(Submit submit, QWidget* parent) : InspectorSection(QStringLiteral("Audio"), std::move(submit), parent)
+    {
+        auto* form = new QFormLayout(this);
+        m_file = new QLineEdit(this);
+        m_file->setObjectName(QStringLiteral("inspectorAudioFile"));
+        m_file->setPlaceholderText(QStringLiteral("Chemin du fichier audio"));
+        auto* choose = new QPushButton(QStringLiteral("Choisir…"), this);
+        choose->setObjectName(QStringLiteral("inspectorAudioChoose"));
+        auto* fileRow = new QHBoxLayout;
+        fileRow->addWidget(m_file, 1);
+        fileRow->addWidget(choose);
+        m_level = new QDoubleSpinBox(this);
+        m_level->setObjectName(QStringLiteral("inspectorAudioLevel"));
+        m_level->setRange(-96.0, 12.0);
+        m_level->setSingleStep(0.5);
+        m_level->setDecimals(1);
+        m_level->setSuffix(QStringLiteral(" dB"));
+        m_loops = new QSpinBox(this);
+        m_loops->setObjectName(QStringLiteral("inspectorAudioLoops"));
+        m_loops->setRange(0, 100000);
+        m_loops->setSpecialValueText(QStringLiteral("∞ (infini)"));
+        m_fadeIn = new QLineEdit(this);
+        m_fadeIn->setObjectName(QStringLiteral("inspectorAudioFadeIn"));
+        m_fadeIn->setPlaceholderText(QStringLiteral("secondes"));
+        m_fadeOut = new QLineEdit(this);
+        m_fadeOut->setObjectName(QStringLiteral("inspectorAudioFadeOut"));
+        m_fadeOut->setPlaceholderText(QStringLiteral("secondes (STOP, Tout arrêter)"));
+        m_output = new QLabel(this);
+        m_output->setObjectName(QStringLiteral("inspectorAudioOutput"));
+        form->addRow(QStringLiteral("Fichier :"), fileRow);
+        form->addRow(QStringLiteral("Niveau :"), m_level);
+        form->addRow(QStringLiteral("Lectures :"), m_loops);
+        form->addRow(QStringLiteral("Fondu d'entrée :"), m_fadeIn);
+        form->addRow(QStringLiteral("Fondu de sortie :"), m_fadeOut);
+        form->addRow(QStringLiteral("Sortie :"), m_output);
+
+        connect(m_file, &QLineEdit::editingFinished, this, [this] {
+            if (m_loading || !m_project || !m_file->isModified())
+                return;
+            m_file->setModified(false);
+            setFile(m_file->text().trimmed());
+        });
+        connect(choose, &QPushButton::clicked, this, [this] {
+            if (!m_project)
+                return;
+            const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Fichier audio"), m_file->text());
+            if (!path.isEmpty())
+                setFile(path);
+        });
+        connect(m_level, &QDoubleSpinBox::editingFinished, this, [this] {
+            if (m_loading || !m_project || m_level->value() == m_currentLevel)
+                return;
+            const double db = m_level->value();
+            m_submit(edit::audio(*m_project, m_cue, QStringLiteral("Modifier le niveau"), [db](AudioParams& a) { a.levelDb = db; }));
+        });
+        connect(m_loops, &QSpinBox::editingFinished, this, [this] {
+            if (m_loading || !m_project || m_loops->value() == m_currentLoops)
+                return;
+            const int n = m_loops->value();
+            m_submit(edit::audio(*m_project, m_cue, QStringLiteral("Modifier les lectures"), [n](AudioParams& a) { a.loop.count = n; }));
+        });
+        const auto fade = [this](QLineEdit* field, bool in) {
+            connect(field, &QLineEdit::editingFinished, this, [this, field, in] {
+                if (m_loading || !m_project || !field->isModified())
+                    return;
+                field->setModified(false);
+                auto d = parseDuration(field->text());
+                if (!d) {
+                    m_submit(edit::CommandResult(d.error()));
+                    return;
+                }
+                const Duration v = d.value();
+                m_submit(edit::audio(*m_project, m_cue, in ? QStringLiteral("Modifier le fondu d'entrée")
+                                                           : QStringLiteral("Modifier le fondu de sortie"),
+                                     [v, in](AudioParams& a) { (in ? a.fadeIn : a.fadeOut) = v; }));
+            });
+        };
+        fade(m_fadeIn, true);
+        fade(m_fadeOut, false);
+    }
+    void load(const Project& p, const Cue& cue) override
+    {
+        m_loading = true;
+        m_project = &p;
+        m_cue = cue.id();
+        const auto* a = cue.paramsAs<AudioParams>();
+        if (!m_file->hasFocus() || !m_file->isModified())
+            m_file->setText(a->file);
+        m_currentLevel = a->levelDb;
+        if (!m_level->hasFocus())
+            m_level->setValue(a->levelDb);
+        m_currentLoops = a->loop.count;
+        if (!m_loops->hasFocus())
+            m_loops->setValue(a->loop.count);
+        if (!m_fadeIn->hasFocus() || !m_fadeIn->isModified())
+            m_fadeIn->setText(formatDuration(a->fadeIn));
+        if (!m_fadeOut->hasFocus() || !m_fadeOut->isModified())
+            m_fadeOut->setText(formatDuration(a->fadeOut));
+        m_output->setText(a->output);
+        m_loading = false;
+    }
+
+private:
+    void setFile(const QString& path)
+    {
+        m_submit(edit::audio(*m_project, m_cue, QStringLiteral("Choisir le fichier audio"), [path](AudioParams& a) { a.file = path; }));
+    }
+    QLineEdit* m_file;
+    QDoubleSpinBox* m_level;
+    QSpinBox* m_loops;
+    QLineEdit* m_fadeIn;
+    QLineEdit* m_fadeOut;
+    QLabel* m_output;
+    const Project* m_project = nullptr;
+    CueId m_cue;
+    double m_currentLevel = 0.0;
+    int m_currentLoops = 1;
+};
+
 class TargetsSection final : public InspectorSection {
 public:
     TargetsSection(Submit submit, QWidget* parent) : InspectorSection(QStringLiteral("Cibles"), std::move(submit), parent)
@@ -218,6 +343,7 @@ void registerBuiltinSections(InspectorSectionRegistry& registry)
     registry.add(cuetype::Group, factory<GroupSection>());
     registry.add(cuetype::Start, factory<TargetsSection>());
     registry.add(cuetype::Stop, factory<TargetsSection>());
+    registry.add(cuetype::Audio, factory<AudioSection>());
 }
 
 // ---- Inspecteur ----

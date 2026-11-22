@@ -9,12 +9,14 @@
 - Étape 2 : cœur temps réel `cueba_audio_rt` (files sans verrou, mixeur), `tst_mixer`, configuration TSan.
 - Étape 3 : décodage FFmpeg (`SourceReader`, `probe`, `countFrames`), `tst_audiodecode` ; MP3 de test dans `tests/data` (provenance documentée).
 - Étape 4 : backend PipeWire natif et moteur audio (`PipeWireBackend`, `AudioEngine`), priorité temps réel par rtkit (K21 contourné), `tst_audioengine`, `tst_pipewire` (avec `CUEBA_TEST_PIPEWIRE=1`).
+- Étape 5 : pause / reprise / tout mettre en pause / tout reprendre / redémarrer dans le moteur de cues ; type de cue Audio et son exécuteur ; chemin minimal pour entendre un son (Nouvelle cue Audio, section Audio de l'inspecteur, Préférences › Audio, moteur audio créé au démarrage) ; `tst_audioexecutor`, chaîne complète sans son dans `tst_pipewire`.
 ### Résolu
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 ### Vérifié
 - Étape 0 : `ctest` 17/17 en Debug, Release et ASan/UBSan, Linux Mint 22.
 - Étape 1 : mesures P1 à P6 de miniaudio (P1 et P3 par Claude sans son ; P2, P4, P5 par l'utilisateur). Échec sur P5 (K20, problème connu chez miniaudio : ticket #881), P2 non concluant (callback en priorité normale, K21), P1, P3 et P4 réussis.
 - Mesures silencieuses de RtAudio et de PipeWire natif (P1, P3, P5) : voir le tableau comparatif dans `TESTING.md`.
+- Étape 5 : `ctest` 22/22 en Debug, Release et ASan/UBSan (0 avertissement) ; TSan propre sur l'audio ; `tst_pipewire` (vrai PipeWire, sans son) réussi, y compris sous ASan. Rien n'a encore été écouté : procédure P5 réelle à faire.
 
 ## [Non publié] — Phase 2 (2026-11-22, terminée et validée)
 ### Ajouté

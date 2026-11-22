@@ -296,6 +296,17 @@ CommandResult waitDuration(const Project& p, CueId id, Duration d)
     });
 }
 
+CommandResult audio(const Project& p, CueId id, const QString& text, const std::function<void(AudioParams&)>& modify)
+{
+    return cue(p, id, text, [&](Cue& c) -> Result<void> {
+        auto params = paramsOf<AudioParams>(c, QStringLiteral("Audio"));
+        if (!params)
+            return params.error();
+        modify(*params.value());
+        return {};
+    });
+}
+
 CommandResult groupMode(const Project& p, CueId id, GroupMode mode)
 {
     return cue(p, id, QStringLiteral("Modifier le mode du groupe"), [&](Cue& c) -> Result<void> {

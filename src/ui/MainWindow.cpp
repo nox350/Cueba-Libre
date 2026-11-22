@@ -56,19 +56,22 @@ bool isTextInput(const QWidget* widget)
     return false;
 }
 
-MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
+MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath) : MainWindow(parent, preferencesPath, Services{}) {}
+
+MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services services)
     : QMainWindow(parent),
       m_types(createBuiltinCueTypeRegistry()),
       m_dispatcher(std::make_unique<CommandDispatcher>(ProjectBuilder::createEmpty(kUntitled, m_types))),
       m_prefsStore(std::make_unique<PreferencesStore>(preferencesPath.isEmpty() ? PreferencesStore::defaultPath()
                                                                                  : preferencesPath))
 {
+    m_audio = std::move(services.audio);
     resize(1280, 800);
     m_prefs = m_prefsStore->load();
     if (const auto& problem = m_prefsStore->problem())
         qCWarning(lcUi).noquote() << problem->message;
 
-    m_engine = new EngineHost(createBuiltinExecutorRegistry(), this);
+    m_engine = new EngineHost(createBuiltinExecutorRegistry(m_audio), std::move(services.clock), this);
     m_engine->setProject(m_dispatcher->snapshot());
 
     m_model = new CueTreeModel(*m_dispatcher, this);
@@ -119,7 +122,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     m_typeFilter = new QComboBox(m_central);
     m_typeFilter->setObjectName(QStringLiteral("typeFilter"));
     m_typeFilter->addItem(QStringLiteral("Tous les types"), QString());
-    for (const CueTypeId& type : {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop})
+    for (const CueTypeId& type : {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop, cuetype::Audio})
         m_typeFilter->addItem(cueTypeIcon(type), m_types->find(type)->displayName(), type);
     filterBar->addWidget(m_search, 1);
     filterBar->addWidget(m_typeFilter);
@@ -247,6 +250,20 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
         showStatus(problem->message);
     else if (!m_shortcutProblem.isEmpty())
         showStatus(m_shortcutProblem);
+    applyAudioPatch();
+}
+
+void MainWindow::applyAudioPatch()
+{
+    if (!m_audio)
+        return;
+    const auto it = m_prefs.audioOutputs.find(QStringLiteral("Principale"));
+    if (it == m_prefs.audioOutputs.end() || it->second.isEmpty()) {
+        showStatus(QStringLiteral("Aucune sortie audio choisie : Édition › Préférences… › Audio."));
+        return;
+    }
+    if (auto r = m_audio->applyPatch({{AudioOutputId{QStringLiteral("Principale")}, it->second, 0, 2}}); !r.ok())
+        showError(r.error().message);
 }
 
 MainWindow::~MainWindow()
@@ -310,7 +327,8 @@ void MainWindow::buildMenus()
                                                        {cuetype::Wait, QStringLiteral("newWait")},
                                                        {cuetype::Group, QStringLiteral("newGroup")},
                                                        {cuetype::Start, QStringLiteral("newStart")},
-                                                       {cuetype::Stop, QStringLiteral("newStop")}};
+                                                       {cuetype::Stop, QStringLiteral("newStop")},
+                                                       {cuetype::Audio, QStringLiteral("newAudio")}};
     for (const auto& [type, shortcutId] : creatable) {
         const ICueType* t = m_types->find(type);
         QAction* a = cueMenu->addAction(QStringLiteral("Nouvelle cue %1").arg(t->displayName()));
@@ -354,6 +372,17 @@ void MainWindow::buildMenus()
                            QStringLiteral("previous"), &MainWindow::actPrevious);
     m_next = addAction(run, QStringLiteral("actionNext"), QStringLiteral("Cue suivante"), QStringLiteral("next"),
                        &MainWindow::actNext);
+    run->addSeparator();
+    m_pauseSelection = addAction(run, QStringLiteral("actionPause"), QStringLiteral("Mettre en pause la sélection"),
+                                 QStringLiteral("pause"), &MainWindow::actPause);
+    m_resumeSelection = addAction(run, QStringLiteral("actionResume"), QStringLiteral("Reprendre la sélection"),
+                                  QStringLiteral("resume"), &MainWindow::actResume);
+    m_pauseAll = addAction(run, QStringLiteral("actionPauseAll"), QStringLiteral("Tout mettre en pause"),
+                           QStringLiteral("pauseAll"), &MainWindow::actPauseAll);
+    m_resumeAll = addAction(run, QStringLiteral("actionResumeAll"), QStringLiteral("Tout reprendre"),
+                            QStringLiteral("resumeAll"), &MainWindow::actResumeAll);
+    m_restart = addAction(run, QStringLiteral("actionRestart"), QStringLiteral("Redémarrer la sélection"),
+                          QStringLiteral("restart"), &MainWindow::actRestart);
 
     QMenu* mode = menuBar()->addMenu(QStringLiteral("&Mode"));
     m_enterShow = addAction(mode, QStringLiteral("actionEnterShowMode"), QStringLiteral("Passer en Mode &Spectacle"), {},
@@ -481,6 +510,20 @@ void MainWindow::updateActions()
         anySelectedActive = anySelectedActive || m_engine->state(id) != CueRunState::Idle;
     m_stop->setEnabled(anySelectedActive);
     m_stopAll->setEnabled(m_engine->hasActiveCues());
+    // Pause, reprise, redémarrage : actions d'exploitation, actives aussi en Mode Spectacle.
+    bool selectedPausable = false, selectedPaused = false, anyPaused = false;
+    for (const CueId& id : selection) {
+        const CueRunState st = m_engine->state(id);
+        selectedPaused = selectedPaused || st == CueRunState::Paused;
+        selectedPausable = selectedPausable || (st != CueRunState::Idle && st != CueRunState::Paused);
+    }
+    for (const auto& [id, st] : m_engine->status().active)
+        anyPaused = anyPaused || st == CueRunState::Paused;
+    m_pauseSelection->setEnabled(selectedPausable);
+    m_resumeSelection->setEnabled(selectedPaused);
+    m_pauseAll->setEnabled(m_engine->hasActiveCues());
+    m_resumeAll->setEnabled(anyPaused);
+    m_restart->setEnabled(!selection.empty());
     // PANIC reste toujours disponible : en urgence, on ne vérifie pas l'état d'abord.
 
     const CueId current = currentCue();
@@ -614,6 +657,7 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
     updated.shortcuts = next.shortcuts;
     updated.confirmDelete = next.confirmDelete;
     updated.numberIncrement = next.numberIncrement;
+    updated.audioOutputs = next.audioOutputs;
     if (password) {
         if (password->newPassword.isEmpty())
             updated.showModePassword.reset();
@@ -625,10 +669,13 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
         return Error{r.error().code, QStringLiteral("Préférences non modifiées : elles n'ont pas pu être enregistrées. %1")
                                          .arg(r.error().message)};
     }
+    const bool audioChanged = m_prefs.audioOutputs != updated.audioOutputs;
     m_prefs = std::move(updated);
     applyShortcuts(shortcuts);
     m_shortcutProblem.clear();
     updatePasswordIndicator();
+    if (audioChanged)
+        applyAudioPatch();
     return {};
 }
 
@@ -639,7 +686,7 @@ PreferencesDialog* MainWindow::createPreferencesDialog()
         [this](const Preferences& next, const std::optional<PasswordChange>& password) {
             return applyPreferences(next, password);
         },
-        this);
+        this, m_audio ? std::optional<std::vector<AudioDeviceInfo>>(m_audio->devices()) : std::nullopt);
     return dialog;
 }
 
@@ -1133,6 +1180,29 @@ void MainWindow::actGo()
     // La tête de lecture a été transmise au moteur à chaque changement de sélection (même file
     // d'opérations, donc avant ce GO) ; après un GO, c'est le moteur qui la fait avancer.
     m_engine->go();
+}
+
+void MainWindow::actPause()
+{
+    for (const CueId& id : selectedCues())
+        if (m_engine->state(id) != CueRunState::Idle)
+            m_engine->pause(id);
+}
+
+void MainWindow::actResume()
+{
+    for (const CueId& id : selectedCues())
+        if (m_engine->state(id) == CueRunState::Paused)
+            m_engine->resume(id);
+}
+
+void MainWindow::actPauseAll() { m_engine->pauseAll(); }
+void MainWindow::actResumeAll() { m_engine->resumeAll(); }
+
+void MainWindow::actRestart()
+{
+    for (const CueId& id : selectedCues())
+        m_engine->restart(id);
 }
 
 void MainWindow::actStop()

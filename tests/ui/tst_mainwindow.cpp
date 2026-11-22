@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "TimeText.h"
 #include "project/ProjectFormat.h"
+#include "support/FakeAudioEngine.h"
 #include "support/LargeProject.h"
 
 #include <QAbstractItemDelegate>
@@ -18,6 +19,7 @@
 #include <QClipboard>
 #include <QLabel>
 #include <QLoggingCategory>
+#include <QComboBox>
 #include <QDockWidget>
 #include <QToolButton>
 #include <QPointer>
@@ -172,8 +174,8 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 9, Cue 13 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
-        QCOMPARE(count, 47);
+        // Fichier 5, Édition 9, Cue 14 + 7 couleurs, Exécution 11, Mode 3, Affichage 4
+        QCOMPARE(count, 53);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -744,6 +746,119 @@ private slots:
         QCOMPARE(w.engine().state(wait), CueRunState::Running);
     }
 
+    void audioCuePlaysThroughTheAudioEngine()
+    {
+        // Phase 3, étape 5 : chemin minimal. Nouvelle cue Audio, fichier choisi dans l'inspecteur
+        // (annulable), GO, pause / reprise, fin de lecture. Moteur audio de test injecté.
+        auto audio = std::make_shared<test::FakeAudio>();
+        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Aucune sortie audio choisie")));
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        const Cue* c = w.dispatcher().project().findCue(cue);
+        QVERIFY(c && c->type() == cuetype::Audio);
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Action).data().toString(), QStringLiteral("(aucun fichier)"));
+
+        auto* file = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorAudioFile"));
+        QVERIFY(file);
+        file->setText(QStringLiteral("/media/ambiance.wav"));
+        file->setModified(true);
+        emit file->editingFinished();
+        QCOMPARE(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file, QStringLiteral("/media/ambiance.wav"));
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Action).data().toString(), QStringLiteral("ambiance.wav"));
+        QVERIFY(w.dispatcher().undo().ok());
+        QVERIFY(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file.isEmpty());
+        QVERIFY(w.dispatcher().redo().ok());
+
+        w.selectCue(cue);
+        w.engine().sync();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
+        QCOMPARE(audio->played.size(), size_t(1)); // préparée sous la tête de lecture, puis jouée
+        QCOMPARE(audio->played[0]->starts, 1);
+        QCOMPARE(audio->played[0]->spec.media.absolutePath, QStringLiteral("/media/ambiance.wav"));
+        QCOMPARE(audio->played[0]->spec.output.value, QStringLiteral("Principale"));
+
+        // Pause / reprise : actions d'exploitation, actives aussi en Mode Spectacle.
+        w.enterShowMode();
+        w.selectCue(cue);
+        QVERIFY(action(w, "actionPause")->isEnabled());
+        action(w, "actionPause")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Paused);
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString(), QStringLiteral("En pause"));
+        QCOMPARE(audio->played[0]->pauses, 1);
+        QVERIFY(action(w, "actionResume")->isEnabled());
+        action(w, "actionResume")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
+        QCOMPARE(audio->played[0]->resumes, 1);
+        QVERIFY(w.leaveShowMode().ok());
+
+        // Fin réelle de la lecture : la cue se termine.
+        audio->played[0]->state = PlaybackState::Ended;
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Idle);
+        QTRY_COMPARE(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString(), QStringLiteral("Terminée"));
+    }
+
+    void audioWithoutEngineFailsClearly()
+    {
+        MainWindow w; // aucun moteur audio (tests, ou PipeWire absent)
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), cue, QStringLiteral("f"),
+                                                   [](AudioParams& a) { a.file = QStringLiteral("/media/x.wav"); })
+                                           .value())
+                    .ok());
+        w.selectCue(cue);
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString(), QStringLiteral("Échec"));
+        QVERIFY(w.cueModel()->indexOf(cue, CueTreeModel::State).data(Qt::ToolTipRole).toString().contains(
+            QStringLiteral("Moteur audio indisponible")));
+    }
+
+    void audioOutputChosenInPreferences()
+    {
+        // Sortie « Principale » choisie dans Préférences › Audio parmi les sorties réelles
+        // (renvoyées par le moteur) ; patch appliqué, enregistré, relu au démarrage suivant.
+        auto audio = std::make_shared<test::FakeAudio>();
+        AudioDeviceInfo razer, hdmi;
+        razer.persistentId = QStringLiteral("alsa_output.usb-Razer");
+        razer.name = QStringLiteral("Razer BlackShark V2 X USB Stéréo analogique");
+        razer.maxOutputChannels = 2;
+        hdmi.persistentId = QStringLiteral("alsa_output.hdmi");
+        hdmi.name = QStringLiteral("HDA NVidia Digital Stereo (HDMI 2)");
+        hdmi.maxOutputChannels = 2;
+        audio->deviceList = {razer, hdmi};
+        {
+            MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+            QVERIFY(audio->patches.empty());
+            std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
+            auto* combo = d->findChild<QComboBox*>(QStringLiteral("prefAudioOutput"));
+            QVERIFY(combo && combo->isEnabled());
+            QCOMPARE(combo->count(), 3); // (aucune) + les deux sorties réelles
+            combo->setCurrentIndex(combo->findData(razer.persistentId));
+            d->accept();
+            QCOMPARE(d->result(), int(QDialog::Accepted));
+            QCOMPARE(audio->patches.size(), size_t(1));
+            QCOMPARE(audio->patches[0].size(), size_t(1));
+            QCOMPARE(audio->patches[0][0].output.value, QStringLiteral("Principale"));
+            QCOMPARE(audio->patches[0][0].devicePersistentId, razer.persistentId);
+            QCOMPARE(audio->patches[0][0].channelCount, 2);
+            // Mode Spectacle : les préférences (donc le patch) sont verrouillées.
+            w.enterShowMode();
+            Preferences other = w.preferences();
+            other.audioOutputs[QStringLiteral("Principale")] = hdmi.persistentId;
+            QCOMPARE(w.applyPreferences(other, std::nullopt).error().code, ErrorCode::LockedInShowMode);
+            QVERIFY(w.leaveShowMode().ok());
+        }
+        MainWindow again(nullptr, {}, MainWindow::Services{audio, nullptr});
+        QCOMPARE(audio->patches.size(), size_t(2)); // appliqué au démarrage
+        QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
+    }
+
     void invalidStoredShortcutsFallBackToDefaults()
     {
         // Réglage enregistré en conflit : valeurs par défaut, message, fichier non réécrit.
@@ -970,7 +1085,7 @@ private slots:
                                      "actionToggleEnabled", "actionIndent", "actionOutdent", "actionMoveUp", "actionMoveDown",
                                      "actionSetShowPassword", "actionPreferences",
                                      "actionNew_memo", "actionNew_wait", "actionNew_group", "actionNew_start",
-                                     "actionNew_stop"};
+                                     "actionNew_stop", "actionNew_audio"};
         for (const QString& name : editing) {
             QAction* a = action(w, name);
             QVERIFY2(!a->isEnabled(), qPrintable(name));

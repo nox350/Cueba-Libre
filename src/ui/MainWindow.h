@@ -4,6 +4,7 @@
 #include "commands/CueCommands.h"
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
+#include "media_api/IAudioEngine.h"
 #include "settings/Preferences.h"
 #include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
@@ -39,7 +40,14 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     // preferencesPath vide : fichier de préférences par défaut (PreferencesStore::defaultPath).
+    // Services fournis par la racine de composition (application) : moteur audio et horloge
+    // partagée avec le moteur de cues. Vides (tests) : pas d'audio, horloge propre au moteur.
+    struct Services {
+        std::shared_ptr<IAudioEngine> audio;
+        std::shared_ptr<const IClock> clock;
+    };
     explicit MainWindow(QWidget* parent = nullptr, const QString& preferencesPath = {});
+    MainWindow(QWidget* parent, const QString& preferencesPath, Services services);
     ~MainWindow() override;
 
     // Opérations sans boîte de dialogue (utilisées par les menus après confirmation, et par les tests).
@@ -125,6 +133,8 @@ private:
     void updatePasswordIndicator();
     void closeOpenEditors();
     void savePreferences();
+    // Patch audio de cette machine (préférences) vers le moteur audio ; message si rien n'est choisi.
+    void applyAudioPatch();
     void onEngineEvent(const EngineEvent& event);
     void onModelAboutToReset();
     void onModelReset();
@@ -174,6 +184,11 @@ private:
     void updateControlPanel();
     void actGo();
     void actStop();
+    void actPause();
+    void actResume();
+    void actPauseAll();
+    void actResumeAll();
+    void actRestart();
     void actStopAll();
     void actPanic();
     // Raccourcis globaux (Tout arrêter, PANIC) : actifs quel que soit le focus, y compris dans
@@ -193,6 +208,7 @@ private:
     bool m_followingPlayhead = false; // sélection déplacée par le moteur : ne pas renvoyer la tête de lecture
     QTreeView* m_view = nullptr;
     QString m_filePath;
+    std::shared_ptr<IAudioEngine> m_audio;
     std::unique_ptr<PreferencesStore> m_prefsStore;
     Preferences m_prefs;
     QWidget* m_central = nullptr;
@@ -238,6 +254,11 @@ private:
     QAction* m_panic = nullptr;
     QAction* m_previous = nullptr;
     QAction* m_next = nullptr;
+    QAction* m_pauseSelection = nullptr;
+    QAction* m_resumeSelection = nullptr;
+    QAction* m_pauseAll = nullptr;
+    QAction* m_resumeAll = nullptr;
+    QAction* m_restart = nullptr;
     ControlPanel* m_controlPanel = nullptr;
     Inspector* m_inspector = nullptr;
     QString m_lastError;

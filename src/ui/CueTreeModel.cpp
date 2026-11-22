@@ -1,5 +1,7 @@
 #include "CueTreeModel.h"
 
+#include <QFileInfo>
+
 #include "CueIcons.h"
 #include "Theme.h"
 #include "TimeText.h"
@@ -212,6 +214,8 @@ QString CueTreeModel::actionText(const Cue& cue) const
         return formatDuration(w->duration);
     if (const auto* g = cue.paramsAs<GroupParams>())
         return groupModeText(g->mode);
+    if (const auto* a = cue.paramsAs<AudioParams>())
+        return a->file.isEmpty() ? QStringLiteral("(aucun fichier)") : QFileInfo(a->file).fileName();
     const ICueType* type = m_project->types().find(cue.type());
     if (type && type->usesTargets()) {
         QStringList names;
@@ -232,6 +236,7 @@ QString CueTreeModel::stateText(const Cue& cue) const
         switch (it->second) {
         case CueRunState::PreWait: return QStringLiteral("Pré-attente");
         case CueRunState::PostWait: return QStringLiteral("Post-attente");
+        case CueRunState::Paused: return QStringLiteral("En pause");
         default: return QStringLiteral("En cours");
         }
     if (const auto outcome = m_outcomes.find(cue.id()); outcome != m_outcomes.end()) {

@@ -25,6 +25,11 @@
 | K21 | Priorité temps réel du thread audio. **Vérifié le 2026-11-22**, voir le détail sous le tableau | Sans elle, un callback peut être retardé de plusieurs périodes (trou de 78 ms en P2) | **Contourné dans le moteur** (étape 4) : `PipeWireBackend` demande lui-même la priorité à rtkit, et `tst_pipewire` mesure `SCHED_RR` 20. La cause exacte de l'échec du module-rt de PipeWire reste inconnue. P2 reste « non concluant » jusqu'à une nouvelle mesure avec le moteur |
 | K22 | Un Linux **sans PipeWire** (ALSA seul, PulseAudio d'origine, JACK seul) n'est pas pris en charge : le backend audio Linux est PipeWire natif | Pas de son sur ces systèmes | Décision du 2026-11-22 pour la phase 3 ; à réévaluer en phase 9 |
 | K23 | Moteur audio (étape 4) :
+| K24 | Cue Audio (étape 5) :
+- chemin de fichier absolu seulement ;
+- une seule sortie logique (« Principale ») ;
+- ni balance ni forme du fondu dans l'inspecteur (enregistrées dans le projet, modifiables plus tard) ;
+- durée du fichier non affichée (l'interface ne lit pas les médias ; elle viendra du sondage en arrière-plan) | Projet non déplaçable avec ses médias ; un seul périphérique de sortie | Étapes 6 (routage, sorties) et 7 (chemins relatifs, sondage) |
 - un seul thread de décodage pour toutes les cues ;
 - positionnement (`seek`) seulement avant le démarrage ;
 - `start(at)` vise la trame rendue à cet instant, sans compenser la latence du périphérique (identique pour toutes les cues d'une sortie) ;

@@ -2,6 +2,7 @@
 
 #include "ShortcutCatalog.h"
 #include "core/Result.h"
+#include "media_api/IAudioEngine.h"
 #include "settings/Preferences.h"
 
 #include <QDialog>
@@ -11,6 +12,7 @@
 #include <optional>
 
 class QCheckBox;
+class QComboBox;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
@@ -33,10 +35,13 @@ struct PasswordChange {
 class PreferencesDialog : public QDialog {
     Q_OBJECT
 public:
-    enum class Page { General, Shortcuts, ShowMode };
+    enum class Page { General, Shortcuts, ShowMode, Audio };
     using Apply = std::function<Result<void>(const Preferences&, const std::optional<PasswordChange>&)>;
 
-    PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent = nullptr);
+    // audioDevices : sorties réellement présentes (moteur audio) ; vide (nullopt) : moteur audio
+    // indisponible, l'onglet Audio le dit.
+    PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent = nullptr,
+                      std::optional<std::vector<AudioDeviceInfo>> audioDevices = std::nullopt);
 
     void setPage(Page page);
     Preferences preferences() const; // copie modifiée (raccourcis : écarts aux valeurs par défaut)
@@ -57,6 +62,7 @@ private:
     void buildGeneral(QTabWidget* tabs);
     void buildShortcuts(QTabWidget* tabs);
     void buildShowMode(QTabWidget* tabs);
+    void buildAudio(QTabWidget* tabs, const std::optional<std::vector<AudioDeviceInfo>>& devices);
     void refreshRow(const QString& id);
     void refreshProblems();
 
@@ -74,6 +80,7 @@ private:
     QLineEdit* m_confirm = nullptr;
     QCheckBox* m_remove = nullptr;
     QPushButton* m_ok = nullptr;
+    QComboBox* m_audioOutput = nullptr;
     bool m_refreshing = false;
 };
 

@@ -31,6 +31,9 @@ struct Preferences {
     bool confirmDelete = true; // confirmation avant de supprimer des cues (les cues en cours : toujours)
     int numberIncrement = 1;   // écart entre les numéros automatiques des nouvelles cues (1 à 1000)
     std::optional<PasswordHash> showModePassword;
+    // Patch audio de cette machine : sortie logique du projet (« Principale »…) → identifiant
+    // persistant du périphérique (nœud PipeWire). Phase 3 : seule « Principale » est utilisée.
+    std::map<QString, QString> audioOutputs;
     friend bool operator==(const Preferences&, const Preferences&) = default;
 };
 

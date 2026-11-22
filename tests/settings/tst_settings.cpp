@@ -34,6 +34,7 @@ private slots:
         QVERIFY(store.canSave());
         Preferences p;
         p.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")}, {QStringLiteral("panic"), QStringLiteral("F11")}};
+        p.audioOutputs = {{QStringLiteral("Principale"), QStringLiteral("alsa_output.usb-Razer_Razer_BlackShark_V2_X_USB_000000000001-00.analog-stereo")}};
         p.windowGeometry = QByteArray("\x01\x02géo", 6);
         p.windowState = QByteArray(300, '\xAB');
         p.confirmDelete = false;

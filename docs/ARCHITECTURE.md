@@ -140,6 +140,8 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
   - le thread temps réel de PipeWire n'appelle que `Mixer::render`.
 - **Perte d'une sortie** : ses cues passent en erreur. À son retour, elle est rouverte avec un mixeur **neuf**, et aucune cue ne reprend d'elle-même.
 - **Instants** : le rappel temps réel publie le couple (trame, instant de l'horloge du moteur de cues), qui sert à convertir `start(at)` en trame. | core, media_api, audio_rt, ffmpeg, libpipewire, Qt DBus (rtkit) |
+| `cueba_engine` (phase 3, étape 5) | Pause / reprise génériques : les tâches d'une cue gardent leur échéance et leur fonction ; une pause les retire du planificateur et les reprogramme avec leur temps restant, y compris Auto-Continue. `RunContext::fail`, `ICueRun::pause/resume`, `ICueExecutor::prepare/panic`. `AudioExecutor` ne dépend que de `IAudioEngine`. `EngineHost` peut recevoir l'horloge partagée avec l'audio et ne publie vers l'interface que ce qui change | model, scheduler, media_api |
+| `cueba-libre` (racine de composition) | Crée l'horloge partagée, `PipeWireBackend`, `AudioEngine`, puis `MainWindow` avec ces services. Sans PipeWire : démarrage normal, les cues Audio échouent avec un message (K22) | tout |
 | `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
 | `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
 | `cueba_render` | Rendu OpenGL des surfaces, fenêtres de sortie | video, media_api, Qt Gui |

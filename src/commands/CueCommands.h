@@ -109,6 +109,8 @@ CommandResult targets(const Project& p, CueId id, std::vector<CueId> targets);
 CommandResult waitDuration(const Project& p, CueId id, Duration d);
 CommandResult groupMode(const Project& p, CueId id, GroupMode mode);
 CommandResult groupLoop(const Project& p, CueId id, LoopConfig loop);
+// Paramètres d'une cue Audio (une étape d'annulation, intitulée « text ») ; refusé pour un autre type.
+CommandResult audio(const Project& p, CueId id, const QString& text, const std::function<void(AudioParams&)>& modify);
 } // namespace edit
 
 } // namespace cueba

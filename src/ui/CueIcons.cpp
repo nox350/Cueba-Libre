@@ -62,6 +62,17 @@ QIcon makeIcon(const CueTypeId& type)
         });
     if (type == cuetype::Stop)
         return draw([](QPainter& p) { p.fillRect(QRectF(3.5, 3.5, 9, 9), QColor(theme::kFailure)); });
+    if (type == cuetype::Audio)
+        return draw([](QPainter& p) { // haut-parleur et onde
+            QPainterPath body;
+            body.addPolygon(QPolygonF({QPointF(2.5, 6), QPointF(5, 6), QPointF(8.5, 3), QPointF(8.5, 13), QPointF(5, 10),
+                                       QPointF(2.5, 10)}));
+            body.closeSubpath();
+            p.fillPath(body, QColor(0x5eead4));
+            p.setPen(pen(0x5eead4));
+            p.drawArc(QRectF(7.5, 5, 5, 6), -60 * 16, 120 * 16);
+            p.drawArc(QRectF(7.5, 3, 8, 10), -55 * 16, 110 * 16);
+        });
     return draw([](QPainter& p) {
         p.setPen(pen(theme::kMuted));
         p.drawEllipse(QRectF(2.5, 2.5, 11, 11));

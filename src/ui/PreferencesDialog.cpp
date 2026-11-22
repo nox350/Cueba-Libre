@@ -1,6 +1,7 @@
 #include "PreferencesDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -21,7 +22,8 @@ namespace {
 enum Column { Category, Action, Primary, Others, Buttons, ColumnCount };
 }
 
-PreferencesDialog::PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent)
+PreferencesDialog::PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent,
+                                     std::optional<std::vector<AudioDeviceInfo>> audioDevices)
     : QDialog(parent), m_original(prefs), m_shortcuts(shortcuts), m_apply(std::move(apply))
 {
     setObjectName(QStringLiteral("preferencesDialog"));
@@ -34,6 +36,7 @@ PreferencesDialog::PreferencesDialog(const Preferences& prefs, const ShortcutMap
     buildGeneral(m_tabs);
     buildShortcuts(m_tabs);
     buildShowMode(m_tabs);
+    buildAudio(m_tabs, audioDevices);
 
     m_problems = new QLabel(this);
     m_problems->setObjectName(QStringLiteral("preferencesProblems"));
@@ -181,6 +184,39 @@ void PreferencesDialog::buildShowMode(QTabWidget* tabs)
     tabs->addTab(page, QStringLiteral("Mode Spectacle"));
 }
 
+void PreferencesDialog::buildAudio(QTabWidget* tabs, const std::optional<std::vector<AudioDeviceInfo>>& devices)
+{
+    auto* page = new QWidget(tabs);
+    auto* form = new QFormLayout(page);
+    m_audioOutput = new QComboBox(page);
+    m_audioOutput->setObjectName(QStringLiteral("prefAudioOutput"));
+    m_audioOutput->addItem(QStringLiteral("(aucune)"), QString());
+    const auto stored = m_original.audioOutputs.find(QStringLiteral("Principale"));
+    const QString current = stored == m_original.audioOutputs.end() ? QString() : stored->second;
+    bool currentFound = current.isEmpty();
+    if (devices) {
+        // Liste réelle des sorties de cette machine, telle que le moteur audio la renvoie.
+        for (const AudioDeviceInfo& d : *devices) {
+            m_audioOutput->addItem(QStringLiteral("%1 — %2 canaux").arg(d.name).arg(d.maxOutputChannels), d.persistentId);
+            currentFound = currentFound || d.persistentId == current;
+        }
+    }
+    if (!currentFound) // choisie auparavant, absente aujourd'hui : gardée, et signalée
+        m_audioOutput->addItem(QStringLiteral("%1 (absente)").arg(current), current);
+    m_audioOutput->setCurrentIndex(std::max(0, m_audioOutput->findData(current)));
+    form->addRow(QStringLiteral("Sortie « Principale » :"), m_audioOutput);
+    auto* help = new QLabel(devices ? QStringLiteral("Sorties présentes sur cette machine (PipeWire). Les cues Audio jouent sur la "
+                                                     "sortie « Principale » ; une cue ne vise qu'un seul périphérique.")
+                                    : QStringLiteral("Moteur audio indisponible : PipeWire est absent ou injoignable. Les cues "
+                                                     "Audio ne peuvent pas jouer."),
+                            page);
+    help->setObjectName(QStringLiteral("prefAudioHelp"));
+    help->setWordWrap(true);
+    form->addRow(help);
+    m_audioOutput->setEnabled(devices.has_value());
+    tabs->addTab(page, QStringLiteral("Audio"));
+}
+
 void PreferencesDialog::setPage(Page page) { m_tabs->setCurrentIndex(static_cast<int>(page)); }
 
 Preferences PreferencesDialog::preferences() const
@@ -189,6 +225,11 @@ Preferences PreferencesDialog::preferences() const
     p.confirmDelete = m_confirmDelete->isChecked();
     p.numberIncrement = m_increment->value();
     p.shortcuts = storeShortcuts(m_shortcuts, m_original.shortcuts);
+    const QString device = m_audioOutput->currentData().toString();
+    if (device.isEmpty())
+        p.audioOutputs.erase(QStringLiteral("Principale"));
+    else
+        p.audioOutputs[QStringLiteral("Principale")] = device;
     return p;
 }
 

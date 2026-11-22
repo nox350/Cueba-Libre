@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 #include "Theme.h"
+#include "audio/AudioEngine.h"
+#include "audio/PipeWireBackend.h"
 #include "ffmpeg/FfmpegInfo.h"
 #include "log/Log.h"
 
@@ -35,7 +37,19 @@ int main(int argc, char* argv[])
 #endif
     }
 
-    cueba::ui::MainWindow window;
+    // Racine de composition : seul endroit qui crée les implémentations concrètes. Une horloge
+    // partagée par le moteur de cues et le moteur audio (mêmes instants pour start(at)).
+    auto clock = std::make_shared<cueba::SteadyClock>();
+    std::shared_ptr<cueba::IAudioEngine> audio;
+    if (auto backend = cueba::audio::PipeWireBackend::create(); backend.ok()) {
+        audio = std::make_shared<cueba::audio::AudioEngine>(std::move(backend).value(), *clock);
+        qCInfo(cueba::lcApp) << "Audio : PipeWire natif," << audio->devices().size() << "sortie(s) trouvée(s)";
+    } else {
+        // Sans PipeWire (K22) : l'application fonctionne, les cues Audio échouent avec ce message.
+        qCWarning(cueba::lcApp).noquote() << "Audio indisponible :" << backend.error().message;
+    }
+
+    cueba::ui::MainWindow window(nullptr, {}, cueba::ui::MainWindow::Services{audio, clock});
     window.show();
     const int status = QApplication::exec();
     qCInfo(cueba::lcApp) << "Arrêt normal, code" << status;

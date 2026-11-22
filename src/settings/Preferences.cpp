@@ -80,6 +80,12 @@ QByteArray serializePreferences(const Preferences& prefs)
         {QStringLiteral("confirmDelete"), prefs.confirmDelete},
         {QStringLiteral("numberIncrement"), prefs.numberIncrement},
     };
+    if (!prefs.audioOutputs.empty()) {
+        QJsonObject outputs;
+        for (const auto& [output, device] : prefs.audioOutputs)
+            outputs.insert(output, device);
+        root.insert(QStringLiteral("audioOutputs"), outputs);
+    }
     if (prefs.showModePassword)
         root.insert(QStringLiteral("showModePassword"),
                     QJsonObject{{QStringLiteral("salt"), QString::fromLatin1(prefs.showModePassword->salt.toBase64())},
@@ -127,6 +133,17 @@ Result<Preferences> parsePreferences(const QByteArray& data)
             return invalid(QStringLiteral("window"));
         prefs.windowGeometry = geometry.value();
         prefs.windowState = state.value();
+    }
+    const QJsonValue outputs = root.value(u"audioOutputs");
+    if (!outputs.isUndefined()) {
+        if (!outputs.isObject())
+            return invalid(QStringLiteral("audioOutputs"));
+        const QJsonObject o = outputs.toObject();
+        for (auto it = o.begin(); it != o.end(); ++it) {
+            if (!it.value().isString())
+                return invalid(QStringLiteral("sortie audio « %1 »").arg(it.key()));
+            prefs.audioOutputs.emplace(it.key(), it.value().toString());
+        }
     }
     const QJsonValue confirm = root.value(u"confirmDelete");
     if (!confirm.isUndefined()) {
