@@ -427,6 +427,132 @@ ListEditResult move(const Project& p, const std::vector<CueId>& ids, const Conta
     return out;
 }
 
+namespace {
+
+// Racines de la sélection, toutes dans le même conteneur (renvoyé dans « parent »).
+Result<std::vector<CueId>> siblingRoots(const Project& p, const std::vector<CueId>& ids, ContainerRef& parent)
+{
+    std::vector<CueId> roots = displayOrderRoots(p, ids);
+    if (roots.empty())
+        return nothingToDo();
+    parent = p.locationOf(roots.front())->parent;
+    for (const CueId& root : roots)
+        if (!(p.locationOf(root)->parent == parent))
+            return Error{ErrorCode::InvalidArgument,
+                         QStringLiteral("Les cues sélectionnées doivent être dans le même groupe ou la même liste.")};
+    return roots;
+}
+
+ListEditResult shift(const Project& p, const std::vector<CueId>& ids, bool up, const edit::CueVisibility& visible)
+{
+    ContainerRef parent = ContainerRef::list({});
+    auto rootsResult = siblingRoots(p, ids, parent);
+    if (!rootsResult.ok())
+        return rootsResult.error();
+    const std::vector<CueId> roots = std::move(rootsResult).value();
+    const std::unordered_set<CueId> moving(roots.begin(), roots.end());
+    std::vector<CueId> order = *p.childrenOf(parent); // simulation des déplacements successifs
+    std::vector<CueId> shown;                          // sœurs prises en compte (visibles ou déplacées)
+    for (const CueId& c : order)
+        if (moving.count(c) || !visible || visible(c))
+            shown.push_back(c);
+
+    // Suites contiguës (dans « shown ») et leur voisine, qui ne bouge pas.
+    struct Run {
+        std::vector<CueId> cues;
+        CueId neighbour;
+    };
+    std::vector<Run> runs;
+    for (size_t i = 0; i < shown.size();) {
+        if (!moving.count(shown[i])) {
+            ++i;
+            continue;
+        }
+        Run run;
+        const size_t start = i;
+        while (i < shown.size() && moving.count(shown[i]))
+            run.cues.push_back(shown[i++]);
+        if (up && start > 0)
+            run.neighbour = shown[start - 1];
+        else if (!up && i < shown.size())
+            run.neighbour = shown[i];
+        if (!run.neighbour.isNull())
+            runs.push_back(std::move(run));
+    }
+    if (runs.empty())
+        return Error{ErrorCode::InvalidArgument, up ? QStringLiteral("Déjà en haut du conteneur.")
+                                                    : QStringLiteral("Déjà en bas du conteneur.")};
+    // Monter : de haut en bas, chaque suite juste avant sa voisine. Descendre : de bas en haut,
+    // chaque suite juste après sa voisine (devant la cue qui la suit à ce moment-là).
+    if (!up)
+        std::reverse(runs.begin(), runs.end());
+    std::vector<std::unique_ptr<ICommand>> steps;
+    for (const Run& run : runs) {
+        CueId before = run.neighbour;
+        if (!up) {
+            const auto it = std::find(order.begin(), order.end(), run.neighbour) + 1;
+            before = it == order.end() ? CueId() : *it;
+        }
+        steps.push_back(std::make_unique<MoveCuesCommand>(run.cues, parent, before));
+        const std::unordered_set<CueId> inRun(run.cues.begin(), run.cues.end());
+        std::erase_if(order, [&](const CueId& c) { return inRun.count(c) > 0; });
+        const auto at = before.isNull() ? order.end() : std::find(order.begin(), order.end(), before);
+        order.insert(at, run.cues.begin(), run.cues.end());
+    }
+    ListEdit out;
+    out.command = std::make_unique<CompositeCommand>(up ? QStringLiteral("Monter") : QStringLiteral("Descendre"),
+                                                     std::move(steps));
+    out.select = roots;
+    return out;
+}
+
+} // namespace
+
+ListEditResult moveUp(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible)
+{
+    return shift(p, ids, true, visible);
+}
+
+ListEditResult moveDown(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible)
+{
+    return shift(p, ids, false, visible);
+}
+
+ListEditResult intoPreviousGroup(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible)
+{
+    ContainerRef parent = ContainerRef::list({});
+    auto roots = siblingRoots(p, ids, parent);
+    if (!roots.ok())
+        return roots.error();
+    const std::vector<CueId>& children = *p.childrenOf(parent);
+    const std::unordered_set<CueId> moving(roots.value().begin(), roots.value().end());
+    CueId previous;
+    for (auto it = std::find(children.begin(), children.end(), roots.value().front()); it != children.begin();) {
+        --it;
+        if (!moving.count(*it) && (!visible || visible(*it))) {
+            previous = *it;
+            break;
+        }
+    }
+    if (previous.isNull() || !p.canContainChildren(ContainerRef::group(previous)))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("La cue qui précède n'est pas un groupe.")};
+    return move(p, roots.value(), ContainerRef::group(previous), {});
+}
+
+ListEditResult outOfGroup(const Project& p, const std::vector<CueId>& ids)
+{
+    ContainerRef parent = ContainerRef::list({});
+    auto roots = siblingRoots(p, ids, parent);
+    if (!roots.ok())
+        return roots.error();
+    if (parent.isList())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Ces cues ne sont pas dans un groupe.")};
+    const Location groupLoc = *p.locationOf(parent.groupId());
+    const std::vector<CueId>& siblings = *p.childrenOf(groupLoc.parent);
+    const size_t next = static_cast<size_t>(groupLoc.index) + 1;
+    return move(p, roots.value(), groupLoc.parent, next < siblings.size() ? siblings[next] : CueId());
+}
+
 ListEditResult createFromFiles(const Project& p, const QStringList& files, FileDropLayout layout,
                                const ContainerRef& parent, CueId before)
 {

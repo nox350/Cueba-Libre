@@ -5,6 +5,7 @@
 
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -105,6 +106,17 @@ ListEditResult ungroup(const Project& p, CueId group, ReferencePolicy policy);
 // Remarque ajoutée quand une cue en Auto-Continue ou Auto-Follow entre dans un groupe parallèle
 // ou en sort : son enchaînement y est ignoré (règle R7), ou s'applique de nouveau.
 ListEditResult move(const Project& p, const std::vector<CueId>& ids, const ContainerRef& parent, CueId before);
+// Cues visibles (filtre de la liste) ; nulle : toutes. Sert à choisir la voisine sautée.
+using CueVisibility = std::function<bool(CueId)>;
+// Monter / descendre d'un cran dans leur conteneur, toutes dans le même conteneur : chaque suite
+// contiguë saute la sœur visible voisine. Une seule étape d'annulation, UUID conservés. Refusé
+// si rien ne bouge (déjà en haut ou en bas).
+ListEditResult moveUp(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible = {});
+ListEditResult moveDown(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible = {});
+// Entrer à la fin du groupe visible qui précède la première cue, ou sortir du groupe parent
+// (juste après lui). Mêmes remarques que move (enchaînement et groupe parallèle).
+ListEditResult intoPreviousGroup(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible = {});
+ListEditResult outOfGroup(const Project& p, const std::vector<CueId>& ids);
 // Une cue par fichier, du type qui l'accepte (ICueType::acceptsMediaFile), juste avant
 // « before » (à la fin si nul), éventuellement dans un nouveau groupe. Une seule étape
 // d'annulation. Refusé, sans rien créer, si un fichier n'est accepté par aucun type.

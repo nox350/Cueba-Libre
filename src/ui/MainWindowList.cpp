@@ -104,6 +104,8 @@ QMenu* MainWindow::createContextMenu()
     menu->addMenu(m_colorMenu);
     menu->addAction(m_toggleEnabled);
     menu->addSeparator();
+    menu->addAction(m_moveUp);
+    menu->addAction(m_moveDown);
     menu->addAction(m_indent);
     menu->addAction(m_outdent);
     menu->addSeparator();

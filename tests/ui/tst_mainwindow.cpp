@@ -167,12 +167,12 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 8, Cue 11 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
-        QCOMPARE(count, 44);
+        // Fichier 5, Édition 8, Cue 13 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
+        QCOMPARE(count, 46);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
-        QCOMPARE(count, 20); // 5 presse-papiers/suppression, 3 groupes, 7 couleurs, activation, 2 groupes, 2 affichage
+        QCOMPARE(count, 22); // 5 presse-papiers/suppression, 3 groupes, 7 couleurs, activation, 4 déplacements, 2 affichage
     }
 
     void createAndEditWithUndo()
@@ -599,7 +599,8 @@ private slots:
         const QStringList editing = {"actionCut", "actionPaste", "actionDuplicate", "actionGroup", "actionUngroup",
                                      "actionRenumber", "actionColor_red", "actionColor_none",
                                      "actionNew", "actionOpen", "actionUndo", "actionRedo", "actionDelete",
-                                     "actionToggleEnabled", "actionIndent", "actionOutdent", "actionSetShowPassword",
+                                     "actionToggleEnabled", "actionIndent", "actionOutdent", "actionMoveUp", "actionMoveDown",
+                                     "actionSetShowPassword",
                                      "actionNew_memo", "actionNew_wait", "actionNew_group", "actionNew_start",
                                      "actionNew_stop"};
         for (const QString& name : editing) {
@@ -813,6 +814,62 @@ private slots:
         before = projectJson(w);
         QVERIFY(!w.cueView()->model()->removeRows(0, 1, listRow(w)));
         QCOMPARE(projectJson(w), before);
+    }
+
+    void moveCommandsActOnSelection()
+    {
+        // Monter / Descendre / Entrer / Sortir par les actions : sur la sélection, une étape
+        // d'annulation chacune, sélection conservée ; avec un filtre, la voisine est visible.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Group).ok()); // 1
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 2
+        QVERIFY(w.createCue(cuetype::Memo).ok());  // 3
+        QVERIFY(w.createCue(cuetype::Wait).ok());  // 4
+        const std::vector<CueId> ids = rootCues(w);
+        const CueId group = ids[0], m2 = ids[1], m3 = ids[2], wait = ids[3];
+        using V = std::vector<CueId>;
+
+        w.selectCues({m3, wait});
+        QVERIFY(action(w, "actionMoveUp")->isEnabled());
+        action(w, "actionMoveUp")->trigger();
+        QCOMPARE(rootCues(w), (V{group, m3, wait, m2}));
+        QCOMPARE(w.selectedCues(), (V{m3, wait}));
+        QCOMPARE(w.dispatcher().undoText(), QStringLiteral("Monter"));
+        action(w, "actionMoveDown")->trigger();
+        QCOMPARE(rootCues(w), (V{group, m2, m3, wait}));
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(rootCues(w), (V{group, m3, wait, m2}));
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(rootCues(w), ids);
+        // Déjà en bas : message, rien ne change.
+        w.selectCue(wait);
+        const QString undo = w.dispatcher().undoText();
+        action(w, "actionMoveDown")->trigger();
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("en bas")));
+        QCOMPARE(w.dispatcher().undoText(), undo);
+
+        // Entrer dans le groupe : la sélection entière ; l'enchaînement en groupe parallèle est signalé.
+        QVERIFY(w.dispatcher().execute(edit::groupMode(w.dispatcher().project(), group, GroupMode::Parallel).value()).ok());
+        QVERIFY(w.dispatcher().execute(edit::continueMode(w.dispatcher().project(), m3, ContinueMode::AutoContinue).value()).ok());
+        w.selectCues({m2, m3});
+        action(w, "actionIndent")->trigger();
+        QCOMPARE(childrenOf(w, group), (V{m2, m3}));
+        QCOMPARE(w.selectedCues(), (V{m2, m3}));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Auto-Continue est ignoré")));
+        QVERIFY(w.cueView()->isExpanded(w.viewIndex(group)));
+        QVERIFY(action(w, "actionOutdent")->isEnabled());
+        action(w, "actionOutdent")->trigger();
+        QCOMPARE(rootCues(w), (V{group, m2, m3, wait}));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("s'applique de nouveau")));
+
+        // Filtre : 2 et 3 masquées ; l'attente monte devant le groupe, la voisine visible.
+        for (const auto& [id, name] : {std::pair{group, "alto"}, {m2, "bleu"}, {m3, "bleu"}, {wait, "alto"}})
+            QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(id, CueTreeModel::Name), QString::fromUtf8(name)));
+        w.setFilter(QStringLiteral("alto"));
+        w.selectCue(wait);
+        action(w, "actionMoveUp")->trigger();
+        QCOMPARE(rootCues(w), (V{wait, group, m2, m3}));
+        QCOMPARE(w.currentCue(), wait);
     }
 
     void dragDropKeepsStopTarget()

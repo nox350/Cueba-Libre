@@ -65,6 +65,11 @@ public:
     // (Ctrl, ou paquet d'une autre instance), ou fichiers. Une étape d'annulation ; refusé en
     // Mode Spectacle. before : cue devant laquelle déposer (nulle : fin du conteneur).
     Result<void> dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before);
+    // Monter / descendre d'un cran, entrer dans le groupe précédent, sortir du groupe : la
+    // sélection, dans son conteneur ; avec un filtre, la voisine prise en compte est visible.
+    Result<void> moveSelection(bool up);
+    Result<void> indentSelection();
+    Result<void> outdentSelection();
     Result<void> groupSelection();
     Result<void> ungroupCurrent(ReferencePolicy policy);
     Result<void> renumberSelection(qint64 start, qint64 increment);
@@ -139,6 +144,9 @@ private:
     void actGroup();
     void actUngroup();
     void actRenumber();
+    void actMoveUp();
+    void actMoveDown();
+    edit::CueVisibility visibleCues() const;
     void actIndent();
     void actOutdent();
     void actEnterShowMode();
@@ -201,6 +209,8 @@ private:
     QAction* m_collapseAll = nullptr;
     QMenu* m_colorMenu = nullptr;
     std::vector<QAction*> m_colorActions;
+    QAction* m_moveUp = nullptr;
+    QAction* m_moveDown = nullptr;
     QAction* m_indent = nullptr;
     QAction* m_outdent = nullptr;
     QAction* m_go = nullptr;

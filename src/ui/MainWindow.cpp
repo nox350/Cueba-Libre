@@ -319,6 +319,10 @@ void MainWindow::buildMenus()
                                 {}, &MainWindow::actToggleEnabled);
     m_indent = addAction(cueMenu, QStringLiteral("actionIndent"), QStringLiteral("Mettre dans le groupe précédent"),
                          QStringLiteral("enterGroup"), &MainWindow::actIndent);
+    m_moveUp = addAction(cueMenu, QStringLiteral("actionMoveUp"), QStringLiteral("Monter"), QStringLiteral("moveUp"),
+                         &MainWindow::actMoveUp);
+    m_moveDown = addAction(cueMenu, QStringLiteral("actionMoveDown"), QStringLiteral("Descendre"),
+                           QStringLiteral("moveDown"), &MainWindow::actMoveDown);
     m_outdent = addAction(cueMenu, QStringLiteral("actionOutdent"), QStringLiteral("Sortir du groupe"),
                           QStringLiteral("leaveGroup"), &MainWindow::actOutdent);
     buildListActions(editMenu, cueMenu);
@@ -489,6 +493,8 @@ void MainWindow::updateActions()
         }
         canOutdent = !loc->parent.isList();
     }
+    m_moveUp->setEnabled(editing && !selection.empty());
+    m_moveDown->setEnabled(editing && !selection.empty());
     m_indent->setEnabled(editing && canIndent);
     m_outdent->setEnabled(editing && canOutdent);
 }
@@ -950,33 +956,62 @@ void MainWindow::actToggleEnabled()
         showError(r.error().message);
 }
 
-void MainWindow::actIndent()
+edit::CueVisibility MainWindow::visibleCues() const
+{
+    if (!m_proxy->isActive())
+        return {};
+    return [this](CueId c) { return viewIndex(c).isValid(); };
+}
+
+Result<void> MainWindow::moveSelection(bool up)
 {
     const Project& p = m_dispatcher->project();
-    const CueId cue = currentCue();
-    const auto loc = p.locationOf(cue);
-    if (!loc || loc->index == 0)
-        return;
-    const CueId previous = (*p.childrenOf(loc->parent))[static_cast<size_t>(loc->index - 1)];
-    m_keepCurrent = cue;
-    if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, ContainerRef::group(previous), -1)); !r.ok())
+    m_keepCurrent = currentCue();
+    return applyListEdit(up ? edit::moveUp(p, selectedCues(), visibleCues())
+                            : edit::moveDown(p, selectedCues(), visibleCues()));
+}
+
+Result<void> MainWindow::indentSelection()
+{
+    m_keepCurrent = currentCue();
+    if (auto r = applyListEdit(edit::intoPreviousGroup(m_dispatcher->project(), selectedCues(), visibleCues())); !r.ok())
+        return r;
+    // Le groupe d'arrivée est déplié pour que les cues déplacées restent visibles.
+    if (const auto loc = m_dispatcher->project().locationOf(currentCue()); loc && !loc->parent.isList()) {
+        m_collapsed.erase(loc->parent.groupId());
+        if (const QModelIndex i = viewIndex(loc->parent.groupId()); i.isValid())
+            m_view->expand(i);
+    }
+    return {};
+}
+
+Result<void> MainWindow::outdentSelection()
+{
+    m_keepCurrent = currentCue();
+    return applyListEdit(edit::outOfGroup(m_dispatcher->project(), selectedCues()));
+}
+
+void MainWindow::actMoveUp()
+{
+    if (auto r = moveSelection(true); !r.ok())
         showError(r.error().message);
-    m_collapsed.erase(previous);
-    if (const QModelIndex i = viewIndex(previous); i.isValid())
-        m_view->expand(i);
+}
+
+void MainWindow::actMoveDown()
+{
+    if (auto r = moveSelection(false); !r.ok())
+        showError(r.error().message);
+}
+
+void MainWindow::actIndent()
+{
+    if (auto r = indentSelection(); !r.ok())
+        showError(r.error().message);
 }
 
 void MainWindow::actOutdent()
 {
-    const Project& p = m_dispatcher->project();
-    const CueId cue = currentCue();
-    const auto loc = p.locationOf(cue);
-    if (!loc || loc->parent.isList())
-        return;
-    const auto groupLoc = p.locationOf(loc->parent.groupId());
-    m_keepCurrent = cue;
-    if (auto r = m_dispatcher->execute(std::make_unique<MoveCueCommand>(cue, groupLoc->parent, groupLoc->index + 1));
-        !r.ok())
+    if (auto r = outdentSelection(); !r.ok())
         showError(r.error().message);
 }
 

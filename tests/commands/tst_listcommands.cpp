@@ -116,6 +116,10 @@ private slots:
         checkRoundTrip(d, must(edit::move(p, {f.m2, f.m5}, ContainerRef::group(f.g1), f.w12)));
         checkRoundTrip(d, must(edit::move(p, {f.m411, f.m11}, L, {})));
         checkRoundTrip(d, must(edit::renumber(p, {f.m2, f.s3, f.m5}, 10, 10)));
+        checkRoundTrip(d, must(edit::moveUp(p, {f.m2, f.g4})));
+        checkRoundTrip(d, must(edit::moveDown(p, {f.g1, f.s3})));
+        checkRoundTrip(d, must(edit::intoPreviousGroup(p, {f.m2, f.s3})));
+        checkRoundTrip(d, must(edit::outOfGroup(p, {f.m11, f.w12})));
         checkRoundTrip(d, must(edit::colorMany(p, {f.m2, f.g4}, CueColor::Blue)));
         checkRoundTrip(d, must(edit::enabledMany(p, {f.m2, f.m411}, false)));
         checkRoundTrip(d, must(edit::paste(p, extractFragment(p, {f.g4}), ContainerRef::group(f.g1), 1)));
@@ -384,6 +388,95 @@ private slots:
         QVERIFY(must(edit::move(d.project(), {f.m5}, ContainerRef::group(f.g1), {})).notes.isEmpty());
     }
 
+    void moveUpAndDown()
+    {
+        // Racines : 1 [1.1, 1.2] · 2 · 3 · 4 [4.1 [4.1.1]] · 5
+        Fixture f;
+        const Project p = f.build();
+        const auto run = [&](const std::function<ListEditResult(const Project&)>& make) {
+            CommandDispatcher d(p);
+            ListEdit e = must(make(d.project()));
+            const std::vector<CueId> select = e.select;
+            if (!d.execute(std::move(e.command)).ok())
+                qFatal("execute");
+            if (d.undoText() != QStringLiteral("Monter") && d.undoText() != QStringLiteral("Descendre"))
+                qFatal("une seule étape d'annulation attendue");
+            return std::make_pair(rootChildren(d), select);
+        };
+        using V = std::vector<CueId>;
+        // Une cue ; une suite contiguë ; une sélection discontinue.
+        QCOMPARE(run([&](const Project& q) { return edit::moveUp(q, {f.s3}); }).first, (V{f.g1, f.s3, f.m2, f.g4, f.m5}));
+        QCOMPARE(run([&](const Project& q) { return edit::moveUp(q, {f.s3, f.m2}); }).first,
+                 (V{f.m2, f.s3, f.g1, f.g4, f.m5}));
+        QCOMPARE(run([&](const Project& q) { return edit::moveUp(q, {f.m2, f.g4}); }).first,
+                 (V{f.m2, f.g1, f.g4, f.s3, f.m5}));
+        QCOMPARE(run([&](const Project& q) { return edit::moveDown(q, {f.g1, f.s3}); }).first,
+                 (V{f.m2, f.g1, f.g4, f.s3, f.m5}));
+        QCOMPARE(run([&](const Project& q) { return edit::moveDown(q, {f.m2, f.g4}); }).first,
+                 (V{f.g1, f.s3, f.m2, f.m5, f.g4}));
+        // Au bord : la suite du haut reste, l'autre monte ; sélection conservée, ordre d'affichage.
+        const auto edge = run([&](const Project& q) { return edit::moveUp(q, {f.s3, f.g1}); });
+        QCOMPARE(edge.first, (V{f.g1, f.s3, f.m2, f.g4, f.m5}));
+        QCOMPARE(edge.second, (V{f.g1, f.s3}));
+        // Dans un groupe.
+        {
+            CommandDispatcher d(p);
+            QVERIFY(d.execute(must(edit::moveUp(d.project(), {f.w12})).command).ok());
+            QCOMPARE(d.project().findCue(f.g1)->children(), (V{f.w12, f.m11}));
+        }
+        // Voisine masquée sautée (2 et 3 masquées).
+        const edit::CueVisibility visible = [&](CueId c) { return c != f.m2 && c != f.s3; };
+        QCOMPARE(run([&](const Project& q) { return edit::moveUp(q, {f.g4}, visible); }).first,
+                 (V{f.g4, f.g1, f.m2, f.s3, f.m5}));
+        QCOMPARE(run([&](const Project& q) { return edit::moveDown(q, {f.g1}, visible); }).first,
+                 (V{f.m2, f.s3, f.g4, f.g1, f.m5}));
+
+        // Refus : déjà en haut / en bas, conteneurs différents, rien de sélectionné.
+        QVERIFY(edit::moveUp(p, {f.g1}).error().message.contains(QStringLiteral("en haut")));
+        QVERIFY(!edit::moveUp(p, {f.g1, f.m2}).ok());
+        QVERIFY(edit::moveDown(p, {f.m5}).error().message.contains(QStringLiteral("en bas")));
+        QVERIFY(edit::moveUp(p, {f.m11, f.m2}).error().message.contains(QStringLiteral("même groupe")));
+        QVERIFY(!edit::moveDown(p, {}).ok());
+        // Une cue et son groupe : seul le groupe compte.
+        QCOMPARE(run([&](const Project& q) { return edit::moveDown(q, {f.g1, f.m11}); }).first,
+                 (V{f.m2, f.g1, f.s3, f.g4, f.m5}));
+    }
+
+    void enterAndLeaveGroup()
+    {
+        Fixture f;
+        CommandDispatcher d(f.build());
+        using V = std::vector<CueId>;
+        // Entrer : à la fin du groupe qui précède ; sortir : juste après le groupe.
+        ListEdit in = must(edit::intoPreviousGroup(d.project(), {f.s3, f.m2}));
+        QCOMPARE(in.select, (V{f.m2, f.s3}));
+        QVERIFY(d.execute(std::move(in.command)).ok());
+        QCOMPARE(d.project().findCue(f.g1)->children(), (V{f.m11, f.w12, f.m2, f.s3}));
+        QVERIFY(d.execute(must(edit::outOfGroup(d.project(), {f.m2, f.s3})).command).ok());
+        QCOMPARE(rootChildren(d), (V{f.g1, f.m2, f.s3, f.g4, f.m5}));
+        QVERIFY(d.execute(must(edit::outOfGroup(d.project(), {f.m411})).command).ok());
+        QCOMPARE(d.project().findCue(f.g4)->children(), (V{f.g41, f.m411}));
+        QVERIFY(d.execute(must(edit::intoPreviousGroup(d.project(), {f.m411})).command).ok());
+        QCOMPARE(d.project().findCue(f.g41)->children(), V{f.m411});
+
+        // Refus : la cue qui précède n'est pas un groupe, aucune ne précède, pas dans un groupe.
+        QVERIFY(edit::intoPreviousGroup(d.project(), {f.s3}).error().message.contains(QStringLiteral("pas un groupe")));
+        QVERIFY(!edit::intoPreviousGroup(d.project(), {f.g1}).ok());
+        QVERIFY(edit::outOfGroup(d.project(), {f.m2}).error().message.contains(QStringLiteral("pas dans un groupe")));
+        QVERIFY(!edit::outOfGroup(d.project(), {f.m11, f.m2}).ok());
+        // Avec un filtre : le groupe visible qui précède (2 masquée).
+        const edit::CueVisibility visible = [&](CueId c) { return c != f.m2; };
+        QVERIFY(d.execute(must(edit::intoPreviousGroup(d.project(), {f.s3}, visible)).command).ok());
+        QCOMPARE(d.project().findCue(f.g1)->children(), (V{f.m11, f.w12, f.s3}));
+
+        // Remarque R7 en entrant dans un groupe parallèle.
+        QVERIFY(d.execute(edit::groupMode(d.project(), f.g4, GroupMode::Parallel).value()).ok());
+        QVERIFY(d.execute(edit::continueMode(d.project(), f.m5, ContinueMode::AutoFollow).value()).ok());
+        ListEdit note = must(edit::intoPreviousGroup(d.project(), {f.m5}));
+        QCOMPARE(note.notes.size(), 1);
+        QVERIFY(note.notes[0].contains(QStringLiteral("Auto-Follow est ignoré")));
+    }
+
     void showModeRefusesListEdits()
     {
         Fixture f;
@@ -395,6 +488,10 @@ private slots:
         edits.push_back(edit::duplicate(d.project(), {f.m2}));
         edits.push_back(edit::renumber(d.project(), {f.m2}, 50, 1));
         edits.push_back(edit::ungroup(d.project(), f.g1, ReferencePolicy::Keep));
+        edits.push_back(edit::moveUp(d.project(), {f.m2}));
+        edits.push_back(edit::moveDown(d.project(), {f.m2}));
+        edits.push_back(edit::intoPreviousGroup(d.project(), {f.m2}));
+        edits.push_back(edit::outOfGroup(d.project(), {f.m11}));
         for (auto& r : edits) {
             QVERIFY(r.ok());
             auto refused = d.execute(std::move(r).value().command);
