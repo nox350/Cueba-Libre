@@ -9,7 +9,7 @@
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 ### Vérifié
 - Étape 0 : `ctest` 17/17 en Debug, Release et ASan/UBSan, Linux Mint 22.
-- Étape 1 : `audio-probe` compilé sans avertissement ; énumération essayée sans son ; mesures de lecture à faire par l'utilisateur.
+- Étape 1 : mesures P1 à P6 de miniaudio (P1 et P3 par Claude sans son ; P2, P4, P5 par l'utilisateur). Échec sur P5 (K20), P2 réussi avec réserve, P1, P3 et P4 réussis.
 
 ## [Non publié] — Phase 2 (2026-11-22, terminée et validée)
 ### Ajouté

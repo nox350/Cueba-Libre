@@ -202,7 +202,18 @@ Constats déjà faits le 2026-11-22, par l'énumération seule et sans aucun son
    - ce que vous avez entendu (coupures, craquements, son déplacé au débranchement) ;
    - les périphériques réellement écoutables.
 
-Résultat : à exécuter par l'utilisateur. La décision (miniaudio confirmée, RtAudio, ou PipeWire natif) se prendra à partir de ces résultats.
+Résultats du 2026-11-22, miniaudio 0.11.26, Linux Mint 22, PipeWire 1.0.5. P1 et P3 ont été exécutés par Claude (sans son) ; P2, P4 et P5 par l'utilisateur, une étape à la fois. Rapports dans `~/cueba-mesures/`.
+
+| # | Seuil | Mesure | Résultat |
+|---|---|---|---|
+| P1 | 100 % des sorties, rien d'inventé | PulseAudio : 3/3 sorties de `pactl`. ALSA : les 11 sorties d'`aplay -l`, plus 6 entrées HDMI fantômes (`:0,0`…`:2,2`). JACK : périphérique « par défaut » seulement | Réussi (PulseAudio) |
+| P2 | 0 xrun, 256 trames, 30 min | 0 message de sous-alimentation, rien d'audible ; 3 callbacks en retard par sortie (trou max 78 ms Razer, 35 ms HDMI) ; PipeWire impose 384 trames | Réussi avec réserve |
+| P3 | séparation ≥ 40 dB | 77 à 79 dB, −12 dBFS sur chaque canal, **après** `config.pulse.channelMap = ALSA` (par défaut : canaux remixés) | Réussi (réglage obligatoire) |
+| P4 | callback < 50 % de la période | 32 voix : 0,23 ms max (4,3 % de 256 trames) | Réussi |
+| P5 | détection ≤ 2 s, réouverture ≤ 5 s | disparition vue < 0,25 s, autre sortie intacte ; **aucune notification d'arrêt, `ma_device_uninit` bloqué indéfiniment** (attente sans fin de l'opération « cork »), réouverture impossible. Reproduit sans son avec une sortie virtuelle retirée puis recréée | **Échec** |
+| P6 | mesure | Razer −25,1 ppm, HDMI NVIDIA −9,2 ppm ; écart 15,9 ppm = 57 ms par heure | Mesuré |
+
+Conséquence prévue par le plan : miniaudio échoue sur P5, donc RtAudio est prototypé à son tour.
 
 ## Procédures de secours
 
