@@ -390,7 +390,22 @@ Result<void> MainWindow::deleteCues(const std::vector<CueId>& ids, ReferencePoli
     }
     if (roots.empty())
         return {};
-    return m_dispatcher->execute(std::make_unique<DeleteCuesCommand>(std::move(roots), policy));
+    // Toutes les cues supprimées (descendants compris), relevées avant la suppression.
+    std::vector<CueId> removed;
+    p.forEachCue([&](const Cue& c, int) {
+        for (const CueId& root : roots)
+            if (p.isAncestorOrSelf(root, c.id())) {
+                removed.push_back(c.id());
+                break;
+            }
+    });
+    // Suppression d'abord : si elle est refusée (Mode Spectacle…), rien n'est arrêté. Les cues
+    // supprimées encore en cours sont ensuite arrêtées (le moteur les retrouve par identifiant).
+    if (auto r = m_dispatcher->execute(std::make_unique<DeleteCuesCommand>(std::move(roots), policy)); !r.ok())
+        return r;
+    for (const CueId& id : removed)
+        m_engine->stop(id); // sans effet sur une cue inactive
+    return {};
 }
 
 bool MainWindow::confirmDiscardChanges()
@@ -502,11 +517,12 @@ void MainWindow::actDelete()
         return false;
     };
 
-    bool running = false;
+    QStringList running;
     QStringList referencing;
     p.forEachCue([&](const Cue& c, int) {
         if (deleted(c.id())) {
-            running = running || m_engine->state(c.id()) != CueRunState::Idle;
+            if (m_engine->state(c.id()) != CueRunState::Idle)
+                running << cueLabel(c);
             return;
         }
         for (const CueId& t : c.targets)
@@ -516,11 +532,17 @@ void MainWindow::actDelete()
             }
     });
 
-    if (running && QMessageBox::question(this, QStringLiteral("Cues en cours"),
-                                         QStringLiteral("Des cues à supprimer sont en cours : elles continueront "
-                                                        "jusqu'à leur fin (Tout arrêter reste possible). Supprimer ?"))
-                       != QMessageBox::Yes)
-        return;
+    if (!running.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Cues en cours"),
+                        QStringLiteral("Les cues suivantes sont en cours : %1.\nElles seront arrêtées puis supprimées.")
+                            .arg(running.join(QStringLiteral(", "))),
+                        QMessageBox::NoButton, this);
+        QPushButton* confirm = box.addButton(QStringLiteral("Arrêter et supprimer"), QMessageBox::DestructiveRole);
+        box.addButton(QStringLiteral("Annuler"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() != confirm)
+            return;
+    }
 
     ReferencePolicy policy = ReferencePolicy::Keep;
     if (!referencing.isEmpty()) {

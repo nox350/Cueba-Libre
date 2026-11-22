@@ -5,7 +5,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | Phase | Contenu | État |
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
-| 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée, en attente de validation** (2026-11-22) : 11 exécutables de test réussis ; procédures manuelles P1-1 à P1-3 à exécuter |
+| 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | Non commencée |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
@@ -47,7 +47,7 @@ Périmètre : cibles `cueba_core`, `cueba_model`, `cueba_commands`, `cueba_proje
 - [x] C4. Un JSON corrompu ou tronqué est refusé avec un message clair, et le fichier existant n'est pas modifié (test).
 - [x] C5. Écriture atomique : un processus tué pendant l'enregistrement laisse soit l'ancien fichier intact, soit le nouveau complet, jamais un fichier partiel (test avec processus enfant).
 - [x] C6. Les chemins de médias sous le dossier du projet sont enregistrés en relatif (test). La relecture après déplacement du dossier complet retrouve les chemins (test).
-- [ ] C7. *(logique testée dans `tst_mainwindow` ; procédure P1-1 à exécuter par l'utilisateur)* Nouveau, Ouvrir, Enregistrer, Enregistrer sous : fonctionnels dans la fenêtre (procédure manuelle dans `TESTING.md`).
+- [x] C7. *(`tst_mainwindow` et procédure P1-1 réussie)* Nouveau, Ouvrir, Enregistrer, Enregistrer sous : fonctionnels dans la fenêtre (procédure manuelle dans `TESTING.md`).
 
 **Moteur**
 - [x] D1. GO exécute la cue sélectionnée puis avance la sélection à la cue suivante (test).
@@ -61,7 +61,7 @@ Périmètre : cibles `cueba_core`, `cueba_model`, `cueba_commands`, `cueba_proje
 
 **Global**
 - [x] E1. `cmake --build` sans avertissement en `-Wall -Wextra -Wpedantic` ; `ctest` passe à 100 %.
-- [ ] E2. *(partie automatisable testée : chaque élément de menu est branché ; revue P1-3 à exécuter par l'utilisateur)* Interface en français ; aucun bouton ou menu visible sans action réelle (revue manuelle, procédure dans `TESTING.md`).
+- [x] E2. *(`tst_mainwindow` et revue P1-3 réussie)* Interface en français ; aucun bouton ou menu visible sans action réelle (revue manuelle, procédure dans `TESTING.md`).
 - [x] E3. `FEATURES.md`, `CHANGELOG.md`, `TESTING.md`, `KNOWN_ISSUES.md` à jour.
 
 ---

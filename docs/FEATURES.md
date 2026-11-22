@@ -38,7 +38,7 @@ Dernière mise à jour : 2026-11-22 (fin de la phase 1, en attente de validation
 | Modes | Verrou logique du Mode Spectacle | 1 | implémenté et testé (`tst_commands`) |
 | Modes | Interface des modes Édition / Spectacle | 2 | non commencé |
 | Modes | Mode Répétition | 8 | non commencé |
-| Interface | Fenêtre minimale de phase 1 : liste en arbre, création des 5 types, modification directe (numéro, nom, pré/post-attente, durée, mode et boucles de groupe, cibles par numéro), activer/désactiver, mettre dans un groupe / sortir, supprimer avec choix pour les cibles | 1 | implémenté et testé (`tst_mainwindow`) ; **incomplet** : une seule fenêtre, pas de gestion des listes (affichées, non modifiables), pas de notes ni de couleur dans l'interface |
+| Interface | Fenêtre minimale de phase 1 : liste en arbre, création des 5 types, modification directe (numéro, nom, pré/post-attente, durée, mode et boucles de groupe, cibles par numéro), activer/désactiver, mettre dans un groupe / sortir, supprimer avec choix pour les cibles (une cue en cours est arrêtée après confirmation) | 1 | implémenté et testé (`tst_mainwindow`) ; **incomplet** : une seule fenêtre, pas de gestion des listes (affichées, non modifiables), pas de notes ni de couleur dans l'interface |
 | Interface | Liste des cues complète, inspecteur | 2 | non commencé |
 | Interface | Copier-coller, glisser-déposer (interne et fichiers) | 2 | non commencé |
 | Interface | Renumérotation automatique | 2 | non commencé |

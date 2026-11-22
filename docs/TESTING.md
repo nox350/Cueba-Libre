@@ -18,7 +18,7 @@ Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12
 | `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
 | `tst_engine` | 27 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur (A9, D1 à D8) |
 | `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
-| `tst_mainwindow` | 11 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, refus avec message, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, Enregistrer/Ouvrir/Nouveau, **mesure** à 5 000 cues |
+| `tst_mainwindow` | 12 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, refus avec message, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, Enregistrer/Ouvrir/Nouveau, suppression d'une cue en cours (arrêtée ; refusée en Spectacle sans rien arrêter), **mesure** à 5 000 cues |
 
 ### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
 | Mesure | Debug | Release | Seuil du test |
@@ -48,6 +48,8 @@ Résultat : **réussi** (validé par l'utilisateur le 2026-11-21, fenêtre de ph
 6. Ouvrir un fichier texte renommé en `.cueba`. Attendu : message « Ouverture impossible » en français, le projet ouvert reste inchangé.
 7. Modifier une cue, puis fermer la fenêtre. Attendu : demande d'enregistrement ; « Annuler » garde la fenêtre ouverte.
 
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
+
 ### P1-2 — Exploitation au clavier
 1. Créer une cue Attente, mettre sa durée (colonne Action) à `10`. Sélectionner la cue, appuyer sur Espace. Attendu : la ligne passe « En cours » (fond vert), la sélection passe à la cue suivante (ou se vide en fin de liste).
 2. Pendant l'attente, double-cliquer sur un nom, taper des espaces puis Échap. Attendu : les espaces s'écrivent, aucun GO ; Échap annule la saisie et **n'arrête pas** la cue.
@@ -55,8 +57,12 @@ Résultat : **réussi** (validé par l'utilisateur le 2026-11-21, fenêtre de ph
 4. Exécution › Tout arrêter et Arrêter la sélection ne sont actifs que si des cues tournent.
 5. Fermer la fenêtre pendant qu'une cue tourne. Attendu : demande de confirmation avant d'arrêter les cues.
 
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
+
 ### P1-3 — Revue de l'interface (critère E2)
 Parcourir chaque menu. Attendu : tout est en français ; chaque élément actif agit réellement ; les éléments sans objet sont grisés (Annuler sans historique, Supprimer sans sélection, Mettre dans le groupe précédent sans groupe juste au-dessus, GO sans cue sélectionnée).
+
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
 
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

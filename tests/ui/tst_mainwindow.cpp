@@ -250,6 +250,57 @@ private slots:
         QCOMPARE(w.dispatcher().project().findCue(stop)->targets, std::vector<CueId>{memo});
     }
 
+    void deletingRunningCueStopsIt()
+    {
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Group).ok());
+        const CueId group = cueByNumber(w, "1")->id();
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId wait = cueByNumber(w, "2")->id();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        action(w, "actionIndent")->trigger(); // l'attente dans le groupe
+        w.selectCue(group);                   // la cue suivante après le groupe, hors du groupe
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId other = cueByNumber(w, "3")->id();
+        setWaitDuration(w, other, QStringLiteral("30"));
+        std::vector<EngineEvent> events;
+        connect(&w.engine(), &EngineHost::eventOccurred, this, [&](const EngineEvent& e) { events.push_back(e); });
+
+        // Mode Spectacle : suppression refusée, rien n'est arrêté.
+        w.engine().start(group);
+        w.engine().start(other);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
+        w.dispatcher().setMode(AppMode::Show);
+        auto refused = w.deleteCues({group}, ReferencePolicy::Keep);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
+        w.dispatcher().setMode(AppMode::Edit);
+
+        // Édition : le groupe et sa cue en cours sont arrêtés puis supprimés ; l'autre cue continue.
+        QVERIFY(w.deleteCues({group}, ReferencePolicy::Keep).ok());
+        w.engine().sync();
+        QCOMPARE(w.engine().state(group), CueRunState::Idle);
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        QCOMPARE(w.engine().state(other), CueRunState::Running);
+        auto stopped = [&](CueId id) {
+            return std::count_if(events.begin(), events.end(), [&](const EngineEvent& e) {
+                return e.type == EngineEvent::Type::Stopped && e.cue == id;
+            });
+        };
+        QCOMPARE(stopped(group), 1);
+        QCOMPARE(stopped(wait), 1);
+
+        // Annuler la suppression ne relance rien.
+        action(w, "actionUndo")->trigger();
+        QVERIFY(w.dispatcher().project().findCue(wait));
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+        w.engine().stopAll();
+    }
+
     void saveOpenAndNew()
     {
         QTemporaryDir dir;
