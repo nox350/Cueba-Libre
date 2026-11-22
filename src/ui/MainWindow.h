@@ -5,6 +5,7 @@
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
 #include "settings/Preferences.h"
+#include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
 
 #include <QMainWindow>
@@ -55,9 +56,17 @@ public:
     // Spectacle, et sans le mot de passe actuel quand il y en a un (vérifié ici, pas seulement
     // dans la boîte de dialogue).
     Result<void> changeShowPassword(const QString& current, const QString& newPassword);
+    // Préférences de la machine (jamais le projet), vérifiées puis appliquées tout ou rien :
+    // raccourcis sans problème, mot de passe actuel juste si le mot de passe change. Refusé en
+    // Mode Spectacle. La disposition des panneaux n'est pas concernée.
+    Result<void> applyPreferences(const Preferences& next, const std::optional<PasswordChange>& password);
+    // Boîte Préférences branchée sur applyPreferences (utilisée par le menu et par les tests).
+    PreferencesDialog* createPreferencesDialog();
     bool hasShowPassword() const { return m_prefs.showModePassword.has_value(); }
     const Preferences& preferences() const { return m_prefs; }
     const ShortcutMap& shortcuts() const { return m_shortcuts; }
+    // Actions qui portent l'entrée « id » du catalogue des raccourcis.
+    QList<QAction*> shortcutActions(const QString& id) const;
 
     // Opérations de la liste (sur la sélection), utilisées par les menus et par les tests.
     void copySelection();
@@ -155,6 +164,8 @@ private:
     void actEnterShowMode();
     void actLeaveShowMode();
     void actSetShowPassword();
+    void actPreferences();
+    void openPreferences(int page);
     void actPrevious();
     void actNext();
     // Sœur éligible (activée) avant ou après la cue courante ; sans cue courante, la première
@@ -168,6 +179,7 @@ private:
     // Raccourcis globaux (Tout arrêter, PANIC) : actifs quel que soit le focus, y compris dans
     // un champ de saisie ou une boîte de dialogue modale.
     QAction* globalShortcutAction(const QKeyEvent* key) const;
+    static bool isCapturingShortcut();
 
     std::shared_ptr<CueTypeRegistry> m_types;
     std::unique_ptr<CommandDispatcher> m_dispatcher;
@@ -197,6 +209,7 @@ private:
     QAction* m_enterShow = nullptr;
     QAction* m_leaveShow = nullptr;
     QAction* m_setPassword = nullptr;
+    QAction* m_preferences = nullptr;
     QAction* m_undo = nullptr;
     QAction* m_redo = nullptr;
     QAction* m_delete = nullptr;

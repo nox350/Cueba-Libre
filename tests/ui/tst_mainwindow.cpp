@@ -7,6 +7,8 @@
 
 #include <QAbstractItemDelegate>
 #include <QElapsedTimer>
+#include <QKeySequenceEdit>
+#include <QPushButton>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMimeData>
@@ -167,8 +169,8 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 8, Cue 13 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
-        QCOMPARE(count, 46);
+        // Fichier 5, Édition 9, Cue 13 + 7 couleurs, Exécution 6, Mode 3, Affichage 4
+        QCOMPARE(count, 47);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -376,6 +378,95 @@ private slots:
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Idle);
         QCOMPARE(panics, 1);
+    }
+
+    void preferencesAreAppliedAndSaved()
+    {
+        // L2 : chaque entrée du catalogue porte une action ; un changement est appliqué tout de
+        // suite, enregistré, relu ; conflit et Mode Spectacle refusés sans rien changer.
+        {
+            MainWindow w;
+            for (const ShortcutEntry& e : shortcutCatalog()) {
+                const QList<QAction*> actions = w.shortcutActions(e.id);
+                QVERIFY2(!actions.isEmpty(), qPrintable(e.id));
+                for (const QKeySequence& s : e.defaults)
+                    QVERIFY2(actions.front()->shortcuts().contains(s), qPrintable(e.id));
+            }
+            Preferences next = w.preferences();
+            next.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")},
+                              {QStringLiteral("moveUp"), QStringLiteral("Ctrl+Alt+U")}};
+            next.numberIncrement = 10;
+            next.confirmDelete = false;
+            QVERIFY(w.applyPreferences(next, std::nullopt).ok());
+            QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Return));
+            QCOMPARE(action(w, "actionMoveUp")->shortcut(), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_U));
+            QVERIFY(w.createCue(cuetype::Memo).ok());
+            QVERIFY(w.createCue(cuetype::Memo).ok());
+            QCOMPARE(cueByNumber(w, "20") != nullptr, true); // incrément 10 appliqué
+
+            // Conflit : refusé, rien ne change.
+            const Preferences before = w.preferences();
+            Preferences bad = before;
+            bad.shortcuts[QStringLiteral("panic")] = QStringLiteral("Return");
+            bad.numberIncrement = 3;
+            auto r = w.applyPreferences(bad, std::nullopt);
+            QCOMPARE(r.error().code, ErrorCode::InvalidArgument);
+            QVERIFY(r.error().message.contains(QStringLiteral("PANIC")));
+            QCOMPARE(w.preferences(), before);
+            QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Return));
+            // Mode Spectacle : refusé ; le menu Préférences est désactivé.
+            w.enterShowMode();
+            QVERIFY(!action(w, "actionPreferences")->isEnabled());
+            QCOMPARE(w.applyPreferences(before, std::nullopt).error().code, ErrorCode::LockedInShowMode);
+            QVERIFY(w.leaveShowMode().ok());
+        }
+        MainWindow again; // relu depuis le fichier
+        QCOMPARE(action(again, "actionGo")->shortcut(), QKeySequence(Qt::Key_Return));
+        QCOMPARE(again.preferences().numberIncrement, 10);
+        QVERIFY(!again.preferences().confirmDelete);
+    }
+
+    void preferencesDialogPasswordFlow()
+    {
+        // Par la boîte : mot de passe actuel faux → la boîte reste ouverte, rien ne change
+        // (ni le mot de passe, ni les raccourcis modifiés en même temps) ; juste → appliqué.
+        MainWindow w;
+        QVERIFY(w.changeShowPassword({}, QStringLiteral("régie")).ok());
+        std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
+        d->setShortcut(QStringLiteral("go"), {QKeySequence(Qt::Key_Return)});
+        d->findChild<QLineEdit*>(QStringLiteral("currentPassword"))->setText(QStringLiteral("faux"));
+        d->findChild<QLineEdit*>(QStringLiteral("newPassword"))->setText(QStringLiteral("neuf"));
+        d->findChild<QLineEdit*>(QStringLiteral("confirmPassword"))->setText(QStringLiteral("neuf"));
+        const Preferences before = w.preferences();
+        d->accept();
+        QVERIFY(d->result() != QDialog::Accepted);
+        QCOMPARE(w.preferences(), before);
+        QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Space));
+        d->findChild<QLineEdit*>(QStringLiteral("currentPassword"))->setText(QStringLiteral("régie"));
+        d->accept();
+        QCOMPARE(d->result(), int(QDialog::Accepted));
+        QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Return));
+        w.enterShowMode();
+        QVERIFY(!w.leaveShowMode(QStringLiteral("régie")).ok());
+        QVERIFY(w.leaveShowMode(QStringLiteral("neuf")).ok());
+
+        // Saisie d'un raccourci : F12 est enregistré pour l'action, sans déclencher PANIC.
+        int panics = 0;
+        connect(&w.engine(), &EngineHost::eventOccurred, this, [&](const EngineEvent& e) {
+            panics += e.type == EngineEvent::Type::Panic;
+        });
+        std::unique_ptr<PreferencesDialog> capture(w.createPreferencesDialog());
+        capture->show();
+        QVERIFY(QTest::qWaitForWindowExposed(capture.get()));
+        capture->activateWindow();
+        auto* next = capture->findChild<QKeySequenceEdit*>(QStringLiteral("shortcut_next"));
+        next->setFocus();
+        QTest::keyClick(next, Qt::Key_F12);
+        QTRY_COMPARE(capture->shortcuts().at(QStringLiteral("next")), QList<QKeySequence>{QKeySequence(Qt::Key_F12)});
+        w.engine().sync();
+        QCOMPARE(panics, 0);
+        QVERIFY(!capture->okButton()->isEnabled()); // conflit avec PANIC
+        capture->reject();
     }
 
     void invalidStoredShortcutsFallBackToDefaults()
@@ -600,7 +691,7 @@ private slots:
                                      "actionRenumber", "actionColor_red", "actionColor_none",
                                      "actionNew", "actionOpen", "actionUndo", "actionRedo", "actionDelete",
                                      "actionToggleEnabled", "actionIndent", "actionOutdent", "actionMoveUp", "actionMoveDown",
-                                     "actionSetShowPassword",
+                                     "actionSetShowPassword", "actionPreferences",
                                      "actionNew_memo", "actionNew_wait", "actionNew_group", "actionNew_start",
                                      "actionNew_stop"};
         for (const QString& name : editing) {

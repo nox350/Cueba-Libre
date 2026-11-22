@@ -334,6 +334,10 @@ void MainWindow::buildMenus()
     m_outdent = addAction(cueMenu, QStringLiteral("actionOutdent"), QStringLiteral("Sortir du groupe"),
                           QStringLiteral("leaveGroup"), &MainWindow::actOutdent);
     buildListActions(editMenu, cueMenu);
+    editMenu->addSeparator();
+    m_preferences = addAction(editMenu, QStringLiteral("actionPreferences"), QStringLiteral("&Préférences…"),
+                              QStringLiteral("preferences"), &MainWindow::actPreferences);
+    m_preferences->setMenuRole(QAction::PreferencesRole);
 
     QMenu* run = menuBar()->addMenu(QStringLiteral("E&xécution"));
     m_go = addAction(run, QStringLiteral("actionGo"), QStringLiteral("GO"), QStringLiteral("go"), &MainWindow::actGo);
@@ -370,6 +374,15 @@ void MainWindow::buildMenus()
         shortcuts = defaultShortcuts();
     }
     applyShortcuts(shortcuts);
+}
+
+QList<QAction*> MainWindow::shortcutActions(const QString& id) const
+{
+    QList<QAction*> actions;
+    for (const auto& [entry, action] : m_shortcutActions)
+        if (entry == id)
+            actions << action;
+    return actions;
 }
 
 void MainWindow::applyShortcuts(const ShortcutMap& shortcuts)
@@ -453,6 +466,7 @@ void MainWindow::updateActions()
     m_enterShow->setEnabled(editing);
     m_leaveShow->setEnabled(!editing);
     m_setPassword->setEnabled(editing);
+    m_preferences->setEnabled(editing);
     m_undo->setEnabled(editing && m_dispatcher->canUndo());
     m_undo->setText(m_dispatcher->canUndo() ? QStringLiteral("&Annuler « %1 »").arg(m_dispatcher->undoText())
                                             : QStringLiteral("&Annuler"));
@@ -575,23 +589,65 @@ Result<void> MainWindow::leaveShowMode(const QString& password)
 
 Result<void> MainWindow::changeShowPassword(const QString& current, const QString& newPassword)
 {
+    return applyPreferences(m_prefs, PasswordChange{current, newPassword});
+}
+
+Result<void> MainWindow::applyPreferences(const Preferences& next, const std::optional<PasswordChange>& password)
+{
     if (m_dispatcher->mode() == AppMode::Show)
-        return Error{ErrorCode::LockedInShowMode,
-                     QStringLiteral("Le mot de passe ne se change pas en Mode Spectacle.")};
+        return Error{ErrorCode::LockedInShowMode, QStringLiteral("Les préférences ne se modifient pas en Mode Spectacle.")};
+    const ShortcutMap shortcuts = resolveShortcuts(next.shortcuts);
+    if (const QStringList problems = validateShortcuts(shortcuts); !problems.isEmpty())
+        return Error{ErrorCode::InvalidArgument, problems.join(QLatin1Char('\n'))};
+    if (next.numberIncrement < 1 || next.numberIncrement > 1000)
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("L'écart entre les numéros doit être compris entre 1 et 1000.")};
     // K14 : changer ou retirer un mot de passe existant demande le mot de passe actuel.
-    if (m_prefs.showModePassword && !verifyPassword(current, *m_prefs.showModePassword)) {
+    if (password && m_prefs.showModePassword && !verifyPassword(password->current, *m_prefs.showModePassword)) {
         qCWarning(lcUi) << "Changement du mot de passe du Mode Spectacle refusé : mot de passe actuel incorrect";
         return Error{ErrorCode::InvalidArgument,
-                     QStringLiteral("Mot de passe actuel incorrect : le mot de passe du Mode Spectacle n'a pas changé.")};
+                     QStringLiteral("Mot de passe actuel incorrect : le mot de passe du Mode Spectacle n'a pas changé, "
+                                    "et aucune autre préférence n'a été modifiée.")};
     }
-    if (newPassword.isEmpty())
-        m_prefs.showModePassword.reset();
-    else
-        m_prefs.showModePassword = makePasswordHash(newPassword);
+    // Tout est vérifié : application d'un bloc (la disposition des panneaux n'est pas touchée).
+    m_prefs.shortcuts = next.shortcuts;
+    m_prefs.confirmDelete = next.confirmDelete;
+    m_prefs.numberIncrement = next.numberIncrement;
+    if (password) {
+        if (password->newPassword.isEmpty())
+            m_prefs.showModePassword.reset();
+        else
+            m_prefs.showModePassword = makePasswordHash(password->newPassword);
+    }
+    applyShortcuts(shortcuts);
+    m_shortcutProblem.clear();
     savePreferences();
     updatePasswordIndicator();
     return {};
 }
+
+PreferencesDialog* MainWindow::createPreferencesDialog()
+{
+    auto* dialog = new PreferencesDialog(
+        m_prefs, m_shortcuts,
+        [this](const Preferences& next, const std::optional<PasswordChange>& password) {
+            return applyPreferences(next, password);
+        },
+        this);
+    return dialog;
+}
+
+void MainWindow::openPreferences(int page)
+{
+    if (refuseInShowMode(QStringLiteral("Modification des préférences")))
+        return;
+    PreferencesDialog* dialog = createPreferencesDialog();
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setPage(static_cast<PreferencesDialog::Page>(page));
+    if (dialog->exec() == QDialog::Accepted)
+        showStatus(QStringLiteral("Préférences enregistrées."));
+}
+
+void MainWindow::actPreferences() { openPreferences(static_cast<int>(PreferencesDialog::Page::General)); }
 
 void MainWindow::updatePasswordIndicator()
 {
@@ -1061,43 +1117,8 @@ void MainWindow::actLeaveShowMode()
 
 void MainWindow::actSetShowPassword()
 {
-    if (refuseInShowMode(QStringLiteral("Changement du mot de passe")))
-        return;
-    bool ok = false;
-    QString current;
-    if (hasShowPassword()) {
-        current = QInputDialog::getText(this, QStringLiteral("Mot de passe du Mode Spectacle"),
-                                        QStringLiteral("Mot de passe actuel :"), QLineEdit::Password, {}, &ok);
-        if (!ok)
-            return;
-        if (!verifyPassword(current, *m_prefs.showModePassword)) {
-            QMessageBox::warning(this, QStringLiteral("Mot de passe"), QStringLiteral("Mot de passe actuel incorrect."));
-            return;
-        }
-    }
-    const QString first = QInputDialog::getText(
-        this, QStringLiteral("Mot de passe du Mode Spectacle"),
-        QStringLiteral("Nouveau mot de passe pour quitter le Mode Spectacle (vide : aucun mot de passe).\n"
-                       "Il protège contre une sortie accidentelle ; ce n'est pas une sécurité forte."),
-        QLineEdit::Password, {}, &ok);
-    if (!ok)
-        return;
-    if (!first.isEmpty()) {
-        const QString second = QInputDialog::getText(this, QStringLiteral("Mot de passe du Mode Spectacle"),
-                                                     QStringLiteral("Confirmez le mot de passe :"), QLineEdit::Password,
-                                                     {}, &ok);
-        if (!ok)
-            return;
-        if (second != first) {
-            QMessageBox::warning(this, QStringLiteral("Mot de passe"), QStringLiteral("Les deux saisies diffèrent."));
-            return;
-        }
-    }
-    if (auto r = changeShowPassword(current, first); !r.ok())
-        showError(r.error().message);
-    else
-        showStatus(first.isEmpty() ? QStringLiteral("Mot de passe du Mode Spectacle retiré.")
-                                   : QStringLiteral("Mot de passe du Mode Spectacle défini."));
+    // Même chemin que Préférences › Mode Spectacle : le mot de passe actuel y est demandé.
+    openPreferences(static_cast<int>(PreferencesDialog::Page::ShowMode));
 }
 
 void MainWindow::actGo()
@@ -1126,6 +1147,14 @@ void MainWindow::actPanic()
     m_engine->panic();
 }
 
+bool MainWindow::isCapturingShortcut()
+{
+    for (QWidget* w = QApplication::focusWidget(); w; w = w->parentWidget())
+        if (qobject_cast<QKeySequenceEdit*>(w))
+            return true;
+    return false;
+}
+
 QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
 {
     const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(key->key())));
@@ -1152,7 +1181,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
     // Raccourcis globaux : traités ici, avant tout widget, même dans un champ de saisie ou une
     // boîte de dialogue modale (où les raccourcis d'action Qt sont bloqués). ShortcutOverride est
     // accepté pour que le raccourci d'action ne se déclenche pas une seconde fois.
-    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+    // Exception : la saisie d'un raccourci (boîte Préférences, Mode Édition seulement) reçoit la
+    // touche telle quelle, pour pouvoir affecter F12 ou Maj+Échap à une autre action.
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && !isCapturingShortcut()) {
         auto* key = static_cast<QKeyEvent*>(event);
         if (QAction* global = globalShortcutAction(key)) {
             key->accept();
