@@ -130,7 +130,7 @@ private slots:
         auto* fresh = field<QLineEdit>(d, "newPassword");
         auto* confirm = field<QLineEdit>(d, "confirmPassword");
         QCOMPARE(current->echoMode(), QLineEdit::Password);
-        QVERIFY(field<QLabel>(d, "passwordState")->text().contains(QStringLiteral("protège")));
+        QVERIFY(field<QLabel>(d, "passwordState")->text().startsWith(QStringLiteral("Mot de passe Spectacle actif")));
 
         // Confirmation différente : OK désactivé.
         fresh->setText(QStringLiteral("nouveau"));

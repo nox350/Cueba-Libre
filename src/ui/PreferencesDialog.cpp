@@ -144,7 +144,7 @@ void PreferencesDialog::buildShowMode(QTabWidget* tabs)
     auto* page = new QWidget(tabs);
     auto* form = new QFormLayout(page);
     const bool has = m_original.showModePassword.has_value();
-    auto* state = new QLabel(has ? QStringLiteral("🔒 Un mot de passe protège la sortie du Mode Spectacle.")
+    auto* state = new QLabel(has ? QStringLiteral("Mot de passe Spectacle actif : il protège la sortie du Mode Spectacle.")
                                  : QStringLiteral("Aucun mot de passe : le Mode Spectacle se quitte sans mot de passe."),
                              page);
     state->setObjectName(QStringLiteral("passwordState"));

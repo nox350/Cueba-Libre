@@ -40,6 +40,9 @@ private slots:
         QCOMPARE(d.at(QStringLiteral("panic")), seq(QStringLiteral("F12")));
         QCOMPARE(d.at(QStringLiteral("moveUp")), seq(QStringLiteral("Alt+Up")));
         QCOMPARE(d.at(QStringLiteral("moveDown")), seq(QStringLiteral("Alt+Down")));
+        // Utilisables sur un clavier AZERTY (Ctrl+[ et Ctrl+] y demandent AltGr).
+        QCOMPARE(d.at(QStringLiteral("enterGroup")), seq(QStringLiteral("Alt+Right")));
+        QCOMPARE(d.at(QStringLiteral("leaveGroup")), seq(QStringLiteral("Alt+Left")));
         QCOMPARE(findShortcut(QStringLiteral("panic"))->scope, ShortcutScope::Anywhere);
         QCOMPARE(findShortcut(QStringLiteral("go"))->scope, ShortcutScope::Window);
     }

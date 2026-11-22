@@ -228,7 +228,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath)
     });
 
     // Indicateur permanent : un mot de passe protège la sortie du Mode Spectacle.
-    m_passwordIndicator = new QLabel(QStringLiteral("🔒 Mot de passe Spectacle"), this);
+    m_passwordIndicator = new QLabel(QStringLiteral("Mot de passe Spectacle actif"), this);
     m_passwordIndicator->setObjectName(QStringLiteral("showPasswordIndicator"));
     m_passwordIndicator->setToolTip(QStringLiteral("Quitter le Mode Spectacle demande un mot de passe "
                                                    "(Édition › Préférences › Mode Spectacle)."));
@@ -608,19 +608,26 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
                      QStringLiteral("Mot de passe actuel incorrect : le mot de passe du Mode Spectacle n'a pas changé, "
                                     "et aucune autre préférence n'a été modifiée.")};
     }
-    // Tout est vérifié : application d'un bloc (la disposition des panneaux n'est pas touchée).
-    m_prefs.shortcuts = next.shortcuts;
-    m_prefs.confirmDelete = next.confirmDelete;
-    m_prefs.numberIncrement = next.numberIncrement;
+    // Tout est vérifié. Le fichier est écrit d'abord : s'il ne peut pas l'être, rien ne change
+    // en mémoire (la disposition des panneaux n'est pas concernée).
+    Preferences updated = m_prefs;
+    updated.shortcuts = next.shortcuts;
+    updated.confirmDelete = next.confirmDelete;
+    updated.numberIncrement = next.numberIncrement;
     if (password) {
         if (password->newPassword.isEmpty())
-            m_prefs.showModePassword.reset();
+            updated.showModePassword.reset();
         else
-            m_prefs.showModePassword = makePasswordHash(password->newPassword);
+            updated.showModePassword = makePasswordHash(password->newPassword);
     }
+    if (auto r = m_prefsStore->save(updated); !r.ok()) {
+        qCWarning(lcUi).noquote() << "Préférences non enregistrées :" << r.error().message;
+        return Error{r.error().code, QStringLiteral("Préférences non modifiées : elles n'ont pas pu être enregistrées. %1")
+                                         .arg(r.error().message)};
+    }
+    m_prefs = std::move(updated);
     applyShortcuts(shortcuts);
     m_shortcutProblem.clear();
-    savePreferences();
     updatePasswordIndicator();
     return {};
 }

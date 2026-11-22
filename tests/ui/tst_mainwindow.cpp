@@ -9,6 +9,7 @@
 #include <QElapsedTimer>
 #include <QKeySequenceEdit>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMimeData>
@@ -26,7 +27,9 @@
 #include <QTreeView>
 #include <QtTest>
 
+#include <csignal>
 #include <functional>
+#include <sys/resource.h>
 #include <map>
 #include <memory>
 
@@ -469,6 +472,191 @@ private slots:
         capture->reject();
     }
 
+    void preferencesWriteFailureChangesNothing()
+    {
+        // Écriture du fichier de préférences impossible : refus avec un message en français,
+        // état en mémoire inchangé (raccourcis, mot de passe, indicateur). Trois causes réelles :
+        // dossier en lecture seule, dossier impossible à créer, écriture interrompue (limite de
+        // taille de fichier du processus, RLIMIT_FSIZE, qui simule un disque plein sans droits root).
+        QTemporaryDir dir;
+        const QString readOnlyDir = dir.filePath(QStringLiteral("lecture-seule"));
+        QVERIFY(QDir().mkpath(readOnlyDir));
+        QFile blocker(dir.filePath(QStringLiteral("fichier")));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        const QString limited = dir.filePath(QStringLiteral("limite/preferences.json"));
+
+        enum class Cause { ReadOnly, NoDirectory, Truncated };
+        for (const auto& [cause, path] : {std::pair{Cause::ReadOnly, readOnlyDir + QStringLiteral("/preferences.json")},
+                                          std::pair{Cause::NoDirectory, blocker.fileName() + QStringLiteral("/p.json")},
+                                          std::pair{Cause::Truncated, limited}}) {
+            MainWindow w(nullptr, path);
+            auto* indicator = w.findChild<QLabel*>(QStringLiteral("showPasswordIndicator"));
+            const Preferences before = w.preferences();
+            const ShortcutMap shortcutsBefore = w.shortcuts();
+
+            QFile::Permissions saved;
+            rlimit oldLimit{};
+            if (cause == Cause::ReadOnly) {
+                saved = QFile::permissions(readOnlyDir);
+                QVERIFY(QFile::setPermissions(readOnlyDir, QFile::ReadOwner | QFile::ExeOwner));
+                QFile probe(readOnlyDir + QStringLiteral("/essai"));
+                if (probe.open(QIODevice::WriteOnly)) { // root : le dossier reste inscriptible
+                    probe.remove();
+                    QFile::setPermissions(readOnlyDir, saved);
+                    continue;
+                }
+            } else if (cause == Cause::Truncated) {
+                QVERIFY(QDir().mkpath(QFileInfo(limited).absolutePath()));
+                std::signal(SIGXFSZ, SIG_IGN); // l'écriture échoue (EFBIG) au lieu d'arrêter le processus
+                QCOMPARE(getrlimit(RLIMIT_FSIZE, &oldLimit), 0);
+                rlimit small = oldLimit;
+                small.rlim_cur = 16;
+                QCOMPARE(setrlimit(RLIMIT_FSIZE, &small), 0);
+            }
+
+            Preferences next = before;
+            next.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")}};
+            next.numberIncrement = 7;
+            const auto changed = w.applyPreferences(next, std::nullopt);
+            const auto password = w.changeShowPassword({}, QStringLiteral("régie"));
+
+            if (cause == Cause::ReadOnly)
+                QFile::setPermissions(readOnlyDir, saved);
+            else if (cause == Cause::Truncated) {
+                setrlimit(RLIMIT_FSIZE, &oldLimit);
+                std::signal(SIGXFSZ, SIG_DFL);
+            }
+
+            for (const auto* r : {&changed, &password}) {
+                QVERIFY(!r->ok());
+                QCOMPARE(r->error().code, ErrorCode::IoError);
+                QVERIFY2(r->error().message.startsWith(QStringLiteral("Préférences non modifiées")),
+                         qPrintable(r->error().message));
+            }
+            QCOMPARE(w.preferences(), before);
+            QCOMPARE(w.shortcuts(), shortcutsBefore);
+            QCOMPARE(action(w, "actionGo")->shortcut(), QKeySequence(Qt::Key_Space));
+            QVERIFY(!w.hasShowPassword());
+            QVERIFY(indicator->isHidden());
+            QVERIFY(!QFile::exists(path));
+
+            // Par la boîte : elle reste ouverte avec le message.
+            std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
+            if (cause == Cause::ReadOnly)
+                QVERIFY(QFile::setPermissions(readOnlyDir, QFile::ReadOwner | QFile::ExeOwner));
+            d->setShortcut(QStringLiteral("go"), {QKeySequence(Qt::Key_Return)});
+            if (cause != Cause::Truncated) {
+                d->accept();
+                QVERIFY(d->result() != QDialog::Accepted);
+                QVERIFY(d->findChild<QLabel*>(QStringLiteral("preferencesProblems"))->text().contains(
+                    QStringLiteral("Préférences non modifiées")));
+                QCOMPARE(w.preferences(), before);
+            }
+            if (cause == Cause::ReadOnly)
+                QFile::setPermissions(readOnlyDir, saved);
+        }
+    }
+
+    void passwordNeverReachesTheLog()
+    {
+        // Ni le mot de passe, ni son empreinte, ni le sel n'apparaissent dans le journal, quelle
+        // que soit l'opération (définir, se tromper, quitter le Spectacle, changer, retirer).
+        static QStringList captured;
+        captured.clear();
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=true"));
+        const QtMessageHandler previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext& ctx, const QString& m) {
+            captured << QString::fromLatin1(ctx.category ? ctx.category : "") + QLatin1Char(' ') + m;
+        });
+        const QString secret = QStringLiteral("Tr0mbone-Régie");
+        const QString second = QStringLiteral("Secret-Neuf-77");
+        std::vector<PasswordHash> hashes;
+        {
+            MainWindow w;
+            QVERIFY(w.changeShowPassword({}, secret).ok());
+            hashes.push_back(*w.preferences().showModePassword);
+            QVERIFY(!w.changeShowPassword(QStringLiteral("faux-") + secret, second).ok());
+            w.enterShowMode();
+            QVERIFY(!w.leaveShowMode(secret + QStringLiteral("x")).ok());
+            QVERIFY(w.leaveShowMode(secret).ok());
+            std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
+            d->findChild<QLineEdit*>(QStringLiteral("currentPassword"))->setText(secret);
+            d->findChild<QLineEdit*>(QStringLiteral("newPassword"))->setText(second);
+            d->findChild<QLineEdit*>(QStringLiteral("confirmPassword"))->setText(second);
+            d->accept();
+            QCOMPARE(d->result(), int(QDialog::Accepted));
+            hashes.push_back(*w.preferences().showModePassword);
+            QVERIFY(w.changeShowPassword(second, {}).ok());
+            QVERIFY(w.close());
+        }
+        qInstallMessageHandler(previous);
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
+
+        QVERIFY(!captured.isEmpty()); // le journal a bien reçu les refus
+        QStringList forbidden{secret, second, QStringLiteral("Tr0mbone"), QStringLiteral("Neuf-77")};
+        for (const PasswordHash& h : hashes)
+            for (const QByteArray& bytes : {h.hash, h.salt})
+                forbidden << QString::fromLatin1(bytes.toHex()) << QString::fromLatin1(bytes.toBase64())
+                          << QString::fromLatin1(bytes.toHex()).left(16) << QString::fromLatin1(bytes.toBase64()).left(12);
+        for (const QString& line : captured)
+            for (const QString& f : forbidden)
+                QVERIFY2(!line.contains(f, Qt::CaseInsensitive), qPrintable(line));
+    }
+
+    void standardEditKeysActOnTextOnly()
+    {
+        // K18 : dans un champ de saisie, Ctrl+Z / Ctrl+X / Ctrl+C / Ctrl+V agissent sur le texte,
+        // jamais sur les cues (projet, pile d'annulation et presse-papiers de cues intacts).
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId memo = cueByNumber(w, "1")->id();
+        w.selectCue(memo);
+        const QByteArray project = projectJson(w);
+        const QString undo = w.dispatcher().undoText();
+        const auto unchanged = [&] {
+            QCOMPARE(projectJson(w), project);
+            QCOMPARE(w.dispatcher().undoText(), undo);
+            QVERIFY(!QApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(kFragmentMimeType)));
+        };
+        QApplication::clipboard()->clear();
+
+        const auto exercise = [&](QWidget* field, const std::function<QString()>& text) {
+            field->setFocus();
+            QTRY_VERIFY(field->hasFocus());
+            QTest::keyClicks(field, QStringLiteral("abc"));
+            QTest::keyClick(field, Qt::Key_A, Qt::ControlModifier); // tout sélectionner
+            QTest::keyClick(field, Qt::Key_C, Qt::ControlModifier);
+            QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("abc"));
+            unchanged();
+            QTest::keyClick(field, Qt::Key_X, Qt::ControlModifier);
+            QCOMPARE(text(), QString());
+            unchanged();
+            QTest::keyClick(field, Qt::Key_V, Qt::ControlModifier);
+            QTest::keyClick(field, Qt::Key_V, Qt::ControlModifier);
+            QCOMPARE(text(), QStringLiteral("abcabc"));
+            unchanged();
+            QTest::keyClick(field, Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(text(), QStringLiteral("abc"));
+            unchanged();
+            QCOMPARE(w.dispatcher().project().cueCount(), size_t(2));
+        };
+        // Champ de recherche.
+        QLineEdit* search = searchField(w);
+        exercise(search, [&] { return search->text(); });
+        search->clear();
+        // Notes de l'inspecteur (texte sur plusieurs lignes ; validé seulement en quittant le champ).
+        auto* notes = w.inspector()->findChild<QPlainTextEdit*>(QStringLiteral("inspectorNotes"));
+        QVERIFY(notes);
+        exercise(notes, [&] { return notes->toPlainText(); });
+        notes->clear();
+        w.cueView()->setFocus();
+    }
+
     void invalidStoredShortcutsFallBackToDefaults()
     {
         // Réglage enregistré en conflit : valeurs par défaut, message, fichier non réécrit.
@@ -680,7 +868,9 @@ private slots:
         QTest::keyClick(w.cueView(), Qt::Key_Delete);
         QTest::keyClick(w.cueView(), Qt::Key_1, Qt::ControlModifier);
         QTest::keyClick(w.cueView(), Qt::Key_Z, Qt::ControlModifier);
-        QTest::keyClick(w.cueView(), Qt::Key_BracketLeft, Qt::ControlModifier);
+        QTest::keyClick(w.cueView(), Qt::Key_Left, Qt::AltModifier);
+        QTest::keyClick(w.cueView(), Qt::Key_Right, Qt::AltModifier);
+        QTest::keyClick(w.cueView(), Qt::Key_Up, Qt::AltModifier);
 
         // Menus : chaque action d'édition, même réactivée de force, est refusée par la logique.
         w.selectCue(memo);
@@ -826,6 +1016,7 @@ private slots:
         QVERIFY(indicator->isHidden());
         QVERIFY(w.changeShowPassword({}, QStringLiteral("régie")).ok()); // aucun mot de passe : rien à vérifier
         QVERIFY(!indicator->isHidden());
+        QCOMPARE(indicator->text(), QStringLiteral("Mot de passe Spectacle actif")); // lisible sans emoji
         QVERIFY(banner->text().contains(QStringLiteral("protégée par mot de passe")));
         QVERIFY(action(w, "actionLeaveShowMode")->text().contains(QStringLiteral("mot de passe")));
 
