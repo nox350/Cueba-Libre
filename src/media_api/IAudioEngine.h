@@ -55,7 +55,8 @@ struct AudioSourceSpec {
     MediaTime in{0};
     std::optional<MediaTime> out; // vide : jusqu'à la fin réelle du média
     PlaybackLoop loop;
-    RoutingMatrix routing;        // vide : canaux de la source vers la première sortie logique, dans l'ordre
+    AudioOutputId output;         // sortie logique visée quand routing est vide (vide : la première du patch)
+    RoutingMatrix routing;        // vide : canaux de la source vers « output », dans l'ordre (mono : partout)
     double levelDb = 0.0;
     double balance = 0.0;         // −1 gauche … +1 droite (sources de 2 canaux ou plus)
     Duration fadeIn{0};

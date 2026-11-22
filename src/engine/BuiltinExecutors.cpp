@@ -1,5 +1,7 @@
 #include "engine/CueExecutor.h"
 
+#include "engine/AudioExecutor.h"
+
 #include "model/BuiltinCueTypes.h"
 
 namespace cueba {
@@ -161,8 +163,9 @@ public:
 
 } // namespace
 
-void registerBuiltinExecutors(ExecutorRegistry& r)
+void registerBuiltinExecutors(ExecutorRegistry& r, std::shared_ptr<IAudioEngine> audio)
 {
+    r.add(cuetype::Audio, std::make_unique<AudioExecutor>(std::move(audio)));
     r.add(cuetype::Memo, std::make_unique<SimpleExecutor<MemoRun>>());
     r.add(cuetype::Wait, std::make_unique<SimpleExecutor<WaitRun>>());
     r.add(cuetype::Group, std::make_unique<SimpleExecutor<GroupRun>>());
@@ -170,10 +173,10 @@ void registerBuiltinExecutors(ExecutorRegistry& r)
     r.add(cuetype::Stop, std::make_unique<SimpleExecutor<StopRun>>());
 }
 
-std::shared_ptr<ExecutorRegistry> createBuiltinExecutorRegistry()
+std::shared_ptr<ExecutorRegistry> createBuiltinExecutorRegistry(std::shared_ptr<IAudioEngine> audio)
 {
     auto r = std::make_shared<ExecutorRegistry>();
-    registerBuiltinExecutors(*r);
+    registerBuiltinExecutors(*r, std::move(audio));
     return r;
 }
 

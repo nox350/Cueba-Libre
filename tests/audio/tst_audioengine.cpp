@@ -242,6 +242,21 @@ private slots:
         QCOMPARE(peaks[1], 0.0f);
         QVERIFY(peaks[2] > 0.49f && peaks[3] > 0.49f);
 
+        // Sans routage explicite, vers la sortie logique « Retours » : canaux 2 et 3 seulement.
+        auto byName = r.spec(m_tone);
+        byName.output = AudioOutputId{QStringLiteral("Retours")};
+        auto q = std::move(r.engine->createInstance(byName)).value();
+        p.reset(); // la première cue s'arrête
+        QVERIFY(q->start(r.clock.now()).ok());
+        out.clear();
+        r.renderUntil("carte-b", [] { return false; }, 60, &out);
+        float tail[4] = {};
+        for (size_t i = out.size() / 2; i < out.size(); ++i) // seconde moitié : la première cue est arrêtée
+            tail[i % 4] = std::max(tail[i % 4], std::fabs(out[i]));
+        QCOMPARE(tail[0], 0.0f);
+        QCOMPARE(tail[1], 0.0f);
+        QVERIFY(tail[2] > 0.49f && tail[3] > 0.49f);
+
         // Une cue sur deux périphériques : refusée (décision du 2026-11-22).
         QVERIFY(r.engine->applyPatch({entry("Façade", "carte-a", 0, 2), entry("Retours", "carte-b", 2, 2)}).ok());
         spec.routing.push_back({0, AudioOutputId{QStringLiteral("Façade")}, 0, 0.0});

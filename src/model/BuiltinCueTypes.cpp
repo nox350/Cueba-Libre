@@ -6,6 +6,8 @@
 
 #include <QJsonValue>
 
+#include <limits>
+
 namespace cueba {
 
 namespace {
@@ -136,6 +138,102 @@ private:
     bool m_triggers;
 };
 
+QString fadeShapeName(AudioFadeShape s)
+{
+    switch (s) {
+    case AudioFadeShape::Linear: return QStringLiteral("linear");
+    case AudioFadeShape::EqualPower: return QStringLiteral("equalPower");
+    case AudioFadeShape::SCurve: return QStringLiteral("sCurve");
+    }
+    return QStringLiteral("equalPower");
+}
+
+class AudioType final : public ICueType {
+public:
+    CueTypeId id() const override { return cuetype::Audio; }
+    CueCategory category() const override { return CueCategory::Media; }
+    QString displayName() const override { return QStringLiteral("Audio"); }
+    std::unique_ptr<CueParams> createParams() const override { return std::make_unique<AudioParams>(); }
+    Result<std::unique_ptr<CueParams>> readParams(const QJsonObject& json) const override
+    {
+        auto p = std::make_unique<AudioParams>();
+        p->file = json.value(u"file").toString();
+        const auto micros = [&](const char* key, Duration& target) -> bool {
+            const QString k = QString::fromLatin1(key);
+            if (!json.contains(k))
+                return true;
+            const auto v = jsonInteger(json.value(k));
+            if (!v || *v < 0)
+                return false;
+            target = Duration(*v);
+            return true;
+        };
+        if (!micros("in", p->in) || !micros("fadeIn", p->fadeIn) || !micros("fadeOut", p->fadeOut))
+            return paramError(id(), QStringLiteral("« in », « fadeIn » et « fadeOut » sont des entiers positifs (microsecondes)."));
+        if (json.contains(u"out")) {
+            Duration out{0};
+            if (!micros("out", out))
+                return paramError(id(), QStringLiteral("« out » doit être un entier positif (microsecondes)."));
+            p->out = out;
+        }
+        p->levelDb = json.value(u"level").toDouble(0.0);
+        p->balance = json.value(u"balance").toDouble(0.0);
+        if (json.contains(u"loops")) {
+            const auto n = jsonInteger(json.value(u"loops"));
+            if (!n || *n < 0 || *n > std::numeric_limits<int>::max())
+                return paramError(id(), QStringLiteral("« loops » doit être un entier ≥ 0 (0 = infini)."));
+            p->loop.count = static_cast<int>(*n);
+        }
+        const QString shape = json.value(u"fadeShape").toString(QStringLiteral("equalPower"));
+        if (shape == u"linear")
+            p->fadeShape = AudioFadeShape::Linear;
+        else if (shape == u"equalPower")
+            p->fadeShape = AudioFadeShape::EqualPower;
+        else if (shape == u"sCurve")
+            p->fadeShape = AudioFadeShape::SCurve;
+        else
+            return paramError(id(), QStringLiteral("forme de fondu « %1 » inconnue.").arg(shape));
+        p->output = json.value(u"output").toString(QStringLiteral("Principale"));
+        return std::unique_ptr<CueParams>(std::move(p));
+    }
+    QJsonObject writeParams(const CueParams& params) const override
+    {
+        const auto& p = static_cast<const AudioParams&>(params);
+        QJsonObject o{{QStringLiteral("file"), p.file},
+                      {QStringLiteral("in"), static_cast<double>(p.in.count())},
+                      {QStringLiteral("level"), p.levelDb},
+                      {QStringLiteral("balance"), p.balance},
+                      {QStringLiteral("loops"), p.loop.count},
+                      {QStringLiteral("fadeIn"), static_cast<double>(p.fadeIn.count())},
+                      {QStringLiteral("fadeOut"), static_cast<double>(p.fadeOut.count())},
+                      {QStringLiteral("fadeShape"), fadeShapeName(p.fadeShape)},
+                      {QStringLiteral("output"), p.output}};
+        if (p.out)
+            o.insert(QStringLiteral("out"), static_cast<double>(p.out->count()));
+        return o;
+    }
+    // Contrôles sans accès au disque : un fichier absent est signalé à l'exécution.
+    void validate(const Cue& cue, const Project&, std::vector<ValidationIssue>& out) const override
+    {
+        const auto* p = cue.paramsAs<AudioParams>();
+        if (!p)
+            return;
+        const auto issue = [&](const QString& message) {
+            out.push_back({cue.id(), IssueKind::InvalidParams, IssueSeverity::Error, message});
+        };
+        if (p->file.trimmed().isEmpty())
+            issue(QStringLiteral("La cue « %1 » n'a pas de fichier audio.").arg(cueLabel(cue)));
+        if (p->out && *p->out <= p->in)
+            issue(QStringLiteral("La cue « %1 » a une fin de zone avant son début.").arg(cueLabel(cue)));
+        if (p->loop.count < 0)
+            issue(QStringLiteral("La cue « %1 » a un nombre de boucles négatif.").arg(cueLabel(cue)));
+        if (p->balance < -1.0 || p->balance > 1.0)
+            issue(QStringLiteral("La cue « %1 » a une balance hors de −1 … +1.").arg(cueLabel(cue)));
+        if (p->output.trimmed().isEmpty())
+            issue(QStringLiteral("La cue « %1 » n'a pas de sortie audio.").arg(cueLabel(cue)));
+    }
+};
+
 } // namespace
 
 Result<void> registerBuiltinCueTypes(CueTypeRegistry& registry)
@@ -146,6 +244,7 @@ Result<void> registerBuiltinCueTypes(CueTypeRegistry& registry)
         std::make_unique<GroupType>(),
         std::make_unique<TargetingType<StartParams>>(cuetype::Start, QStringLiteral("Démarrer"), true),
         std::make_unique<TargetingType<StopParams>>(cuetype::Stop, QStringLiteral("Arrêter"), false),
+        std::make_unique<AudioType>(),
     };
     for (auto& t : types)
         if (auto r = registry.add(std::move(t)); !r)

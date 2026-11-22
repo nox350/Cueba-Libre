@@ -3,6 +3,7 @@
 #include "model/Validation.h"
 #include "support/ModelHelpers.h"
 
+#include <QJsonDocument>
 #include <QtTest>
 
 #include <type_traits>
@@ -61,12 +62,52 @@ private slots:
 
     void builtinTypesRegistered()
     {
-        for (const auto& id : {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop})
+        for (const auto& id : {cuetype::Memo, cuetype::Wait, cuetype::Group, cuetype::Start, cuetype::Stop, cuetype::Audio})
             QVERIFY2(types->find(id), qPrintable(id));
         QVERIFY(types->find(cuetype::Group)->isContainer());
         QVERIFY(types->find(cuetype::Start)->triggersTargets());
         QVERIFY(!types->find(cuetype::Stop)->triggersTargets());
         QVERIFY(!types->find(QStringLiteral("video")));
+    }
+
+    void audioParamsDefaultsAndValidation()
+    {
+        // Cue Audio (phase 3) : valeurs par défaut, refus des valeurs invalides, validation sans disque.
+        const ICueType* audio = types->find(cuetype::Audio);
+        QVERIFY(audio);
+        QCOMPARE(audio->category(), CueCategory::Media);
+        Cue c = makeCue(*types, cuetype::Audio, "1", "Ambiance");
+        const auto* p = c.paramsAs<AudioParams>();
+        QVERIFY(p->file.isEmpty() && p->levelDb == 0.0 && p->loop.count == 1 && !p->out);
+        QCOMPARE(p->output, QStringLiteral("Principale"));
+        QCOMPARE(p->fadeShape, AudioFadeShape::EqualPower);
+
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
+        const CueId empty = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
+        Cue bad = makeCue(*types, cuetype::Audio, "2");
+        bad.paramsAs<AudioParams>()->file = QStringLiteral("/n/importe/ou.wav"); // absent : pas une erreur de validation
+        bad.paramsAs<AudioParams>()->in = Duration(2000000);
+        bad.paramsAs<AudioParams>()->out = Duration(1000000);
+        bad.paramsAs<AudioParams>()->balance = 1.5;
+        const CueId badId = addCue(b, std::move(bad), ContainerRef::list(list));
+        Cue ok = makeCue(*types, cuetype::Audio, "3");
+        ok.paramsAs<AudioParams>()->file = QStringLiteral("/n/importe/ou.wav");
+        const CueId okId = addCue(b, std::move(ok), ContainerRef::list(list));
+        const Project project = std::move(b).build();
+        const auto messages = [&](CueId id) {
+            QStringList m;
+            for (const auto& i : validateCue(project, *project.findCue(id)))
+                m << i.message;
+            return m;
+        };
+        QVERIFY(messages(empty).join(QLatin1Char(' ')).contains(QStringLiteral("pas de fichier audio")));
+        QCOMPARE(messages(badId).size(), 2); // fin avant début, balance hors limites
+        QVERIFY(messages(okId).isEmpty());
+
+        for (const char* json : {R"({"fadeShape":"carré"})", R"({"loops":-1})", R"({"in":-5})", R"({"out":"x"})"})
+            QVERIFY2(!audio->readParams(QJsonDocument::fromJson(json).object()).ok(), json);
     }
 
     void duplicateTypeRefused()

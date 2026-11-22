@@ -14,6 +14,7 @@ namespace cueba {
 struct EngineStatus {
     CueId playhead;
     std::unordered_map<CueId, CueRunState> active;
+    friend bool operator==(const EngineStatus&, const EngineStatus&) = default;
 };
 
 // Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock) et un

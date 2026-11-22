@@ -3,6 +3,7 @@
 #include "model/CueType.h"
 
 #include <memory>
+#include <optional>
 
 namespace cueba {
 
@@ -12,6 +13,7 @@ inline const CueTypeId Wait = QStringLiteral("wait");
 inline const CueTypeId Group = QStringLiteral("group");
 inline const CueTypeId Start = QStringLiteral("start");
 inline const CueTypeId Stop = QStringLiteral("stop");
+inline const CueTypeId Audio = QStringLiteral("audio");
 } // namespace cuetype
 
 struct MemoParams final : CueParamsBase<MemoParams> {
@@ -48,7 +50,25 @@ struct StopParams final : CueParamsBase<StopParams> {
     friend bool operator==(const StopParams&, const StopParams&) = default;
 };
 
-// Registre contenant les types intégrés de la phase 1 (Memo, Wait, Groupe, Start, Stop).
+// Forme d'un fondu (cue Audio).
+enum class AudioFadeShape { Linear, EqualPower, SCurve };
+
+// Cue Audio (phase 3). Durées et positions en microsecondes ; niveau en dB.
+struct AudioParams final : CueParamsBase<AudioParams> {
+    QString file;                    // chemin absolu (chemins relatifs au projet : étape 7)
+    Duration in{0};                  // début de la zone lue
+    std::optional<Duration> out;     // fin de la zone (exclue) ; vide : fin réelle du fichier
+    double levelDb = 0.0;
+    double balance = 0.0;            // −1 gauche … +1 droite
+    LoopConfig loop;                 // 1, n, ou 0 = infini
+    Duration fadeIn{0};
+    Duration fadeOut{0};             // fondu appliqué par STOP et Tout arrêter
+    AudioFadeShape fadeShape = AudioFadeShape::EqualPower;
+    QString output = QStringLiteral("Principale"); // sortie logique
+    friend bool operator==(const AudioParams&, const AudioParams&) = default;
+};
+
+// Registre contenant les types intégrés (Memo, Wait, Groupe, Start, Stop, et Audio depuis la phase 3).
 std::shared_ptr<CueTypeRegistry> createBuiltinCueTypeRegistry();
 Result<void> registerBuiltinCueTypes(CueTypeRegistry& registry);
 

@@ -99,6 +99,7 @@ struct Source {
     std::unique_ptr<SpscRing> ring;
     std::atomic<bool> endOfStream{false};
     std::vector<float> matrix;       // source × sortie (stable pendant la lecture)
+    int outputFirst = 0, outputCount = 0; // canaux du périphérique de la sortie logique (routage par défaut)
     std::vector<float> decodeBuffer; // thread de décodage
     std::atomic<PlaybackState> state{PlaybackState::Unloaded};
     std::atomic<std::int64_t> delivered{0}; // trames écrites dans l'anneau
@@ -371,8 +372,10 @@ public:
     AudioInstance(AudioEngine::Impl& e, std::shared_ptr<Source> s) : m_e(e), m_s(std::move(s)) {}
     ~AudioInstance() override
     {
-        // Une voix encore active est arrêtée immédiatement ; la source est libérée quand la voix a fini.
-        if (!m_s->voiceDone && m_s->voice >= 0)
+        // Une voix encore active est arrêtée immédiatement, sauf si elle est déjà en fondu de
+        // sortie (STOP avec fondu : il va jusqu'au bout) ; la source est libérée quand la voix a fini.
+        const PlaybackState st = m_s->state;
+        if (!m_s->voiceDone && m_s->voice >= 0 && st != PlaybackState::Fading && st != PlaybackState::Stopping)
             post(MixerCommand::Type::Stop, 0);
         if (m_s->voice < 0)
             m_s->voiceDone = true;
@@ -422,7 +425,17 @@ public:
         setup.endOfStream = &s.endOfStream;
         setup.sourceChannels = s.sourceChannels;
         s.mixer->post(setup);
-        if (!s.spec.routing.empty() && !s.matrix.empty()) {
+        // Routage par défaut vers la sortie logique (connu seulement maintenant : canaux de la
+        // source) : canal n → n-ième canal de la sortie ; une source mono va sur tous ses canaux.
+        if (s.spec.routing.empty()) {
+            const int devCh = s.device->channels;
+            s.matrix.assign(static_cast<size_t>(kMaxChannels * devCh), 0.0f);
+            for (int src = 0; src < s.sourceChannels && src < kMaxChannels; ++src)
+                for (int k = 0; k < s.outputCount; ++k)
+                    if ((s.sourceChannels == 1 || src == k) && s.outputFirst + k < devCh)
+                        s.matrix[static_cast<size_t>(src * devCh + s.outputFirst + k)] = 1.0f;
+        }
+        if (!s.matrix.empty()) {
             MixerCommand r;
             r.type = MixerCommand::Type::Routing;
             r.voice = s.voice;
@@ -618,7 +631,7 @@ Result<std::unique_ptr<IPlaybackInstance>> AudioEngine::createInstance(const Aud
             if (std::find(wanted.begin(), wanted.end(), g.output) == wanted.end())
                 wanted.push_back(g.output);
         if (wanted.empty())
-            wanted.push_back(d->patch.front().output);
+            wanted.push_back(spec.output.value.isEmpty() ? d->patch.front().output : spec.output);
         const AudioPatchEntry* first = nullptr;
         for (const auto& w : wanted) {
             const auto it = std::find_if(d->patch.begin(), d->patch.end(), [&](const AudioPatchEntry& e) { return e.output == w; });
@@ -636,6 +649,8 @@ Result<std::unique_ptr<IPlaybackInstance>> AudioEngine::createInstance(const Aud
             return Error{ErrorCode::IoError, QStringLiteral("Sortie « %1 » absente ou perdue.").arg(o.id)};
         s->device = &o;
         s->mixer = o.mixer;
+        s->outputFirst = first->firstChannel;
+        s->outputCount = first->channelCount;
         // Matrice source × canaux du périphérique (le nombre de canaux de la source est inconnu
         // avant le chargement : on prévoit le maximum).
         if (!spec.routing.empty()) {

@@ -102,8 +102,11 @@ private:
     std::unordered_map<QString, std::unique_ptr<ICueExecutor>> m_executors;
 };
 
-// Exécuteurs des types intégrés de la phase 1 (Mémo, Attente, Groupe, Démarrer, Arrêter).
-std::shared_ptr<ExecutorRegistry> createBuiltinExecutorRegistry();
-void registerBuiltinExecutors(ExecutorRegistry& registry);
+class IAudioEngine;
+
+// Exécuteurs des types intégrés : Mémo, Attente, Groupe, Démarrer, Arrêter, et Audio (phase 3).
+// audio nul : les cues Audio échouent avec un message clair (moteur audio indisponible).
+std::shared_ptr<ExecutorRegistry> createBuiltinExecutorRegistry(std::shared_ptr<IAudioEngine> audio = {});
+void registerBuiltinExecutors(ExecutorRegistry& registry, std::shared_ptr<IAudioEngine> audio = {});
 
 } // namespace cueba

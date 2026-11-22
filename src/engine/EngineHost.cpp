@@ -92,6 +92,12 @@ private:
         status.playhead = m_engine.playhead();
         for (const auto& [cue, state] : m_engine.activeStates())
             status.active.emplace(cue, state);
+        // Rien de neuf (relevé périodique d'une cue Audio, par exemple) : rien n'est envoyé à
+        // l'interface, qui n'est pas réveillée cent fois par seconde pour rien.
+        if (m_pending.empty() && m_published && status == m_lastStatus)
+            return;
+        m_lastStatus = status;
+        m_published = true;
         QMetaObject::invokeMethod(
             m_host,
             [host = m_host, events = std::exchange(m_pending, {}), status = std::move(status)]() mutable {
@@ -122,6 +128,8 @@ private:
     CueEngine m_engine;
     QTimer m_timer;
     std::vector<EngineEvent> m_pending;
+    EngineStatus m_lastStatus;
+    bool m_published = false;
     std::shared_ptr<const Project> m_project; // pour nommer les cues dans le journal
 };
 

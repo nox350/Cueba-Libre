@@ -163,6 +163,10 @@ Result<void> CueEngine::go()
 
     trigger(current, m_project, 0);
     pump();
+    // Préparation de la cue suivante, après le déclenchement : le GO n'attend jamais un chargement.
+    if (const Cue* c = !m_playhead.isNull() ? m_project->findCue(m_playhead) : nullptr)
+        if (const ICueExecutor* e = m_executors->find(c->type()))
+            e->prepare(*c, *m_project);
     return {};
 }
 

@@ -102,6 +102,20 @@ class TstProject : public QObject {
         start.continueMode = ContinueMode::AutoFollow;
         addCue(b, std::move(start), ContainerRef::list(second));
         addCue(b, makeCue(*types, cuetype::Group, "11"), ContainerRef::list(second)); // groupe vide
+        // Cue Audio (phase 3) : tous ses paramètres.
+        Cue audio = makeCue(*types, cuetype::Audio, "12", "Forêt");
+        auto* ap = audio.paramsAs<AudioParams>();
+        ap->file = mediaPath;
+        ap->in = Duration(250000);
+        ap->out = Duration(1750000);
+        ap->levelDb = -6.5;
+        ap->balance = -0.25;
+        ap->loop.count = 3;
+        ap->fadeIn = Duration(100000);
+        ap->fadeOut = Duration(2000000);
+        ap->fadeShape = AudioFadeShape::SCurve;
+        ap->output = QStringLiteral("Retours");
+        addCue(b, std::move(audio), ContainerRef::list(second));
         return std::move(b).build();
     }
 
