@@ -1,6 +1,6 @@
 # Cueba - Libre — Dépendances
 
-Mise à jour : 2026-11-21 (phase 0). Les informations de licence et de version viennent des sites et dépôts officiels consultés à cette date.
+Mise à jour : 2026-11-22 (fin de phase 1 : aucune nouvelle dépendance ; seuls les modules Qt déjà listés sont utilisés). Les informations de licence et de version viennent des sites et dépôts officiels consultés à cette date.
 
 ## Retenues
 

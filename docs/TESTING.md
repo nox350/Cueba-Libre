@@ -1,17 +1,62 @@
 # Cueba - Libre — Tests
 
-Framework : **Qt Test**, lancé par `ctest`. Les tests d'interface s'exécutent avec `QT_QPA_PLATFORM=offscreen`.
+Framework : **Qt Test**, lancé par `ctest`. Les tests d'interface s'exécutent avec `QT_QPA_PLATFORM=offscreen`. Aucun test n'utilise de matériel audio, vidéo ou MIDI ; aucun faux périphérique n'existe dans l'application.
 
-## Tests automatisés existants
-| Test | Vérifie | Dernier résultat |
+## Tests automatisés
+
+Dernière exécution complète : **2026-11-22**, Linux Mint 22 (x86_64), Qt 6.12.0, GCC 13.3, plateforme offscreen. `ctest` : **11/11 réussis**, en Debug et en Release (0 avertissement `-Wall -Wextra -Wpedantic`), et sous AddressSanitizer + UBSan (aucune erreur, aucune fuite).
+
+| Exécutable | Fonctions de test | Couvre (critères de la ROADMAP) |
 |---|---|---|
-| `tst_mainwindow` | Le titre de la fenêtre principale vaut « Cueba - Libre » | **Réussi** le 2026-11-21 (Linux Mint 22, Qt 6.12.0, GCC 13.3, plateforme offscreen) |
+| `tst_core` | 9 | UUID, `Result<T>`, horloges, entiers JSON exacts (A1) |
+| `tst_cuenumber` | 23 | Analyse, tri naturel, unicité sans casse (A3, A4) |
+| `tst_model` | 18 | Arbre, imbrication sur 8 niveaux, cycles de contenance, validation, boucles Start (A2, A5 à A8) |
+| `tst_commands` | 18 | Toutes les commandes : apply/revert identiques en JSON, 100 opérations aléatoires, verrou Spectacle ; **mesure** de copie du projet à 5 000 cues (B1 à B4) |
+| `tst_project` | 27 | Aller-retour complet, noms Unicode (accents, combinants, hors BMP), version future, type inconnu, fichiers corrompus, processus tué pendant l'enregistrement, chemins relatifs (C1 à C6) |
+| `tst_scheduler` | 4 | Ordre des tâches, annulation |
+| `tst_media_api` | 2 | Chaque en-tête compile seul ; interfaces abstraites ; `Subscription` |
+| `tst_log` | 7 | Format, transfert au gestionnaire précédent, erreur écrite avant retour, 8 threads × 2 000 messages, rotation, dossier inaccessible |
+| `tst_engine` | 27 | GO, séquentiel, parallèle, imbriqués, pré/post-attente (horloge injectée **et** horloge réelle), STOP, arrêt externe qui interrompt la séquence, relance ignorée, cue désactivée, boucles, cycles, type ajouté sans toucher au moteur (A9, D1 à D8) |
+| `tst_enginehost` | 4 | Moteur dans son thread, horloge réelle, échec de GO signalé, STOP/Tout arrêter, destruction avec cues en cours |
+| `tst_mainwindow` | 11 | Titre et état modifié, **chaque élément de menu a une action** (E2, partie automatisable), création/édition/annuler, refus avec message, Espace et Échap sans effet dans un champ de saisie, GO qui avance la sélection, groupes, cibles, suppression, Enregistrer/Ouvrir/Nouveau, **mesure** à 5 000 cues |
 
-## Procédures manuelles (matériel réel)
-### P0-1 — Ouverture de la fenêtre (Linux Mint 22, X11)
-1. Compiler (voir `BUILD_INSTRUCTIONS.md`).
-2. Lancer `./build/src/app/cueba-libre`.
-3. Attendu : une fenêtre vide intitulée « Cueba - Libre » s'ouvre sur l'écran principal (DP-4) ; la fermeture quitte le processus sans message d'erreur dans le terminal.
+### Mesures (2026-11-22, Linux Mint 22, machine non chargée)
+| Mesure | Debug | Release | Seuil du test |
+|---|---|---|---|
+| Pré-attente de 20 ms sur l'horloge réelle, écart maximal sur 100 essais (D5) | ≈ 80 µs | — | < 5 ms |
+| Copie immuable d'un projet de 5 000 cues (médiane / max sur 30) | 3,0 / 5,0 ms | 0,7 / 2,1 ms | médiane < 200 ms |
+| Modification d'une cue jusqu'à la liste reconstruite, 5 000 cues (médiane / max sur 20) | 35 / 38 ms | 7,7 / 9,3 ms | médiane < 500 ms |
+| Attente de 60 ms dans le thread moteur, fin reçue par le thread de l'interface | 60,5 ms | 60,4 ms | < 80 ms |
+
+Les seuils sont volontairement larges : ils détectent une régression grossière, pas une performance fine.
+
+## Procédures manuelles
+
+Elles demandent un vrai serveur d'affichage. **À exécuter par l'utilisateur** (Linux Mint 22, X11), sans matériel spécifique.
+
+### P0-1 — Ouverture de la fenêtre
+1. Compiler (voir `BUILD_INSTRUCTIONS.md`), lancer `./build/src/app/cueba-libre`.
+2. Attendu : la fenêtre « Sans titre — Cueba - Libre » s'ouvre ; la fermeture quitte le processus sans erreur.
+Résultat : **réussi** (validé par l'utilisateur le 2026-11-21, fenêtre de phase 0).
+
+### P1-1 — Fichiers (critère C7)
+1. Cue › Nouvelle cue Mémo (Ctrl+1), puis Nouvelle cue Attente (Ctrl+2). Attendu : cues « 1 » et « 2 », titre suivi de « * ».
+2. Fichier › Enregistrer (Ctrl+S). Attendu : boîte « Enregistrer le projet sous » ; saisir `essai` dans un dossier de test ; le fichier `essai.cueba` est créé, le titre devient « essai — Cueba - Libre » sans « * ».
+3. Modifier le nom de la cue 1 (double-clic sur la colonne Nom), puis Fichier › Nouveau (Ctrl+N). Attendu : demande « modifications non enregistrées » ; « Annuler » ne change rien ; « Ne pas enregistrer » donne un projet vide.
+4. Fichier › Ouvrir (Ctrl+O), choisir `essai.cueba`. Attendu : les 2 cues reviennent, sans la modification de l'étape 3.
+5. Fichier › Enregistrer sous (Ctrl+Maj+S) sous `essai2` dans le même dossier. Attendu : nouveau fichier, titre « essai2 ».
+6. Ouvrir un fichier texte renommé en `.cueba`. Attendu : message « Ouverture impossible » en français, le projet ouvert reste inchangé.
+7. Modifier une cue, puis fermer la fenêtre. Attendu : demande d'enregistrement ; « Annuler » garde la fenêtre ouverte.
+
+### P1-2 — Exploitation au clavier
+1. Créer une cue Attente, mettre sa durée (colonne Action) à `10`. Sélectionner la cue, appuyer sur Espace. Attendu : la ligne passe « En cours » (fond vert), la sélection passe à la cue suivante (ou se vide en fin de liste).
+2. Pendant l'attente, double-cliquer sur un nom, taper des espaces puis Échap. Attendu : les espaces s'écrivent, aucun GO ; Échap annule la saisie et **n'arrête pas** la cue.
+3. Cliquer dans la liste, appuyer sur Échap. Attendu : tout s'arrête.
+4. Exécution › Tout arrêter et Arrêter la sélection ne sont actifs que si des cues tournent.
+5. Fermer la fenêtre pendant qu'une cue tourne. Attendu : demande de confirmation avant d'arrêter les cues.
+
+### P1-3 — Revue de l'interface (critère E2)
+Parcourir chaque menu. Attendu : tout est en français ; chaque élément actif agit réellement ; les éléments sans objet sont grisés (Annuler sans historique, Supprimer sans sélection, Mettre dans le groupe précédent sans groupe juste au-dessus, GO sans cue sélectionnée).
 
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

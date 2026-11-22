@@ -5,7 +5,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | Phase | Contenu | État |
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
-| 1 | Architecture centrale, gestion des projets et moteur de cues | Non commencée |
+| 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée, en attente de validation** (2026-11-22) : 11 exécutables de test réussis ; procédures manuelles P1-1 à P1-3 à exécuter |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | Non commencée |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
@@ -24,45 +24,45 @@ Périmètre : cibles `cueba_core`, `cueba_model`, `cueba_commands`, `cueba_proje
 ### Critères d'acceptation (chacun associé à un test ou une procédure)
 
 **Modèle**
-- [ ] A1. Chaque cue reçoit un UUID v4 à sa création ; 10 000 créations donnent 10 000 UUID distincts (test).
-- [ ] A2. Déplacer ou renuméroter une cue ne change pas son UUID (test).
-- [ ] A3. `CueNumber` (texte alphanumérique) accepte `1`, `1.1`, `1.2.1`, `1a`, `A.3`, `12b.4`, une valeur vide (et retire les espaces de début et de fin), et refuse `1.`, `.1`, `1..2`, `1 a`, `1-2`, `1/2` (test paramétré).
-- [ ] A4. Tri naturel : `1 < 1.1 < 1.2 < 1.10 < 1a < 2 < 10 < A < a.2 < B`, ordre total et déterministe (test paramétré).
-- [ ] A5. Un numéro en double dans le projet, sans tenir compte de la casse (`1A` contre `1a`), est refusé par la commande avec un message en français (test).
-- [ ] A6. Les groupes s'imbriquent sur au moins 8 niveaux ; déplacer un groupe dans son propre descendant est refusé (test).
-- [ ] A7. Une cible vers un UUID inexistant produit un `ValidationIssue` et la cue n'est pas exécutée (test).
-- [ ] A8. Une boucle Start A → Start B → Start A est détectée statiquement (avertissement) et à l'exécution, sans blocage ni récursion infinie (test).
-- [ ] A9. Un nouveau type de cue de test s'enregistre et s'exécute sans aucune modification des fichiers de `cueba_engine` (test + vérification du diff).
+- [x] A1. Chaque cue reçoit un UUID v4 à sa création ; 10 000 créations donnent 10 000 UUID distincts (test).
+- [x] A2. Déplacer ou renuméroter une cue ne change pas son UUID (test).
+- [x] A3. `CueNumber` (texte alphanumérique) accepte `1`, `1.1`, `1.2.1`, `1a`, `A.3`, `12b.4`, une valeur vide (et retire les espaces de début et de fin), et refuse `1.`, `.1`, `1..2`, `1 a`, `1-2`, `1/2` (test paramétré).
+- [x] A4. Tri naturel : `1 < 1.1 < 1.2 < 1.10 < 1a < 2 < 10 < A < a.2 < B`, ordre total et déterministe (test paramétré).
+- [x] A5. Un numéro en double dans le projet, sans tenir compte de la casse (`1A` contre `1a`), est refusé par la commande avec un message en français (test).
+- [x] A6. Les groupes s'imbriquent sur au moins 8 niveaux ; déplacer un groupe dans son propre descendant est refusé (test).
+- [x] A7. Une cible vers un UUID inexistant produit un `ValidationIssue` et la cue n'est pas exécutée (test).
+- [x] A8. Une boucle Start A → Start B → Start A est détectée statiquement (avertissement) et à l'exécution, sans blocage ni récursion infinie (test).
+- [x] A9. Un nouveau type de cue de test s'enregistre et s'exécute sans aucune modification des fichiers de `cueba_engine` (test + vérification du diff).
 
 **Commandes**
-- [ ] B1. Toutes les modifications du modèle passent par `CommandDispatcher::execute()`. `Project` n'a aucune méthode publique non `const` (contrôle à la compilation : un test de non-compilation ou un `static_assert` documenté).
-- [ ] B2. Pour chaque commande d'édition, `apply` puis `revert` redonne un JSON identique au JSON initial (test sur chaque commande).
-- [ ] B3. Annuler et rétablir sur 100 opérations successives aboutissent à l'état attendu (test).
-- [ ] B4. Mécanisme de garde : avec le mode forcé à `Show`, toute commande `Edit` est refusée et le modèle reste identique, octet pour octet en JSON (test). (L'interface des modes est en phase 2 ; le verrou logique existe dès la phase 1.)
+- [x] B1. Toutes les modifications du modèle passent par `CommandDispatcher::execute()`. `Project` n'a aucune méthode publique non `const` (contrôle à la compilation : un test de non-compilation ou un `static_assert` documenté).
+- [x] B2. Pour chaque commande d'édition, `apply` puis `revert` redonne un JSON identique au JSON initial (test sur chaque commande).
+- [x] B3. Annuler et rétablir sur 100 opérations successives aboutissent à l'état attendu (test).
+- [x] B4. Mécanisme de garde : avec le mode forcé à `Show`, toute commande `Edit` est refusée et le modèle reste identique, octet pour octet en JSON (test). (L'interface des modes est en phase 2 ; le verrou logique existe dès la phase 1.)
 
 **Projet**
-- [ ] C1. Enregistrer puis ouvrir donne un projet identique (UUID, numéros, noms, notes, groupes, ordre, pré/post-attente) (test).
-- [ ] C2. Un fichier `formatVersion: 2` est refusé avec un message clair et sans plantage (test).
-- [ ] C3. Un type de cue inconnu est conservé et réécrit à l'identique (test).
-- [ ] C4. Un JSON corrompu ou tronqué est refusé avec un message clair, et le fichier existant n'est pas modifié (test).
-- [ ] C5. Écriture atomique : un processus tué pendant l'enregistrement laisse soit l'ancien fichier intact, soit le nouveau complet, jamais un fichier partiel (test avec processus enfant).
-- [ ] C6. Les chemins de médias sous le dossier du projet sont enregistrés en relatif (test). La relecture après déplacement du dossier complet retrouve les chemins (test).
-- [ ] C7. Nouveau, Ouvrir, Enregistrer, Enregistrer sous : fonctionnels dans la fenêtre (procédure manuelle dans `TESTING.md`).
+- [x] C1. Enregistrer puis ouvrir donne un projet identique (UUID, numéros, noms, notes, groupes, ordre, pré/post-attente) (test).
+- [x] C2. Un fichier `formatVersion: 2` est refusé avec un message clair et sans plantage (test).
+- [x] C3. Un type de cue inconnu est conservé et réécrit à l'identique (test).
+- [x] C4. Un JSON corrompu ou tronqué est refusé avec un message clair, et le fichier existant n'est pas modifié (test).
+- [x] C5. Écriture atomique : un processus tué pendant l'enregistrement laisse soit l'ancien fichier intact, soit le nouveau complet, jamais un fichier partiel (test avec processus enfant).
+- [x] C6. Les chemins de médias sous le dossier du projet sont enregistrés en relatif (test). La relecture après déplacement du dossier complet retrouve les chemins (test).
+- [ ] C7. *(logique testée dans `tst_mainwindow` ; procédure P1-1 à exécuter par l'utilisateur)* Nouveau, Ouvrir, Enregistrer, Enregistrer sous : fonctionnels dans la fenêtre (procédure manuelle dans `TESTING.md`).
 
 **Moteur**
-- [ ] D1. GO exécute la cue sélectionnée puis avance la sélection à la cue suivante (test).
-- [ ] D2. Groupe séquentiel : les enfants s'exécutent dans l'ordre, chacun démarrant à la fin du précédent (Wait), avec un écart mesuré sur l'horloge injectée égal à la valeur attendue (test).
-- [ ] D3. Groupe parallèle : tous les enfants démarrent au même instant d'horloge (test).
-- [ ] D4. Groupes imbriqués séquentiel dans parallèle dans séquentiel : ordre de démarrage conforme à une trace attendue (test).
-- [ ] D5. Pré-attente et post-attente respectées sur l'horloge injectée (test) ; sur l'horloge réelle, écart inférieur à 5 ms sur 100 essais (test de mesure, toléré et signalé si la machine est chargée).
-- [ ] D6. STOP arrête toutes les cues actives ; STOP sur une cue n'arrête que ses descendants (test).
-- [ ] D7. Relancer une cue déjà en cours suit la politique `Ignore` par défaut, sans double exécution (test).
-- [ ] D8. Une cue désactivée n'est pas exécutée et la séquence continue (test).
+- [x] D1. GO exécute la cue sélectionnée puis avance la sélection à la cue suivante (test).
+- [x] D2. Groupe séquentiel : les enfants s'exécutent dans l'ordre, chacun démarrant à la fin du précédent (Wait), avec un écart mesuré sur l'horloge injectée égal à la valeur attendue (test).
+- [x] D3. Groupe parallèle : tous les enfants démarrent au même instant d'horloge (test).
+- [x] D4. Groupes imbriqués séquentiel dans parallèle dans séquentiel : ordre de démarrage conforme à une trace attendue (test).
+- [x] D5. Pré-attente et post-attente respectées sur l'horloge injectée (test) ; sur l'horloge réelle, écart inférieur à 5 ms sur 100 essais (test de mesure, toléré et signalé si la machine est chargée).
+- [x] D6. STOP arrête toutes les cues actives ; STOP sur une cue n'arrête que ses descendants (test).
+- [x] D7. Relancer une cue déjà en cours suit la politique `Ignore` par défaut, sans double exécution (test).
+- [x] D8. Une cue désactivée n'est pas exécutée et la séquence continue (test).
 
 **Global**
-- [ ] E1. `cmake --build` sans avertissement en `-Wall -Wextra -Wpedantic` ; `ctest` passe à 100 %.
-- [ ] E2. Interface en français ; aucun bouton ou menu visible sans action réelle (revue manuelle, procédure dans `TESTING.md`).
-- [ ] E3. `FEATURES.md`, `CHANGELOG.md`, `TESTING.md`, `KNOWN_ISSUES.md` à jour.
+- [x] E1. `cmake --build` sans avertissement en `-Wall -Wextra -Wpedantic` ; `ctest` passe à 100 %.
+- [ ] E2. *(partie automatisable testée : chaque élément de menu est branché ; revue P1-3 à exécuter par l'utilisateur)* Interface en français ; aucun bouton ou menu visible sans action réelle (revue manuelle, procédure dans `TESTING.md`).
+- [x] E3. `FEATURES.md`, `CHANGELOG.md`, `TESTING.md`, `KNOWN_ISSUES.md` à jour.
 
 ---
 

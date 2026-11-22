@@ -3,7 +3,7 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 9).
+Dernière mise à jour : 2026-11-22 (fin de la phase 1, en attente de validation).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|

@@ -89,4 +89,4 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Statut : validées le 2026-11-21 (Qt 6.12.0 dans `~/Qt/6.12.0/gcc_64`, `ctest` à 100 %).
+Statut : validées le 2026-11-22 (Qt 6.12.0 dans `~/Qt/6.12.0/gcc_64`, `ctest` à 100 %, 11 exécutables).
