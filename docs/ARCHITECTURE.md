@@ -332,6 +332,13 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
 
 Principe : le moteur de cues et l'interface ne manipulent que des **handles** d'instances de lecture. Le panneau de transport déporté (section 28) s'abonne au **registre des instances réelles** et agit sur elles par leur identifiant. Il n'existe pas de copie d'état côté interface : seulement des instantanés en lecture, publiés par le moteur.
 
+**État (phase 1, étape 7)** : les en-têtes existent dans `src/media_api/` (cible CMake `INTERFACE` `cueba_media_api`, dépendance : `cueba_core` seulement). **Aucune implémentation** : elles arrivent en phase 3 (audio) et 4 (vidéo, écrans). Les signatures sont provisoires jusque-là. Écarts par rapport à l'esquisse ci-dessous :
+- `MediaSource { absolutePath }` remplace `MediaRef`, et `PlaybackLoop` remplace `LoopConfig`, pour que `media_api` ne dépende pas de `cueba_model`. La conversion depuis le modèle se fera dans les exécuteurs de cues.
+- `IAudioBackend` et `IRealtimeRenderer` ne sont pas dans `media_api` : ce sont des détails internes de `cueba_audio` (seul endroit qui change si l'on remplace miniaudio).
+- `preview()` devient `openPreview(SurfaceId) -> PreviewId` et `closePreview()`. `openOutput()` reçoit `allowControlScreen` (refus par défaut de l'écran de régie).
+- `Transform` et `Geometry` sont nommés `OutputTransform` et `Placement`, avec un contenu minimal à figer en phase 4.
+- `cueba_engine` ne lie pas encore `cueba_media_api` (aucun type média exécutable en phase 1).
+
 ### 6.1 Instance de lecture (commune audio / vidéo)
 ```cpp
 enum class PlaybackState { Unloaded, Loading, Ready, Running, Paused, Fading, Stopping, Stopped, Error };

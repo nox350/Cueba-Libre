@@ -1,0 +1,83 @@
+#pragma once
+
+#include "media_api/IPlaybackInstance.h"
+
+#include <memory>
+#include <vector>
+
+namespace cueba {
+
+// Périphérique audio tel que rapporté par le système. Toujours issu de l'énumération réelle du
+// backend, jamais d'une liste codée en dur.
+struct AudioDeviceInfo {
+    QString persistentId; // fourni par le backend, aussi stable que celui-ci le permet
+    QString name;
+    QString backend;      // « pipewire », « jack », « alsa », « wasapi », « coreaudio »…
+    int maxOutputChannels = 0;
+    int maxInputChannels = 0;
+    std::vector<int> sampleRates;
+    std::vector<QString> channelNames; // vide si le backend ne les fournit pas
+    bool connected = false;
+    bool isDefault = false;
+};
+
+// Sortie logique du projet (« Façade », « Retours »…) reliée à un périphérique physique par la
+// configuration machine.
+struct AudioOutputId {
+    QString value;
+    friend bool operator==(const AudioOutputId&, const AudioOutputId&) = default;
+};
+
+// Un gain entre un canal source et un canal d'une sortie logique.
+struct RoutingGain {
+    int sourceChannel = 0;
+    AudioOutputId output;
+    int outputChannel = 0;
+    double gainDb = 0.0;
+};
+using RoutingMatrix = std::vector<RoutingGain>;
+
+// Correspondance sortie logique → périphérique et premier canal physique.
+struct AudioPatchEntry {
+    AudioOutputId output;
+    QString devicePersistentId;
+    int firstChannel = 0;
+    int channelCount = 0;
+};
+using AudioPatch = std::vector<AudioPatchEntry>;
+
+struct AudioSourceSpec {
+    CueId cue;
+    MediaSource media;
+    MediaTime in{0};
+    std::optional<MediaTime> out; // vide : jusqu'à la fin réelle du média
+    PlaybackLoop loop;
+    RoutingMatrix routing;
+    double levelDb = 0.0;
+};
+
+struct AudioDeviceDiagnostics {
+    QString persistentId;
+    int sampleRate = 0;
+    int bufferFrames = 0;
+    std::optional<Duration> reportedLatency; // vide si le backend ne la fournit pas
+    std::uint64_t xruns = 0;
+};
+struct AudioDiagnostics {
+    std::vector<AudioDeviceDiagnostics> devices;
+};
+
+// Moteur audio. Chaque périphérique ouvert a sa propre horloge matérielle : aucune
+// synchronisation à l'échantillon près entre périphériques n'est supposée.
+class IAudioEngine {
+public:
+    virtual ~IAudioEngine() = default;
+    virtual std::vector<AudioDeviceInfo> devices() const = 0;
+    virtual Result<void> applyPatch(const AudioPatch& patch) = 0;
+    virtual Result<std::unique_ptr<IPlaybackInstance>> createInstance(const AudioSourceSpec& spec) = 0;
+    virtual void setMasterLevel(double db) = 0;
+    virtual void panic(Duration fade) = 0; // coupe toutes les instances audio
+    virtual AudioDiagnostics diagnostics() const = 0;
+};
+
+} // namespace cueba

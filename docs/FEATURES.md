@@ -3,7 +3,7 @@
 Légende : **non commencé** · en cours · incomplet (détail obligatoire) · implémenté et testé (référence des tests).
 Une fonctionnalité qui compile mais n'a pas de test qui passe n'est **pas** « implémentée et testée ».
 
-Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 6). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
+Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 7). Les modules logiques existent et sont testés, mais **aucune interface ne les utilise encore** (étape 9).
 
 | Domaine | Fonctionnalité | Phase | État |
 |---|---|---|---|
@@ -23,6 +23,7 @@ Dernière mise à jour : 2026-11-21 (phase 1, étapes 1 à 6). Les modules logiq
 | Cues | Détection des références invalides et des cycles | 1 | implémenté et testé (statique et à l'exécution) |
 | Cues | Cues Mémo, Attente, Démarrer, Arrêter | 1 | implémenté et testé (`tst_engine`) |
 | Cues | Cues Pause, Resume, Load, Reset, Fade, GoTo, Stop All, Panic | 7 (Panic : 3) | non commencé |
+| Média | Interfaces abstraites des moteurs (`cueba_media_api` : instance de lecture, audio, vidéo, écrans) | 1 | **en-têtes seulement**, aucune implémentation ; compilation autonome de chaque en-tête vérifiée (`tst_media_api`) |
 | Cues | Cues Audio | 3 | non commencé |
 | Cues | Cues Vidéo, Image fixe, Texte/Sous-titre | 4 | non commencé |
 | Cues | Cues MIDI, OSC, Timecode | 6 | non commencé |
