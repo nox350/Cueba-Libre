@@ -14,6 +14,7 @@
 // thread principal.
 
 #include "ma_config.h"
+#include "probe_common.h"
 
 #include <algorithm>
 #include <atomic>
@@ -33,14 +34,11 @@
 
 namespace {
 
+using namespace probe;
 using Clock = std::chrono::steady_clock;
 std::atomic<bool> g_stop{false};
 void onSignal(int) { g_stop = true; }
 
-std::int64_t nowNs()
-{
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
-}
 
 // ---------------------------------------------------------------------------------------------
 // Options de la ligne de commande
@@ -141,22 +139,7 @@ std::string idString(ma_backend backend, const ma_device_id& id)
     }
 }
 
-std::string lower(std::string s)
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return s;
-}
 
-std::string jsonEscape(const std::string& s)
-{
-    std::string out;
-    for (char c : s) {
-        if (c == '"' || c == '\\') { out += '\\'; out += c; }
-        else if (static_cast<unsigned char>(c) < 0x20) { char buf[8]; std::snprintf(buf, sizeof buf, "\\u%04x", c); out += buf; }
-        else out += c;
-    }
-    return out;
-}
 
 const char* formatName(ma_format f)
 {
@@ -428,6 +411,7 @@ struct Output {
     std::atomic<std::int64_t> reopenDoneNs{0};
     // Points (temps, trames) relevés chaque seconde pour la régression de dérive (thread principal).
     std::vector<std::pair<double, double>> points;
+    SchedSample sched; // ordonnancement réel du thread du callback
 };
 
 void playbackCallback(ma_device* device, void* out, const void*, ma_uint32 frameCount)
@@ -470,7 +454,8 @@ void playbackCallback(ma_device* device, void* out, const void*, ma_uint32 frame
     const std::int64_t end = nowNs();
     storeMax(s.maxCallbackNs, end - start);
     s.sumCallbackNs.fetch_add(end - start, std::memory_order_relaxed);
-    s.callbacks.fetch_add(1, std::memory_order_relaxed);
+    if ((s.callbacks.fetch_add(1, std::memory_order_relaxed) & 63) == 0)
+        o->sched.sample();
     const std::uint64_t total = s.frames.fetch_add(frameCount, std::memory_order_relaxed) + frameCount;
     std::uint32_t cur = s.minFrames.load(std::memory_order_relaxed);
     while (frameCount < cur && !s.minFrames.compare_exchange_weak(cur, frameCount, std::memory_order_relaxed)) {
@@ -569,26 +554,6 @@ bool readPair(const Stats& s, std::int64_t& ns, std::uint64_t& frames)
     return false;
 }
 
-// Pente (trames / seconde) par moindres carrés, et écart-type des résidus (en trames).
-std::pair<double, double> regression(const std::vector<std::pair<double, double>>& pts)
-{
-    if (pts.size() < 3)
-        return {0, 0};
-    double sx = 0, sy = 0, sxx = 0, sxy = 0;
-    for (const auto& [x, y] : pts) {
-        sx += x;
-        sy += y;
-        sxx += x * x;
-        sxy += x * y;
-    }
-    const double n = static_cast<double>(pts.size());
-    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-    const double intercept = (sy - slope * sx) / n;
-    double ss = 0;
-    for (const auto& [x, y] : pts)
-        ss += (y - (slope * x + intercept)) * (y - (slope * x + intercept));
-    return {slope, std::sqrt(ss / n)};
-}
 
 // ---------------------------------------------------------------------------------------------
 // P2, P4, P5, P6 : play
@@ -691,7 +656,8 @@ int cmdPlay(const Options& opt)
                 std::printf("\n%s\n  %s\n  callbacks %llu, trames par callback %u à %u, en retard %llu, intervalle "
                             "max %.2f ms\n  callback moyen %.1f µs, max %.1f µs (%.1f %% de la période)\n"
                             "  dérive / horloge système : %+.2f ppm (résidu %.1f trames, %zu points)\n"
-                            "  notifications : démarré %llu, arrêté %llu, rerouté %llu, interruptions %llu\n",
+                            "  notifications : démarré %llu, arrêté %llu, rerouté %llu, interruptions %llu\n"
+                            "  ordonnancement du callback : %s\n",
                             o.entry.name.c_str(), o.internal.c_str(), static_cast<unsigned long long>(s.callbacks.load()),
                             s.minFrames.load() == UINT32_MAX ? 0 : s.minFrames.load(), s.maxFrames.load(),
                             static_cast<unsigned long long>(s.late.load()), s.maxIntervalNs.load() / 1e6, avgCb / 1e3,
@@ -699,7 +665,7 @@ int cmdPlay(const Options& opt)
                             static_cast<unsigned long long>(o.notes.started.load()),
                             static_cast<unsigned long long>(o.notes.stopped.load()),
                             static_cast<unsigned long long>(o.notes.rerouted.load()),
-                            static_cast<unsigned long long>(o.notes.interruptions.load()));
+                            static_cast<unsigned long long>(o.notes.interruptions.load()), o.sched.text().c_str());
                 if (o.disappearedNs)
                     std::printf("  débranchement : disparu à %.1f s, arrêt notifié à %.1f s, fermé à %.1f s, réapparu à "
                                 "%.1f s, rouvert à %.1f s%s\n",
@@ -716,7 +682,8 @@ int cmdPlay(const Options& opt)
                  << ", \"derive_ppm\": " << ppm << ", \"residu_trames\": " << residual << ", \"points\": "
                  << o.points.size() << ", \"notifications\": {\"demarre\": " << o.notes.started.load()
                  << ", \"arrete\": " << o.notes.stopped.load() << ", \"reroute\": " << o.notes.rerouted.load()
-                 << ", \"interruptions\": " << o.notes.interruptions.load() << "}, \"disparu_s\": "
+                 << ", \"interruptions\": " << o.notes.interruptions.load() << "}, \"ordonnancement\": \""
+                 << jsonEscape(o.sched.text()) << "\", \"disparu_s\": "
                  << at(o.disappearedNs) << ", \"arret_notifie_s\": " << at(o.notes.firstStoppedNs)
                  << ", \"ferme_s\": " << at(o.closedNs) << ", \"reapparu_s\": " << at(o.reappearedNs)
                  << ", \"rouvert_s\": " << at(reopened) << ", \"erreur_reouverture\": \""
@@ -865,22 +832,6 @@ void captureCallback(ma_device* device, void*, const void* in, ma_uint32 frameCo
     cap->written.store(at + copy, std::memory_order_release);
 }
 
-// Amplitude d'une sinusoïde de fréquence f dans un canal (Goertzel).
-double goertzelAmplitude(const std::vector<float>& s, int channels, int channel, size_t first, size_t count, double f,
-                         int rate)
-{
-    const double w = 2.0 * M_PI * f / rate;
-    const double coeff = 2.0 * std::cos(w);
-    double s1 = 0, s2 = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const double x = s[(first + i) * static_cast<size_t>(channels) + static_cast<size_t>(channel)];
-        const double s0 = x + coeff * s1 - s2;
-        s2 = s1;
-        s1 = s0;
-    }
-    const double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-    return 2.0 * std::sqrt(std::max(power, 0.0)) / static_cast<double>(count);
-}
 
 int cmdMultichannel(const Options& opt)
 {
@@ -904,9 +855,7 @@ int cmdMultichannel(const Options& opt)
 
     // Une fréquence par canal : 500, 750, 1000… Hz, à −12 dBFS.
     const int ch = opt.channels;
-    std::vector<double> freqs;
-    for (int k = 0; k < ch; ++k)
-        freqs.push_back(500.0 + 250.0 * k);
+    const std::vector<double> freqs = channelFrequencies(ch);
     Output out;
     out.entry = *play;
     out.channels = ch;
@@ -975,32 +924,14 @@ int cmdMultichannel(const Options& opt)
          << jsonEscape(out.entry.name) << "\",\n  \"sortie_interne\": \"" << jsonEscape(out.internal)
          << "\",\n  \"entree\": \"" << jsonEscape(rec->name) << "\",\n  \"canaux\": [\n";
     std::printf("\n===== Analyse de %zu trames (%d canaux) =====\n", count, ch);
-    std::printf("canal  attendu   reçu (fréquence dominante)  niveau      séparation  résultat\n");
-    bool allPass = true;
-    for (int r = 0; r < ch; ++r) {
-        std::vector<double> amp;
-        for (double f : freqs)
-            amp.push_back(goertzelAmplitude(cap.samples, ch, r, first, count, f, opt.rate));
-        const auto dominant = static_cast<int>(std::max_element(amp.begin(), amp.end()) - amp.begin());
-        const double own = amp[static_cast<size_t>(r)];
-        double other = 1e-12;
-        for (int k = 0; k < ch; ++k)
-            if (k != r)
-                other = std::max(other, amp[static_cast<size_t>(k)]);
-        const double separation = 20.0 * std::log10(std::max(own, 1e-12) / other);
-        const double levelDb = 20.0 * std::log10(std::max(own, 1e-12));
-        const bool pass = dominant == r && separation >= 40.0 && levelDb > -40.0;
-        allPass = allPass && pass;
-        std::printf("%5d  %6.0f Hz  %6.0f Hz (canal %d)          %6.1f dBFS  %6.1f dB    %s\n", r,
-                    freqs[static_cast<size_t>(r)], freqs[static_cast<size_t>(dominant)], dominant, levelDb, separation,
-                    pass ? "OK" : "ÉCHEC");
-        json << (r ? ",\n" : "") << "    {\"canal\": " << r << ", \"attendu_hz\": " << freqs[static_cast<size_t>(r)]
-             << ", \"dominant_canal\": " << dominant << ", \"niveau_dbfs\": " << levelDb
-             << ", \"separation_db\": " << separation << ", \"ok\": " << (pass ? "true" : "false") << "}";
-    }
+    const std::vector<ChannelResult> results = analyzeChannels(cap.samples, ch, first, count, opt.rate);
+    const bool allPass = printChannelResults(results);
+    for (size_t r = 0; r < results.size(); ++r)
+        json << (r ? ",\n" : "") << "    {\"canal\": " << r << ", \"attendu_hz\": " << freqs[r]
+             << ", \"dominant_canal\": " << results[r].dominant << ", \"niveau_dbfs\": " << results[r].levelDb
+             << ", \"separation_db\": " << results[r].separationDb << ", \"ok\": " << (results[r].ok ? "true" : "false")
+             << "}";
     json << "\n  ],\n  \"P3_reussi\": " << (allPass ? "true" : "false") << "\n}\n";
-    std::printf("\nP3 (chaque fréquence sur son canal, séparation ≥ 40 dB, niveau > −40 dBFS) : %s\n",
-                allPass ? "RÉUSSI" : "ÉCHEC");
     if (!opt.report.empty()) {
         std::ofstream(opt.report) << json.str();
         std::printf("Rapport écrit : %s\n", opt.report.c_str());

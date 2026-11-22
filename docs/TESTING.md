@@ -207,13 +207,34 @@ Résultats du 2026-11-22, miniaudio 0.11.26, Linux Mint 22, PipeWire 1.0.5. P1 e
 | # | Seuil | Mesure | Résultat |
 |---|---|---|---|
 | P1 | 100 % des sorties, rien d'inventé | PulseAudio : 3/3 sorties de `pactl`. ALSA : les 11 sorties d'`aplay -l`, plus 6 entrées HDMI fantômes (`:0,0`…`:2,2`). JACK : périphérique « par défaut » seulement | Réussi (PulseAudio) |
-| P2 | 0 xrun, 256 trames, 30 min | 0 message de sous-alimentation, rien d'audible ; 3 callbacks en retard par sortie (trou max 78 ms Razer, 35 ms HDMI) ; PipeWire impose 384 trames | Réussi avec réserve |
+| P2 | 0 xrun, 256 trames, 30 min | 0 message de sous-alimentation, rien d'audible ; 3 callbacks en retard par sortie (trou max **78 ms** Razer, 35 ms HDMI, soit plusieurs périodes manquées) ; PipeWire impose 384 trames ; callback en **priorité normale** (`SCHED_OTHER`) ; valeurs ERR de `pw-top` **non relevées** | **Non concluant** |
 | P3 | séparation ≥ 40 dB | 77 à 79 dB, −12 dBFS sur chaque canal, **après** `config.pulse.channelMap = ALSA` (par défaut : canaux remixés) | Réussi (réglage obligatoire) |
 | P4 | callback < 50 % de la période | 32 voix : 0,23 ms max (4,3 % de 256 trames) | Réussi |
 | P5 | détection ≤ 2 s, réouverture ≤ 5 s | disparition vue < 0,25 s, autre sortie intacte ; **aucune notification d'arrêt, `ma_device_uninit` bloqué indéfiniment** (attente sans fin de l'opération « cork »), réouverture impossible. Reproduit sans son avec une sortie virtuelle retirée puis recréée | **Échec** |
 | P6 | mesure | Razer −25,1 ppm, HDMI NVIDIA −9,2 ppm ; écart 15,9 ppm = 57 ms par heure | Mesuré |
 
 Conséquence prévue par le plan : miniaudio échoue sur P5, donc RtAudio est prototypé à son tour.
+
+**Le blocage de P5 est connu chez miniaudio** : ticket [#881](https://github.com/mackron/miniaudio/issues/881) (2024, PipeWire), « débrancher un périphérique pendant la lecture provoque un interblocage ».
+- Le thread de miniaudio reste bloqué dans `pa_mainloop_iterate`, et `ma_device_uninit` attend ce thread.
+- Un correctif, une boucle non bloquante activée par `pulse.blockingMainLoop`, a été essayé puis retiré en octobre 2024, parce qu'il provoquait des craquements avec les petits tampons.
+- Le ticket a été fermé en janvier 2025 comme « erreur de PipeWire ».
+- Il n'y a aucun contournement propre en 0.11.26.
+- La branche non publiée `dev-0.12` de miniaudio ajoute un backend PipeWire natif (ticket #1104).
+
+#### Comparaison des trois candidats, mesures silencieuses du 2026-11-22 (Claude, sorties virtuelles PipeWire)
+Outils : `audio-probe` (miniaudio 0.11.26), `audio-probe-rtaudio` (RtAudio 6.0.1), `audio-probe-pipewire` (libpipewire 1.0.5). P5 est simulé : une sortie virtuelle A est retirée à 6 s et recréée à 12 s, pendant qu'une sortie B continue.
+
+| Critère | miniaudio (PulseAudio) | RtAudio (PulseAudio) | RtAudio (JACK via `pw-jack`) | PipeWire natif |
+|---|---|---|---|---|
+| P1, énumération | 3/3 sorties, noms PipeWire | 3/3, nommées par carte (« HDA NVidia ») | 3/3, noms PipeWire, mais des **applications** (Firefox) parmi les périphériques | 3/3 + entrées, noms et classes PipeWire exacts, rien d'inventé |
+| P1, ALSA (même bibliothèque) | 11/11 + 6 entrées HDMI fantômes | 10/11 (Razer absente, occupée par PipeWire), aucune fantôme | — | sans objet |
+| P3, 8 canaux | réussi **seulement** avec `pulse.channelMap = ALSA` (par défaut : remixé) | **échec** : ouverture refusée au-delà de 6 canaux (aucune carte de canaux passée) | **réussi** (72 à 74 dB), un port par canal | **réussi** (71 à 73 dB), positions explicites |
+| P5, détection | 0,25 s, par interrogation de la liste ; aucune notification | 0,1 s, par interrogation ; aucune erreur signalée | 0,1 s, par interrogation ; aucune erreur signalée | **0,01 s, notification du registre** et état d'erreur « target not found » |
+| P5, réouverture | **impossible** : `ma_device_uninit` bloqué | 0,3 s | 0,3 s | **0,3 ms** |
+| P5, l'autre sortie | continue | continue, 0 sous-alimentation | continue, 0 sous-alimentation | continue (état « streaming » sans interruption) |
+| Ordonnancement du callback (mesuré) | normal (`SCHED_OTHER`) | normal | normal | normal, **bien que** rtkit annonce l'accord (voir K21) |
+| P4, P2 (vous) | P4 réussi ; P2 non concluant | non mesuré | non mesuré | non mesuré |
 
 ## Procédures de secours
 
