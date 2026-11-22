@@ -241,6 +241,22 @@ Outils : `audio-probe` (miniaudio 0.11.26), `audio-probe-rtaudio` (RtAudio 6.0.1
 | Ordonnancement du callback (mesuré) | normal (`SCHED_OTHER`) | normal | normal | normal, **bien que** rtkit annonce l'accord (voir K21) |
 | P4, P2 (vous) | P4 réussi ; P2 non concluant | non mesuré | non mesuré | non mesuré |
 
+### P3-1 — Débranchement réel de la Razer avec le moteur PipeWire (critère P5 réel, N7)
+À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape : **volume du système vers 20 %**, et **casque retiré des oreilles** (posé à côté).
+1. Lancer l'application :
+   ```
+   cd "/home/nox/Documents/Coding/Cueba Libre" && ./build/src/app/cueba-libre
+   ```
+   Puis Édition › Préférences… › onglet **Audio** › « Razer BlackShark V2 X USB Stéréo analogique » › Valider.
+2. Cue › Nouvelle cue Audio. Dans l'inspecteur : Fichier › Choisir… › `/home/nox/Documents/Coding/Wozzie.mp3` ; Lectures : ∞ (0). Sélectionner la cue, GO (Espace). On doit entendre la musique dans le casque posé, en boucle.
+3. Débrancher le câble USB de la Razer. Attendu :
+   - la cue passe en « Échec », avec l'infobulle « Sortie … perdue » ;
+   - l'application ne plante pas ;
+   - la musique **ne passe pas** sur l'écran.
+4. Rebrancher la Razer. Attendu : l'ancienne cue reste en « Échec » et la musique ne reprend pas d'elle-même. Faire GO sur la même cue : la musique revient dans le casque.
+
+Résultat : à exécuter par l'utilisateur.
+
 ## Procédures de secours
 
 ### S1 — Mot de passe du Mode Spectacle oublié
