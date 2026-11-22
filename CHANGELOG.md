@@ -1,6 +1,6 @@
 # Changelog — Cueba - Libre
 
-## [Non publié] — Phase 2 (2026-11-22, terminée, en attente de validation)
+## [Non publié] — Phase 2 (2026-11-22, terminée et validée)
 ### Ajouté
 - Étapes 1 à 8 : Auto-Continue et Auto-Follow dans le moteur ; PANIC et Tout arrêter globaux ; opérations de liste (coller, dupliquer, regrouper, dissocier, déplacer, renuméroter, couleurs, activation) ; préférences machine ; modes Édition et Spectacle ; thème, commandes générales et états visibles ; liste des cues complète ; inspecteur.
 - Étape 9 : glisser-déposer dans la liste. On peut réordonner, entrer dans un groupe et en sortir, déplacer plusieurs cues, et dupliquer avec Ctrl. Chaque dépôt est une seule étape d'annulation et les UUID sont conservés. Le glisser est désactivé en Mode Spectacle et refusé par la logique.
@@ -23,7 +23,7 @@
 ### Vérifié
 - Étape 9 : `ctest` 14/14 en Debug, Release et ASan/UBSan, Linux Mint 22 uniquement. Procédures P2-1 à P2-5 réussies (utilisateur, 2026-11-22).
 - Étape 10 : `ctest` 16/16 en Debug, Linux Mint 22 uniquement, y compris : échec d'écriture des préférences sans changement en mémoire, secrets absents du journal, touches d'édition limitées au texte dans un champ (K18). P2-6 réussie (utilisateur).
-- Fin de phase 2 : `ctest` 16/16 en Debug, Release et ASan/UBSan après recompilation complète de chaque configuration, 0 avertissement. Mesures Release à 5 000 cues : modification 8,9 ms, filtre 4,2 ms, dépôt 7,5 ms, Monter / Descendre 7,1 ms, inspecteur 0,03 ms (sélection) et 9,4 ms (modification). Critères F1 à M3 cochés, sauf K3 (partiel). Linux Mint 22 uniquement ; Windows et macOS non compilés.
+- Fin de phase 2 : `ctest` 16/16 en Debug, Release et ASan/UBSan après recompilation complète de chaque configuration, 0 avertissement. Mesures Release à 5 000 cues : modification 8,9 ms, filtre 4,2 ms, dépôt 7,5 ms, Monter / Descendre 7,1 ms, inspecteur 0,03 ms (sélection) et 9,4 ms (modification). Critères F1 à M3 cochés, sauf GD3 (partiel). Linux Mint 22 uniquement ; Windows et macOS non compilés.
 
 ## [Non publié] — Phase 1 (2026-11-21 au 2026-11-22)
 ### Ajouté

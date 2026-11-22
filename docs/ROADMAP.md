@@ -6,7 +6,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 |---|---|---|
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
-| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée** le 2026-11-22, en attente de votre validation : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf K3 (partiel), voir « Reste incomplet » |
+| 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée et validée** le 2026-11-22 : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf GD3 (partiel), voir « Reste incomplet » |
 | 3 | Moteur audio et routage multi-périphériques | Non commencée |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
@@ -98,14 +98,14 @@ Vérifiés le 2026-11-22 (Linux Mint 22, X11). Un critère n'est coché que s'il
 - [x] I4. *(`tst_mainwindow`, `tst_listcommands` ; P2-3)* Recherche, filtre par type, couleurs, regrouper/dissocier, renuméroter, copier/coller/dupliquer fonctionnent, et les modifications s'annulent. La recherche et le filtre ne modifient pas le projet : ils n'ont rien à annuler.
 - [x] I5. *(`tst_inspector` ; P2-4)* L'inspecteur modifie chaque propriété pertinente par des commandes annulables.
 
-**Glisser-déposer**
-- [x] K1. *(`tst_mainwindow`, `tst_inspector`, `tst_listcommands` ; P2-5 réussie)* Réordonner, entrer dans un groupe, sortir, dupliquer : une étape d'annulation par dépôt, y compris avec un filtre actif.
-- [x] K2. *(`tst_mainwindow`, `tst_listcommands` ; P2-5 étape 6)* Un dépôt de fichier média sans type compatible donne un message clair et ne crée aucune cue.
-- [ ] K3. Le dépôt de plusieurs fichiers propose 4 choix (testés avec un type de test). **Partiel, non coché** :
+**Glisser-déposer** (critères GD1 à GD4 ; à ne pas confondre avec les problèmes connus K1, K2… de `KNOWN_ISSUES.md`)
+- [x] GD1. *(`tst_mainwindow`, `tst_inspector`, `tst_listcommands` ; P2-5 réussie)* Réordonner, entrer dans un groupe, sortir, dupliquer : une étape d'annulation par dépôt, y compris avec un filtre actif.
+- [x] GD2. *(`tst_mainwindow`, `tst_listcommands` ; P2-5 étape 6)* Un dépôt de fichier média sans type compatible donne un message clair et ne crée aucune cue.
+- [ ] GD3. Le dépôt de plusieurs fichiers propose 4 choix (testés avec un type de test). **Partiel, non coché** :
   - les trois dispositions (cues indépendantes, groupe séquentiel, groupe parallèle) sont implémentées et testées dans la logique avec un type de test (`tst_listcommands::createFromFilesLayouts`) ;
   - la boîte de choix n'existe pas, ni le quatrième choix (« ajouter au groupe existant ») ;
   - sans type de cue qui lit un fichier, la boîte n'aurait aucun usage réel. **Reporté en phase 3**, avec le type Audio.
-- [x] K4. *(`tst_mainwindow::showModeLocksEveryEditingPath` ; P2-5 étape 9)* En Spectacle, le dépôt est refusé.
+- [x] GD4. *(`tst_mainwindow::showModeLocksEveryEditingPath` ; P2-5 étape 9)* En Spectacle, le dépôt est refusé.
 
 **Préférences**
 - [x] L1. *(`tst_settings`, `tst_mainwindow::preferencesWriteFailureChangesNothing`)* Aller-retour du fichier ; version future et fichier corrompu sans écrasement.
@@ -118,7 +118,7 @@ Vérifiés le 2026-11-22 (Linux Mint 22, X11). Un critère n'est coché que s'il
 - [x] M3. *(`FEATURES.md`, `TESTING.md`, `CHANGELOG.md`, `KNOWN_ISSUES.md`, `ARCHITECTURE.md`, `README.md`)* Documentation à jour et procédures P2-1 à P2-6 écrites et réussies.
 
 ### Reste incomplet à la fin de la phase 2 (signalé, rien n'est retiré)
-- **K3** : boîte de choix pour un dépôt de plusieurs fichiers, et création de cues par dépôt de fichiers → phase 3, avec le type Audio.
+- **GD3** : boîte de choix pour un dépôt de plusieurs fichiers, et création de cues par dépôt de fichiers → phase 3, avec le type Audio.
 - **PAUSE ALL, RESUME ALL, RESTART** → phase 3, avec les médias.
 - **Listes de cues** : affichées, mais ni créées, ni renommées, ni supprimées dans l'interface (problème connu K9). Je propose la phase 7, avec le Cue Cart et les listes multiples : **à confirmer par vous**.
 - **Groupe séquentiel à avance manuelle** → phase 7, avec le Groupe manuel.

@@ -8,7 +8,7 @@ Logiciel de régie audiovisuelle et de contrôle de spectacle. Audio, vidéo et 
 |---|---|---|
 | 0 | Architecture et validation technique | Terminée |
 | 1 | Projets, modèle et moteur de cues (sans média) | Terminée |
-| 2 | Modes Édition / Spectacle, liste des cues, inspecteur, glisser-déposer, raccourcis, préférences | Terminée, en attente de validation |
+| 2 | Modes Édition / Spectacle, liste des cues, inspecteur, glisser-déposer, raccourcis, préférences | Terminée |
 | 3 à 9 | Audio, vidéo, éclairage, MIDI/OSC, timeline, répétition, production | Non commencées |
 
 **Aucune lecture audio ni vidéo n'existe encore.** Les seuls types de cues sont Mémo, Attente, Groupe, Démarrer et Arrêter. Le détail, ce qui est incomplet et les problèmes connus sont dans [`docs/FEATURES.md`](docs/FEATURES.md) et [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).

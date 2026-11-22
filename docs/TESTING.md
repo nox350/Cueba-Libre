@@ -121,7 +121,7 @@ Les tests automatiques passent par le modèle de la vue ; le geste réel à la s
 7. Avec une recherche active : glisser une cue visible entre deux cues visibles ; effacer la recherche et vérifier qu'elle est juste avant la cue visible suivante.
 8. Lancer une Attente longue, puis la déplacer : elle continue jusqu'au bout.
 9. Mode Spectacle : aucune ligne ne se glisse ; un fichier déposé est refusé.
-Résultat : **réussi**, étapes 1 à 9, y compris l'étape 7 avec une recherche active (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11). Couvre K1, K2 et K4.
+Résultat : **réussi**, étapes 1 à 9, y compris l'étape 7 avec une recherche active (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11). Couvre les critères GD1, GD2 et GD4.
 
 ### P2-6 — Raccourcis, Préférences et mot de passe (phase 2, étape 10)
 Les tests automatiques passent sur la plateforme offscreen ; le vrai clavier et le bureau Cinnamon ne sont vérifiés qu'ici.

@@ -4,7 +4,7 @@
 |---|---|---|---|
 | K1 | ~~Qt 6.12 absent~~ | — | **Résolu** le 2026-11-21 (Qt 6.12.0 installée, socle compilé) |
 | K2 | La FFmpeg système (6.1.1, Ubuntu) est compilée avec `--enable-gpl` | Inutilisable pour une redistribution LGPL | Décidé : FFmpeg LGPL compilée par nos soins (phase 3) |
-| K3 | `pipewire-jack` absent : les clients JACK ne peuvent pas joindre PipeWire | Bloquant pour la phase 3 si le backend JACK est retenu | Proposer l'installation en phase 3 |
+| K3 | ~~`pipewire-jack` absent : les clients JACK ne pouvaient pas joindre PipeWire~~ | — | **Résolu** le 2026-11-22 : `pipewire-jack` 1.0.5 installé par l'utilisateur (`pw-jack` disponible) ; utilisé par le prototype de la phase 3 |
 | K4 | Aucune compilation ni aucun test sous Windows ou macOS | — | Prévu en phase 9 |
 | K5 | Avertissement CMake « Could NOT find WrapVulkanHeaders » (en-têtes Vulkan absents) | Aucun : Vulkan n'est pas utilisé | Sans objet |
 | K6 | Échap dans un champ de saisie annule la saisie et **n'arrête pas** les cues (choix délibéré, comme pour Espace) | Pour tout arrêter pendant une saisie : **Maj+Échap** (raccourci « partout », depuis la phase 2), ou le bouton du panneau | Revu en phase 2 : conservé, Maj+Échap couvre le besoin |
@@ -14,7 +14,7 @@
 | K10 | Le minuteur du thread moteur a une résolution de 1 ms : un réveil peut arriver jusqu'à ~1 ms après l'échéance | Aucun cumul : les enchaînements suivent le temps logique | Sans objet pour les cues sans média ; à réévaluer avec l'audio (phase 3, démarrages à la trame près dans le périphérique) |
 | K11 | Le journal n'appelle pas `fsync` : une coupure de courant peut perdre les dernières lignes (un plantage du processus, non) | Faible | Phase 9 |
 | K12 | La durabilité de l'enregistrement (`fsync` du fichier et du dossier) n'est vérifiée que sous Linux | — | Phase 9 |
-| K13 | Groupe parallèle dont un enfant est arrêté de l'extérieur : les autres enfants continuent, puis le groupe finit à l'état arrêté (choix d'implémentation) | À valider par l'utilisateur | Ouvert |
+| K13 | Groupe parallèle dont un enfant est arrêté de l'extérieur : les autres enfants continuent, puis le groupe finit à l'état arrêté, sans nouveau tour de boucle | Comportement voulu | **Validé** par l'utilisateur le 2026-11-22 (conforme à `ARCHITECTURE.md` §4.5) |
 | K14 | ~~Changer ou retirer le mot de passe du Mode Spectacle ne demandait pas le mot de passe actuel~~ | — | **Résolu** le 2026-11-22 (étape 10) : le mot de passe actuel est vérifié par `MainWindow::applyPreferences`, quel que soit le chemin |
 | K17 | Pendant la saisie d'un raccourci (boîte Préférences, Mode Édition seulement), Maj+Échap et F12 sont enregistrés comme touches au lieu d'agir | Tout arrêter et PANIC restent aux boutons du panneau et au menu Exécution | Choix délibéré : sinon F12 ne pourrait pas être affecté à une autre action |
 | K18 | ~~Dans un champ de saisie, les raccourcis de liste avec Ctrl ou Alt (Dupliquer, Monter…) agissaient sur la sélection~~ | — | **Résolu** le 2026-11-22 : dans un champ de saisie (recherche, nom dans la liste, inspecteur, notes), aucun raccourci de portée « fenêtre » n'agit, et la touche ne remonte pas vers la liste. Seuls Tout arrêter (partout) et PANIC agissent, et Ctrl+Z/X/C/V vont au texte (`tst_mainwindow::listShortcutsDoNothingInTextFields`, `standardEditKeysActOnTextOnly`, touches envoyées par la fenêtre comme un vrai clavier). Conséquence : Ctrl+S, Ctrl+F, Ctrl+Q… n'agissent pas non plus pendant une saisie ; ils restent disponibles par les menus ou après avoir quitté le champ |
