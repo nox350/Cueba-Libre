@@ -15,3 +15,4 @@
 | K11 | Le journal n'appelle pas `fsync` : une coupure de courant peut perdre les dernières lignes (un plantage du processus, non) | Faible | Phase 9 |
 | K12 | La durabilité de l'enregistrement (`fsync` du fichier et du dossier) n'est vérifiée que sous Linux | — | Phase 9 |
 | K13 | Groupe parallèle dont un enfant est arrêté de l'extérieur : les autres enfants continuent, puis le groupe finit à l'état arrêté (choix d'implémentation) | À valider par l'utilisateur | Ouvert |
+| K14 | Changer ou retirer le mot de passe du Mode Spectacle (menu Mode, en Édition) ne demande pas le mot de passe actuel | Faible : il protège une sortie accidentelle du Mode Spectacle, pas l'accès au poste | Étape 10 (boîte Préférences) |

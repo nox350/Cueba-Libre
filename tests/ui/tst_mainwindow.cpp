@@ -63,6 +63,33 @@ void acceptNextQuestion()
 
 std::vector<CueId> rootCues(MainWindow& w) { return w.dispatcher().project().cueLists().front().children; }
 
+// Procédure de secours S1 (TESTING.md), appliquée comme dans un éditeur de texte : supprime les
+// lignes de « "showModePassword": { » à la ligne « }, » qui la referme. Renvoie le nombre de lignes.
+int removePasswordBlock(const QString& path)
+{
+    QFile in(path);
+    if (!in.open(QIODevice::ReadOnly))
+        return -1;
+    QByteArray edited;
+    int removed = 0;
+    bool inBlock = false;
+    for (const QByteArray& line : in.readAll().split('\n')) {
+        if (!inBlock && line.trimmed().startsWith("\"showModePassword\": {"))
+            inBlock = true;
+        if (inBlock) {
+            ++removed;
+            inBlock = line.trimmed() != "},";
+            continue;
+        }
+        edited += line + '\n';
+    }
+    in.close();
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(edited) != edited.size())
+        return -1;
+    return removed;
+}
+
 void setWaitDuration(MainWindow& w, CueId id, const QString& text)
 {
     QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(id, CueTreeModel::Action), text));
@@ -582,6 +609,32 @@ private slots:
         QVERIFY(again.hasShowPassword());
         QVERIFY(again.setShowPassword(QString()).ok());
         QVERIFY(!again.hasShowPassword());
+    }
+
+    void forgottenPasswordRescueProcedure()
+    {
+        // Procédure S1 : le bloc supprimé pendant que l'application tourne est réécrit à la
+        // fermeture (d'où « application fermée ») ; supprimé application fermée, il disparaît
+        // et le Mode Spectacle se quitte sans mot de passe.
+        const QString path = PreferencesStore::defaultPath();
+        {
+            MainWindow w;
+            QVERIFY(w.setShowPassword(QStringLiteral("oublié")).ok());
+            QCOMPARE(removePasswordBlock(path), 4);
+            QVERIFY(w.close());
+        }
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(f.readAll().contains("showModePassword"));
+        }
+        QCOMPARE(removePasswordBlock(path), 4); // application fermée
+        MainWindow w;
+        QVERIFY(!w.hasShowPassword());
+        w.enterShowMode();
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+        QVERIFY(w.leaveShowMode().ok());
+        QCOMPARE(w.dispatcher().mode(), AppMode::Edit);
     }
 
     void controlPanelButtonsCarryRealActions()

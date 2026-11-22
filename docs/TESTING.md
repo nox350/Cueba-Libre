@@ -71,7 +71,7 @@ Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 2
 4. Espace (GO), Échap, F12 : actifs.
 5. Mode › Mot de passe… est grisé. Revenir en Mode Édition : retour immédiat sans mot de passe.
 6. Définir un mot de passe, repasser en Spectacle, essayer de revenir avec un mot de passe faux (refus), puis le bon.
-Résultat : validé par l'utilisateur le 2026-11-22 avec les étapes 0 à 5 (résultat détaillé non communiqué).
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
 
 ### P2-2 — Thème, panneaux et commandes générales (phase 2, étape 6)
 1. Lancer l'application. Attendu : thème sombre, panneau « Commandes générales » en haut (GO, Arrêter la sélection, Tout arrêter, PANIC, Cue précédente, Cue suivante), icône par type de cue dans la colonne Type.
@@ -79,7 +79,7 @@ Résultat : validé par l'utilisateur le 2026-11-22 avec les étapes 0 à 5 (ré
 3. Lancer la cue Arrêter sans cible valide (supprimer sa cible d'abord) : « Échec » en rouge, infobulle avec le message, « Dernière erreur » dans le panneau.
 4. Affichage › Commandes générales : masquer, déplacer le panneau (en bas par exemple), quitter, relancer. Attendu : la disposition est retrouvée.
 5. Cue précédente / suivante : sautent les cues désactivées.
-Résultat : à exécuter par l'utilisateur.
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
 
 ### P2-3 — Liste complète (phase 2, étape 7)
 1. Créer 5 cues. Clic droit sur une sélection : couper, copier, coller, dupliquer, supprimer, regrouper, dissocier, renuméroter, couleur, activer/désactiver, mettre dans un groupe / sortir, développer/réduire tout. Chaque entrée agit, et Ctrl+Z l'annule en une étape.
@@ -88,7 +88,7 @@ Résultat : à exécuter par l'utilisateur.
 4. Recherche (Ctrl+F) : « ete » ne trouve pas « été » ; un groupe contenant une cue trouvée reste affiché. Filtre par type.
 5. Avec un filtre qui masque la cue suivante : GO, puis regarder « Prochaine » (cue masquée) ; GO lance bien cette cue.
 6. En Mode Spectacle : le menu contextuel n'offre plus que Copier et Développer/Réduire.
-Résultat : à exécuter par l'utilisateur.
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
 
 ### P2-4 — Inspecteur (phase 2, étape 8)
 1. Sélectionner une cue : l'inspecteur (à droite) montre Général, Minutage et enchaînement, Notes, et la section du type (Attente : durée ; Groupe : mode et passages ; Démarrer/Arrêter : cibles).
@@ -98,7 +98,29 @@ Résultat : à exécuter par l'utilisateur.
 5. Cue Arrêter : ajouter des cibles par numéro, en retirer.
 6. Sélection multiple : « n cues sélectionnées ». Mode Spectacle : tous les champs grisés.
 7. Taper une note puis passer aussitôt en Mode Spectacle : la note est gardée.
-Résultat : à exécuter par l'utilisateur.
+Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
+
+## Procédures de secours
+
+### S1 — Mot de passe du Mode Spectacle oublié
+Le mot de passe n'est stocké que sous forme d'empreinte salée : il ne se retrouve pas, on le supprime.
+1. **Fermer Cueba - Libre.** Obligatoire : l'application réécrit ses préférences en quittant, et remettrait le mot de passe si elle tournait encore.
+2. Ouvrir dans un éditeur de texte le fichier `$XDG_CONFIG_HOME/cueba-libre/preferences.json`, c'est-à-dire `~/.config/cueba-libre/preferences.json` quand `XDG_CONFIG_HOME` n'est pas défini (cas par défaut sous Linux Mint).
+3. Supprimer le bloc de 4 lignes, de `"showModePassword": {` jusqu'à la ligne `},` qui le referme (incluse) :
+   ```
+       "showModePassword": {
+           "hash": "…",
+           "salt": "…"
+       },
+   ```
+   Ne toucher à rien d'autre (la virgule finale part avec le bloc ; la ligne suivante reste `"window": {`).
+   Équivalent en une commande, application fermée :
+   `sed -i '/"showModePassword": {/,/^    },$/d' ~/.config/cueba-libre/preferences.json`
+4. Relancer l'application : « Revenir en Mode Édition » ne demande plus de mot de passe ; les autres préférences (disposition, raccourcis, incrément) sont conservées.
+
+En cas d'erreur de manipulation (JSON devenu invalide), l'application démarre avec les valeurs par défaut, donc **sans** mot de passe, signale le problème et n'écrase pas le fichier ; corriger le fichier, ou le supprimer entièrement pour revenir à toutes les valeurs par défaut.
+
+Vérifié (2026-11-22, Linux Mint 22) : automatiquement par `tst_settings::manualPasswordRemovalProcedure` (bloc de 4 lignes supprimé, fichier relu sans problème, autres préférences intactes), `tst_settings::manualEditMistakeIsSafe` (virgule oubliée : démarrage sans mot de passe, fichier non écrasé) et `tst_mainwindow::forgottenPasswordRescueProcedure` (suppression application ouverte : bloc réécrit à la fermeture ; application fermée : Mode Spectacle quitté sans mot de passe). La commande `sed` a été appliquée à une **copie** du fichier réel de la machine de développement : JSON valide, seul le bloc retiré. Le fichier réel n'a pas été modifié.
 
 ## Stratégie
 Voir `ARCHITECTURE.md` §9 : séparation entre tests automatisables et vérifications sur matériel réel.

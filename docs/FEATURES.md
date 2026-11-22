@@ -50,6 +50,7 @@ Dernière mise à jour : 2026-11-22 (phase 2 en cours).
 | Interface | Glisser-déposer (interne et fichiers) | 2 | non commencé (étape 9) |
 | Interface | Numérotation automatique des nouvelles cues (pas réglable dans les préférences) et renumérotation d'une sélection | 2 | implémenté et testé (`tst_listcommands`, `tst_mainwindow`) |
 | Interface | Raccourcis clavier | 2 | non commencé |
+| Préférences | Boîte Préférences : changer ou retirer le mot de passe du Mode Spectacle en saisissant le mot de passe actuel ; indicateur visible dans l'interface quand un mot de passe est actif | 2 | non commencé (étape 10). Aujourd'hui : menu Mode › « Mot de passe du Mode Spectacle… », **sans demande du mot de passe actuel** (K14) ; secours en cas d'oubli : procédure S1 (`TESTING.md`), testée |
 | Audio | Détection des périphériques, sorties multiples | 3 | non commencé |
 | Audio | Décodage (FFmpeg LGPL) | 3 | non commencé |
 | Audio | Matrice de routage, affectation des canaux | 3 | non commencé |

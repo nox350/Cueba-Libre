@@ -87,6 +87,74 @@ private slots:
         QVERIFY(!serializePreferences(p).contains("Spectacle"));
     }
 
+    void manualPasswordRemovalProcedure()
+    {
+        // Procédure de secours S1 (TESTING.md) : supprimer à la main le bloc « showModePassword »
+        // du fichier écrit par l'application. Le fichier reste lisible, sans problème signalé,
+        // le mot de passe a disparu et les autres préférences sont conservées.
+        QTemporaryDir dir;
+        PreferencesStore store(dir.filePath(QStringLiteral("preferences.json")));
+        Preferences p;
+        p.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")}};
+        p.windowState = QByteArray(64, '\x2A');
+        p.confirmDelete = false;
+        p.numberIncrement = 5;
+        p.showModePassword = makePasswordHash(QStringLiteral("oublié"));
+        QVERIFY(store.save(p).ok());
+
+        // Comme dans un éditeur de texte : de la ligne « "showModePassword": { » à la ligne
+        // « }, » qui la referme, incluses. Rien d'autre n'est touché.
+        const QList<QByteArray> lines = readAll(store.path()).split('\n');
+        QByteArray edited;
+        int removed = 0;
+        bool inBlock = false;
+        for (const QByteArray& line : lines) {
+            if (!inBlock && line.trimmed().startsWith("\"showModePassword\": {")) {
+                inBlock = true;
+            }
+            if (inBlock) {
+                ++removed;
+                if (line.trimmed() == "},")
+                    inBlock = false;
+                continue;
+            }
+            edited += line + '\n';
+        }
+        QCOMPARE(removed, 4); // ouverture, salt, hash, fermeture : bloc décrit dans la procédure
+        QVERIFY(!inBlock);
+        writeRaw(store.path(), edited);
+
+        PreferencesStore after(store.path());
+        const Preferences loaded = after.load();
+        QVERIFY2(!after.problem(), qPrintable(after.problem() ? after.problem()->message : QString()));
+        QVERIFY(after.canSave());
+        QVERIFY(!loaded.showModePassword);
+        Preferences expected = p;
+        expected.showModePassword.reset();
+        QVERIFY(loaded == expected);
+    }
+
+    void manualEditMistakeIsSafe()
+    {
+        // Erreur de manipulation pendant la procédure (virgule oubliée) : l'application démarre
+        // avec les valeurs par défaut (donc sans mot de passe), signale le problème et n'écrase
+        // pas le fichier, que l'on peut corriger ensuite.
+        QTemporaryDir dir;
+        PreferencesStore store(dir.filePath(QStringLiteral("preferences.json")));
+        Preferences p;
+        p.showModePassword = makePasswordHash(QStringLiteral("oublié"));
+        QVERIFY(store.save(p).ok());
+        QByteArray broken = readAll(store.path());
+        broken.replace("\"numberIncrement\": 1,", "\"numberIncrement\": 1");
+        writeRaw(store.path(), broken);
+        PreferencesStore after(store.path());
+        QVERIFY(!after.load().showModePassword);
+        QVERIFY(after.problem());
+        QVERIFY(!after.canSave());
+        QVERIFY(!after.save(Preferences{}).ok());
+        QCOMPARE(readAll(store.path()), broken);
+    }
+
     void defaultPathIsInConfigLocation()
     {
         QVERIFY(PreferencesStore::defaultPath().endsWith(QStringLiteral("/cueba-libre/preferences.json")));
