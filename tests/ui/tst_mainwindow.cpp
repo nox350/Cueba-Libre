@@ -628,19 +628,20 @@ private slots:
         const auto exercise = [&](QWidget* field, const std::function<QString()>& text) {
             field->setFocus();
             QTRY_VERIFY(field->hasFocus());
-            QTest::keyClicks(field, QStringLiteral("abc"));
-            QTest::keyClick(field, Qt::Key_A, Qt::ControlModifier); // tout sélectionner
-            QTest::keyClick(field, Qt::Key_C, Qt::ControlModifier);
+            for (char c : {'a', 'b', 'c'})
+                QTest::keyClick(w.windowHandle(), c); // par la fenêtre, comme un vrai clavier
+            QTest::keyClick(w.windowHandle(), Qt::Key_A, Qt::ControlModifier); // tout sélectionner
+            QTest::keyClick(w.windowHandle(), Qt::Key_C, Qt::ControlModifier);
             QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("abc"));
             unchanged();
-            QTest::keyClick(field, Qt::Key_X, Qt::ControlModifier);
+            QTest::keyClick(w.windowHandle(), Qt::Key_X, Qt::ControlModifier);
             QCOMPARE(text(), QString());
             unchanged();
-            QTest::keyClick(field, Qt::Key_V, Qt::ControlModifier);
-            QTest::keyClick(field, Qt::Key_V, Qt::ControlModifier);
+            QTest::keyClick(w.windowHandle(), Qt::Key_V, Qt::ControlModifier);
+            QTest::keyClick(w.windowHandle(), Qt::Key_V, Qt::ControlModifier);
             QCOMPARE(text(), QStringLiteral("abcabc"));
             unchanged();
-            QTest::keyClick(field, Qt::Key_Z, Qt::ControlModifier);
+            QTest::keyClick(w.windowHandle(), Qt::Key_Z, Qt::ControlModifier);
             QCOMPARE(text(), QStringLiteral("abc"));
             unchanged();
             QCOMPARE(w.dispatcher().project().cueCount(), size_t(2));
@@ -655,6 +656,92 @@ private slots:
         exercise(notes, [&] { return notes->toPlainText(); });
         notes->clear();
         w.cueView()->setFocus();
+    }
+
+    void listShortcutsDoNothingInTextFields()
+    {
+        // K18 : dans un champ de saisie (recherche, nom dans la liste, nom et notes de
+        // l'inspecteur), les raccourcis de la fenêtre qui modifient le projet, la sélection ou
+        // l'exécution n'agissent pas ; les raccourcis « partout » (PANIC) agissent toujours.
+        Preferences prefs; // raccourcis personnels : ils suivent la même règle
+        prefs.shortcuts = {{QStringLiteral("next"), QStringLiteral("Ctrl+J")},
+                           {QStringLiteral("go"), QStringLiteral("Ctrl+Return")}};
+        QVERIFY(PreferencesStore().save(prefs).ok());
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        QVERIFY(w.createCue(cuetype::Group).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId wait = cueByNumber(w, "2")->id();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        w.selectCue(wait);
+        const QByteArray project = projectJson(w);
+        const QString undo = w.dispatcher().undoText();
+        int panics = 0;
+        connect(&w.engine(), &EngineHost::eventOccurred, this, [&](const EngineEvent& e) {
+            panics += e.type == EngineEvent::Type::Panic;
+        });
+
+        const std::vector<std::pair<Qt::Key, Qt::KeyboardModifiers>> keys = {
+            {Qt::Key_D, Qt::ControlModifier},           // Dupliquer
+            {Qt::Key_Up, Qt::AltModifier},              // Monter
+            {Qt::Key_Down, Qt::AltModifier},            // Descendre
+            {Qt::Key_Left, Qt::AltModifier},            // Sortir du groupe
+            {Qt::Key_Right, Qt::AltModifier},           // Mettre dans le groupe précédent
+            {Qt::Key_G, Qt::ControlModifier},           // Regrouper
+            {Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier}, // Dissocier
+            {Qt::Key_1, Qt::ControlModifier},           // Nouvelle cue Mémo
+            {Qt::Key_J, Qt::ControlModifier},           // Cue suivante (réglage personnel)
+            {Qt::Key_Delete, Qt::NoModifier},           // Supprimer
+            // En dernier : Entrée (même avec Ctrl) valide le champ et ferme l'éditeur de la liste.
+            {Qt::Key_Return, Qt::ControlModifier},      // GO (réglage personnel)
+        };
+        const auto check = [&](QWidget* field, const char* name) {
+            field->setFocus();
+            QTRY_VERIFY2(field->hasFocus(), name);
+            for (const auto& [key, mods] : keys) {
+                QTest::keyClick(w.windowHandle(), key, mods);
+                w.engine().sync();
+                QVERIFY2(projectJson(w) == project, name);
+                QCOMPARE(w.dispatcher().undoText(), undo);
+                QVERIFY2(w.selectedCues() == std::vector<CueId>{wait},
+                         qPrintable(QStringLiteral("%1 : %2").arg(QString::fromLatin1(name), QKeySequence(key | mods).toString())));
+                QCOMPARE(w.engine().state(wait), CueRunState::Idle);
+            }
+            // PANIC reste actif dans le champ.
+            const int before = panics;
+            QTest::keyClick(w.windowHandle(), Qt::Key_F12);
+            w.engine().sync();
+            QCOMPARE(panics, before + 1);
+        };
+        check(searchField(w), "recherche");
+        searchField(w)->clear();
+        auto* inspectorName = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"));
+        QVERIFY(inspectorName);
+        check(inspectorName, "nom (inspecteur)");
+        auto* notes = w.inspector()->findChild<QPlainTextEdit*>(QStringLiteral("inspectorNotes"));
+        QVERIFY(notes);
+        check(notes, "notes (inspecteur)");
+        notes->clear();
+        w.cueView()->setFocus();
+        w.cueView()->edit(w.viewIndex(wait, CueTreeModel::Name));
+        auto* editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
+        QVERIFY(editor);
+        check(editor, "nom (liste)"); // Ctrl+Entrée, en dernier, a validé et fermé l'éditeur
+        QTRY_VERIFY(!qobject_cast<QLineEdit*>(QApplication::focusWidget()));
+
+        // Hors champ, les mêmes raccourcis agissent toujours.
+        w.cueView()->setFocus();
+        w.selectCue(wait);
+        QTest::keyClick(w.windowHandle(), Qt::Key_D, Qt::ControlModifier);
+        QCOMPARE(w.dispatcher().project().cueCount(), size_t(4));
+        w.selectCue(wait);
+        QTest::keyClick(w.windowHandle(), Qt::Key_Return, Qt::ControlModifier);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
     }
 
     void invalidStoredShortcutsFallBackToDefaults()

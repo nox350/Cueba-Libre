@@ -179,6 +179,8 @@ private:
     // Raccourcis globaux (Tout arrêter, PANIC) : actifs quel que soit le focus, y compris dans
     // un champ de saisie ou une boîte de dialogue modale.
     QAction* globalShortcutAction(const QKeyEvent* key) const;
+    // Vrai si la touche est (le début d') un raccourci de portée « fenêtre » du catalogue.
+    bool isWindowShortcut(const QKeyEvent* key) const;
     static bool isCapturingShortcut();
 
     std::shared_ptr<CueTypeRegistry> m_types;

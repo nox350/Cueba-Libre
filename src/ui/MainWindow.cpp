@@ -1162,6 +1162,19 @@ bool MainWindow::isCapturingShortcut()
     return false;
 }
 
+bool MainWindow::isWindowShortcut(const QKeyEvent* key) const
+{
+    const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(key->key())));
+    for (const auto& [id, sequences] : m_shortcuts) {
+        if (findShortcut(id)->scope != ShortcutScope::Window)
+            continue;
+        for (const QKeySequence& s : sequences)
+            if (s.matches(pressed) != QKeySequence::NoMatch) // premier accord d'une séquence compris
+                return true;
+    }
+    return false;
+}
+
 QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
 {
     const QKeySequence pressed(QKeyCombination(key->modifiers() & ~Qt::KeypadModifier, Qt::Key(key->key())));
@@ -1199,12 +1212,28 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
             return true;
         }
     }
-    // Dans un champ de saisie, les touches sans Ctrl/Alt/Méta restent à la saisie : accepter
-    // ShortcutOverride empêche le raccourci (GO, Tout arrêter, Supprimer) de se déclencher.
+    // Dans un champ de saisie (K18), la touche reste au champ : accepter ShortcutOverride empêche
+    // le raccourci de la fenêtre de se déclencher. C'est le cas des touches sans Ctrl/Alt/Méta
+    // (GO, Tout arrêter, Supprimer) et de tout raccourci de portée « fenêtre » du catalogue
+    // (Dupliquer, Alt+flèches…) : seuls les raccourcis « partout » agissent, et Ctrl+Z/X/C/V
+    // arrivent au champ, qui les applique au texte.
     if (event->type() == QEvent::ShortcutOverride) {
         auto* key = static_cast<QKeyEvent*>(event);
         const auto modifiers = key->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-        if (!modifiers && isTextInput(QApplication::focusWidget())) {
+        if ((!modifiers || isWindowShortcut(key)) && isTextInput(QApplication::focusWidget())) {
+            key->accept();
+            return true;
+        }
+    }
+    // Une touche de raccourci que le champ n'a pas utilisée (Alt+Haut dans le nom édité dans la
+    // liste…) remonterait vers la liste, qui déplacerait la sélection : elle s'arrête là. Seule
+    // la remontée vers un widget parent est concernée : la livraison au champ (passant d'abord
+    // par la fenêtre système, qui n'est pas un QWidget) n'est jamais bloquée.
+    QWidget* focus = QApplication::focusWidget();
+    auto* ancestor = qobject_cast<QWidget*>(watched);
+    if (event->type() == QEvent::KeyPress && focus && ancestor && ancestor != focus && ancestor->isAncestorOf(focus)) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (isTextInput(focus) && isWindowShortcut(key)) {
             key->accept();
             return true;
         }

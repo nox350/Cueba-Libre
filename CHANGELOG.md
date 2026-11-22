@@ -15,6 +15,7 @@
 ### Modifié
 - « Mettre dans le groupe précédent » et « Sortir du groupe » agissent sur toute la sélection, plus seulement sur la cue courante, et signalent l'enchaînement ignoré en groupe parallèle.
 - Changer ou retirer le mot de passe du Mode Spectacle demande le mot de passe actuel (K14 résolu). Le menu Mode › « Mot de passe du Mode Spectacle… » ouvre désormais l'onglet Mode Spectacle des Préférences.
+- Dans un champ de saisie, les raccourcis de la fenêtre (Dupliquer, Alt+flèches, Ctrl+S…) n'agissent plus : seuls Tout arrêter (partout) et PANIC agissent, et Ctrl+Z/X/C/V vont au texte (K18 résolu).
 ### Décisions
 - Préférences verrouillées en Mode Spectacle. Avec un filtre actif, Monter / Descendre sautent la voisine visible (comme le glisser-déposer). Pendant la saisie d'un raccourci, F12 et Maj+Échap s'inscrivent au lieu d'agir (K17) (2026-11-22).
 - Une cue déposée dans un groupe en cours ne rejoint pas l'exécution en cours de ce groupe (copie figée, boucles comprises) ; elle joue au déclenchement suivant (2026-11-22).
