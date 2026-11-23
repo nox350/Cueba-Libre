@@ -1,7 +1,14 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
-### Modifié (étape 7)
+### Ajouté (étape 7b)
+- Regrouper pour l'export, partie logique (7b.1, `ProjectBundle`), sans interface pour l'instant :
+  - le projet et tous ses médias dans un dossier : `medias/Sons/`, `medias/Vidéos/`, `medias/Images/` selon le genre reconnu par le contenu, créés seulement quand utiles ; chemins tous relatifs ; « Rapport de regroupement.txt » (copiés, renommés avec nom d'origine et nom dans le paquet, introuvables), sans aucun chemin de la machine ;
+  - homonymes et noms qui ne diffèrent que par la casse : « (2) », « (3) » ; introuvables gardés, pointant dans le paquet ;
+  - contrôles avant la copie : FAT32 (4 Go par fichier), caractères et noms refusés par FAT32, exFAT et NTFS, espace libre, destination non vide ;
+  - copie vérifiée : empreinte SHA-256 calculée pendant la lecture de la source, copie forcée sur le disque puis relue ; dossier de travail dans le même dossier parent, renommé à la fin ; annulation ou erreur sans reste ;
+  - priorité basse (processeur et disque) quand des cues jouent.
+
 - **Format de projet 2** :
   - le fichier d'une cue Audio est sa référence de média, écrite relative au dossier du projet si le média s'y trouve (sous-dossiers compris), absolue sinon ;
   - les projets au format 1 s'ouvrent : leur fichier est repris sans perte ;

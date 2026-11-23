@@ -38,10 +38,13 @@ QJsonArray idsToJson(const std::vector<CueId>& ids)
     return a;
 }
 
-QJsonObject mediaToJson(const MediaRef& media, const QString& projectDir)
+QJsonObject mediaToJson(const MediaRef& media, const QString& projectDir, const MediaRemap* remap)
 {
     QJsonObject o;
-    const QString absolute = QDir::cleanPath(QDir::fromNativeSeparators(media.path));
+    QString absolute = QDir::cleanPath(QDir::fromNativeSeparators(media.path));
+    if (remap)
+        if (const auto it = remap->find(absolute); it != remap->end())
+            absolute = QDir::cleanPath(it->second);
     QString relative;
     if (!projectDir.isEmpty()) {
         relative = QDir(projectDir).relativeFilePath(absolute);
@@ -62,7 +65,7 @@ QJsonObject mediaToJson(const MediaRef& media, const QString& projectDir)
 }
 
 QJsonObject cueToJson(const CueTypeRegistry& types, const Cue& cue, const std::vector<CueId>& children,
-                      const QString& projectDir)
+                      const QString& projectDir, const MediaRemap* remap = nullptr)
 {
     // Type inconnu : on repart de l'objet d'origine pour ne rien perdre, puis on réécrit les
     // champs communs (éventuellement modifiés) par-dessus.
@@ -90,7 +93,7 @@ QJsonObject cueToJson(const CueTypeRegistry& types, const Cue& cue, const std::v
     else
         o.remove(kChildren);
     if (cue.media)
-        o.insert(QStringLiteral("media"), mediaToJson(*cue.media, projectDir));
+        o.insert(QStringLiteral("media"), mediaToJson(*cue.media, projectDir, remap));
     else
         o.remove(QStringLiteral("media"));
     if (type)
@@ -248,7 +251,7 @@ Result<Cue> cueFromJson(const QJsonObject& o, const CueTypeRegistry& types, cons
 
 } // namespace
 
-QByteArray serializeProject(const Project& project, const QString& projectDir)
+QByteArray serializeProject(const Project& project, const QString& projectDir, const MediaRemap* mediaRemap)
 {
     QJsonObject root;
     root.insert(QStringLiteral("format"), formatName());
@@ -267,7 +270,7 @@ QByteArray serializeProject(const Project& project, const QString& projectDir)
 
     QJsonArray cues;
     project.forEachCue(
-        [&](const Cue& cue, int) { cues.append(cueToJson(project.types(), cue, cue.children(), projectDir)); });
+        [&](const Cue& cue, int) { cues.append(cueToJson(project.types(), cue, cue.children(), projectDir, mediaRemap)); });
     root.insert(QStringLiteral("cues"), cues);
 
     return QJsonDocument(root).toJson(QJsonDocument::Indented);

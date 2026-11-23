@@ -8,6 +8,7 @@
 #include <QByteArray>
 #include <QString>
 
+#include <map>
 #include <memory>
 
 namespace cueba {
@@ -19,9 +20,13 @@ inline constexpr int kProjectFormatVersion = 2;
 inline constexpr char16_t kProjectFormatName[] = u"cueba-libre-project";
 inline constexpr char16_t kProjectFileExtension[] = u"cueba";
 
+// Chemin absolu d'un média → chemin absolu à écrire à sa place (regroupement pour l'export).
+using MediaRemap = std::map<QString, QString>;
+
 // projectDir : dossier du fichier projet, utilisé pour rendre les chemins de médias relatifs.
-// Vide : tous les chemins sont écrits en absolu.
-QByteArray serializeProject(const Project& project, const QString& projectDir);
+// Vide : tous les chemins sont écrits en absolu. mediaRemap (facultatif) : les médias qui y
+// figurent sont écrits à leur nouvel emplacement ; le projet en mémoire n'est pas modifié.
+QByteArray serializeProject(const Project& project, const QString& projectDir, const MediaRemap* mediaRemap = nullptr);
 
 // Refuse les fichiers qui ne sont pas des projets, les versions futures, les structures
 // incohérentes (cue absente ou référencée deux fois, cue orpheline). Les types de cues
