@@ -55,7 +55,7 @@ public:
         }
         // Réglages réellement joués, pour relire le journal après coup (P3-1).
         qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : lecture de « %2 », lectures %3, niveau %4 dB, sortie « %5 »")
-                                          .arg(m_c.cue().number.isEmpty() ? QStringLiteral("—") : m_c.cue().number.text(), params->file,
+                                          .arg(cueLabel(m_c.cue()), params->file,
                                                params->loop.count == 0 ? QStringLiteral("∞") : QString::number(params->loop.count),
                                                QString::number(params->levelDb, 'f', 1),
                                                params->output.isEmpty() ? QStringLiteral("(première du patch)") : params->output);

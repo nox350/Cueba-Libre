@@ -274,7 +274,16 @@ Défauts relevés pendant l'essai, corrigés depuis, chacun avec un test qui le 
 - journal, 22:20:56 : un GO juste après le rebranchement a échoué (« La lecture a déjà commencé »). L'instance préparée d'avance avait échoué avec la sortie, et elle était quand même réutilisée. Désormais, seule une instance encore prête est réutilisée ; une instance en échec renvoie sa vraie cause (`tst_audioexecutor::playheadPreloadsAndGoReusesIt`, `tst_audioengine::lostOutputStopsItsCuesAndComesBackEmpty`) ;
 - journal, 22:21:30 à 22:22:09 : la cue réglée à ∞ s'est arrêtée au bout de 38,2 s, la durée exacte de Wozzie.mp3. La valeur tapée dans « Lectures » ne se validait qu'en quittant le champ, et le bouton GO ne prend pas le focus. Désormais, GO, Redémarrer, Enregistrer et Enregistrer sous valident d'abord la saisie en cours de l'inspecteur (`tst_mainwindow::pendingInspectorEditIsCommittedBeforeGo`). Le décodeur, lui, boucle correctement (`tst_audiodecode::infiniteLoopOverWholeFile`, WAV et MP3).
 
-Non vérifié sur matériel après ces corrections : l'affichage du message corrigé et la boucle infinie entendue (à revérifier à la main, voir la réponse de Claude).
+Revérification après ces corrections (2026-11-23, Linux Mint 22, Razer réelle, exécutée par l'utilisateur) : **réussie**, et close.
+- Boucle infinie entendue : la cue a joué 79 s sans s'arrêter (22:43:43 → 22:45:02, arrêt manuel).
+- Débranchement pendant la lecture de « 2 Wozzie » : la lecture s'arrête, et rien ne repart au rebranchement. Après une nouvelle sélection et un GO, la lecture reprend. D'après le journal :
+  - 07:55:20.859 : `cueba.audio` « Sortie « Razer BlackShark V2 X USB Stéréo analogique » perdue (…) », avec le détail technique de PipeWire (« target not found ») dans le journal seulement ;
+  - 07:55:20.866 : cue en erreur, message affiché « Sortie « Razer BlackShark V2 X USB Stéréo analogique » perdue (débranchée ou retirée). », soit 7 ms plus tard ;
+  - 07:55:24.802 : « revenue : rouverte (mixeur neuf, aucune cue ne reprend d'elle-même) » ;
+  - 07:55:36.187 : nouveau GO, lecture.
+- Le message tient sur une ligne : il est tronqué par « … » si nécessaire, et le texte complet est dans l'infobulle. C'est vérifié par `tst_mainwindow::lastErrorStaysOnOneLine` ; l'utilisateur n'a signalé aucun débordement.
+- Aucun son sur une autre sortie : l'utilisateur dit seulement que la lecture s'arrête. Le flux est ouvert avec `node.dont-reconnect` et ne peut pas être déplacé vers une autre sortie, ce qui concorde.
+- Défaut mineur relevé dans le journal et corrigé : la ligne « lecture de » indiquait « Cue « 2 » » au lieu du libellé complet « 2 Wozzie ».
 
 ### P3-2 — Durée, progression, cible et veille (phase 3, étape 6a, avant les vumètres)
 À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape : **volume du système vers 20 %**, et **casque retiré des oreilles**. Sortie : la Razer, choisie dans Préférences › Audio.

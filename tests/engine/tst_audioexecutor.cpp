@@ -73,7 +73,10 @@ private slots:
         // N6 : la cue démarre à l'instant logique, avec ses paramètres ; la fin réelle de la
         // lecture la termine, et l'Auto-Follow lance la suivante.
         Rig r;
-        const CueId a = r.audioCue("1", [](Cue& c) { c.continueMode = ContinueMode::AutoFollow; });
+        const CueId a = r.audioCue("1", [](Cue& c) {
+            c.continueMode = ContinueMode::AutoFollow;
+            c.name = QStringLiteral("Ambiance");
+        });
         const CueId next = r.memo("2");
         r.build();
         r.clock.advance(2s);
@@ -81,7 +84,7 @@ private slots:
         r.engine->start(a);
         // Réglages réellement joués, dans le journal (P3-1 : « Lectures » impossible à retrouver).
         QVERIFY2(log.contains(QStringLiteral("cueba.engine"),
-                              QStringLiteral("Cue « 1 » : lecture de « /media/ambiance.wav », lectures 1, niveau -3.0 dB, sortie « Retours »")),
+                              QStringLiteral("Cue « 1 Ambiance » : lecture de « /media/ambiance.wav », lectures 1, niveau -3.0 dB, sortie « Retours »")),
                  qPrintable(log.lines().join(QLatin1Char('\n'))));
         QCOMPARE(r.audio->played.size(), size_t(1));
         const auto& p = *r.audio->played[0];
