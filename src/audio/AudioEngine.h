@@ -23,7 +23,7 @@
 
 namespace cueba::audio {
 
-class AudioEngine final : public IAudioEngine, public IPlaybackRegistry {
+class AudioEngine final : public IAudioEngine, public IPlaybackRegistry, public IAudioMeters {
 public:
     struct Config {
         int sampleRate = 48000;
@@ -54,6 +54,9 @@ public:
     IPlaybackInstance* find(InstanceId id) override;
     Subscription subscribe(std::function<void(const PlaybackEvent&)> handler) override;
     void deliverPendingEvents();
+
+    // IAudioMeters (vumètres) : un seul lecteur, n'importe quel thread.
+    AudioMeters takeMeters() override;
 
     // État d'un flux de sortie ouvert (diagnostic, tests) ; vide si la sortie n'est pas ouverte.
     std::optional<StreamStatus> outputStatus(const QString& deviceId) const;

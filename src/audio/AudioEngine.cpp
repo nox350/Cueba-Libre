@@ -7,6 +7,7 @@
 #include <QDebug>
 #include <QStringList>
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -48,6 +49,11 @@ struct OutputDevice {
     std::atomic<std::uint64_t> pairFrame{0};
     std::atomic<std::int64_t> pairTimeUs{0};
     std::atomic<std::uint64_t> renders{0};
+    // Vumètres : crête depuis la dernière lecture et écrêtages cumulés, par canal. Relevés par le
+    // thread de contrôle sur le mixeur (jamais par le temps réel), lus par l'interface.
+    std::array<std::atomic<float>, kMaxChannels> meterPeak{};
+    std::array<std::atomic<std::uint64_t>, kMaxChannels> meterClips{};
+    std::array<std::uint64_t, kMaxChannels> lastClip{}; // thread de contrôle ; remis à zéro avec un mixeur neuf
 
     struct Renderer final : IRenderer {
         OutputDevice* device = nullptr;
@@ -96,7 +102,7 @@ struct Source {
     AudioSourceSpec spec;
     OutputDevice* device = nullptr;
     std::shared_ptr<Mixer> mixer; // celui de la voix
-    int voice = -1;
+    int voice = -1; // écrit une fois, sous sourcesMutex (lu par le thread de contrôle sous ce verrou)
     int sourceChannels = 0;
     std::unique_ptr<SourceReader> reader;
     std::unique_ptr<SpscRing> ring;
@@ -111,6 +117,8 @@ struct Source {
     mutable std::mutex passMutex;
     std::vector<std::pair<int, std::int64_t>> passStarts{{0, 0}};
     int publishedLoop = 0; // thread de décodage seulement
+    std::atomic<float> meterPeak{0.0f};       // vumètre de la cue (voir OutputDevice::meterPeak)
+    std::atomic<std::uint64_t> meterClips{0}; // relevés où la crête de la voix dépassait 0 dBFS
     std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
     std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
     std::atomic<bool> retired{false};       // l'instance (le handle) a été détruite
@@ -210,6 +218,7 @@ struct AudioEngine::Impl {
         master.gain = dbToGain(masterDb);
         mixer->post(master); // personne d'autre ne connaît encore ce mixeur
         o.mixer = mixer;
+        o.lastClip.fill(0);
         o.description = o.id;
         for (const AudioDeviceInfo& info : backend->devices())
             if (info.persistentId == o.id && !info.name.isEmpty())
@@ -247,9 +256,47 @@ struct AudioEngine::Impl {
                 while (m->pollEvent(e))
                     onMixerEvent(*m, e);
             }
+            collectMeters();
             if (++tick % 25 == 0) // toutes les 50 ms
                 watchOutputs();
             dropFinished();
+        }
+    }
+
+    static void raise(std::atomic<float>& target, float value)
+    {
+        float current = target.load(std::memory_order_relaxed);
+        while (value > current && !target.compare_exchange_weak(current, value, std::memory_order_relaxed)) {
+        }
+    }
+
+    // Vumètres : crêtes prises sur les mixeurs (un seul preneur : ce thread), accumulées jusqu'à
+    // la lecture par l'interface.
+    void collectMeters()
+    {
+        {
+            std::lock_guard lock(devicesMutex);
+            for (auto& [id, o] : outputs) {
+                if (!o->mixer || o->lost)
+                    continue;
+                for (int ch = 0; ch < std::min(o->channels, kMaxChannels); ++ch) {
+                    const auto c = static_cast<size_t>(ch);
+                    raise(o->meterPeak[c], o->mixer->takeOutputPeak(ch));
+                    const std::uint64_t clips = o->mixer->clipCount(ch);
+                    if (clips > o->lastClip[c])
+                        o->meterClips[c].fetch_add(clips - o->lastClip[c], std::memory_order_relaxed);
+                    o->lastClip[c] = clips;
+                }
+            }
+        }
+        std::lock_guard lock(sourcesMutex);
+        for (auto& s : sources) {
+            if (!s->mixer || s->voice < 0 || s->voiceDone)
+                continue;
+            const float peak = s->mixer->takeVoicePeak(s->voice);
+            raise(s->meterPeak, peak);
+            if (peak > 1.0f)
+                s->meterClips.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -447,7 +494,12 @@ public:
             std::lock_guard lock(s.errorMutex);
             return *s.error;
         }
-        s.voice = s.mixer->allocateVoice();
+        {
+            // Sous le verrou des sources : le thread de contrôle lit « voice » (vumètres, événements).
+            const int voice = s.mixer->allocateVoice();
+            std::lock_guard lock(m_e.sourcesMutex);
+            s.voice = voice;
+        }
         if (s.voice < 0) {
             const Error e{ErrorCode::InvalidState, QStringLiteral("Trop de cues audio en même temps sur « %1 ».").arg(s.device->id)};
             s.fail(e);
@@ -761,6 +813,31 @@ std::optional<StreamStatus> AudioEngine::outputStatus(const QString& deviceId) c
     if (it == d->outputs.end() || it->second->handle < 0)
         return std::nullopt;
     return d->backend->status(it->second->handle);
+}
+
+AudioMeters AudioEngine::takeMeters()
+{
+    AudioMeters m;
+    {
+        std::lock_guard lock(d->devicesMutex);
+        for (auto& [id, o] : d->outputs) {
+            if (!o->mixer || o->lost || o->handle < 0)
+                continue;
+            AudioOutputMeters out;
+            out.deviceId = o->id;
+            out.name = o->description;
+            for (int ch = 0; ch < std::min(o->channels, kMaxChannels); ++ch) {
+                const auto c = static_cast<size_t>(ch);
+                out.channels.push_back({o->meterPeak[c].exchange(0.0f), o->meterClips[c].load()});
+            }
+            m.outputs.push_back(std::move(out));
+        }
+    }
+    std::lock_guard lock(d->sourcesMutex);
+    for (auto& s : d->sources)
+        if (!s->retired && s->voice >= 0 && !s->voiceDone)
+            m.cues.push_back({s->id, s->spec.cue, {s->meterPeak.exchange(0.0f), s->meterClips.load()}});
+    return m;
 }
 
 std::vector<PlaybackSnapshot> AudioEngine::active() const

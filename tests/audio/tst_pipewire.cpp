@@ -81,6 +81,20 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(p->snapshot().state, PlaybackState::Running, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(p->snapshot().position > MediaTime(200000), 3000);
 
+        // Vumètres (étape 6a) : crête réelle du son joué (amplitude 0,2 → −14 dBFS), par canal.
+        float outPeak = 0.0f, cuePeak = 0.0f;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                                     const AudioMeters m = engine.takeMeters();
+                                     for (const auto& o : m.outputs)
+                                         if (o.deviceId == QLatin1String(kSink) && !o.channels.empty())
+                                             outPeak = std::max(outPeak, o.channels[0].peak);
+                                     for (const auto& c : m.cues)
+                                         cuePeak = std::max(cuePeak, c.meter.peak);
+                                     return outPeak > 0.19f && cuePeak > 0.19f;
+                                 }()),
+                                 3000);
+        QVERIFY2(outPeak < 0.21f && cuePeak < 0.21f, qPrintable(QStringLiteral("%1 %2").arg(outPeak).arg(cuePeak)));
+
         // K21 : priorité temps réel obtenue par la demande à rtkit.
         QTRY_VERIFY_WITH_TIMEOUT(engine.outputStatus(QLatin1String(kSink))->scheduling.startsWith(QStringLiteral("SCHED_RR")),
                                  3000);

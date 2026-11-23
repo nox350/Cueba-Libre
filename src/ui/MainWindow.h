@@ -13,8 +13,10 @@
 #include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -58,6 +60,7 @@ public:
         // ne passe par là). Nul : pas de progression affichée.
         std::shared_ptr<IPlaybackRegistry> playback;
         std::shared_ptr<IMediaProbe> probe; // sondage des fichiers (durée réelle) ; nul : durées inconnues
+        std::shared_ptr<IAudioMeters> meters; // vumètres (lecture seule) ; nul : pas de vumètres
     };
     explicit MainWindow(QWidget* parent = nullptr, const QString& preferencesPath = {});
     MainWindow(QWidget* parent, const QString& preferencesPath, Services services);
@@ -213,6 +216,7 @@ private:
     void actPauseAll();
     void actResumeAll();
     void actRestart();
+    void actResetPeaks();
     void actStopAll();
     void actPanic();
     // Raccourcis globaux (Tout arrêter, PANIC) : actifs quel que soit le focus, y compris dans
@@ -260,6 +264,13 @@ private:
     QString m_targetOutcome;                        // issue de la cible (arrêt, fin, échec) ; vide : aucune
     void explicitlySelected(CueId cue);             // geste de l'opérateur sur une ligne
     std::unordered_set<QString> m_requestedFiles;
+    // Vumètres (étape 6a) : logique d'affichage par canal de sortie et par cue.
+    bool refreshMeters(); // vrai si un vumètre bouge encore (retombée, crête maintenue)
+    std::shared_ptr<IAudioMeters> m_meters;
+    std::map<QString, std::vector<PeakMeter>> m_outputPeaks; // par identifiant de périphérique
+    std::unordered_map<CueId, PeakMeter> m_cuePeaks;
+    QElapsedTimer m_meterClock;
+    QAction* m_resetPeaks = nullptr;
 
     // Conservés pendant la reconstruction de la liste.
     CueId m_keepCurrent;

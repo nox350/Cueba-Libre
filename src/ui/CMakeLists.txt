@@ -1,5 +1,6 @@
 add_library(cueba_ui STATIC
     ControlPanel.h ControlPanel.cpp
+    LevelMeter.h LevelMeter.cpp
     CueIcons.h CueIcons.cpp
     CueTreeModel.h CueTreeModel.cpp
     Inspector.h Inspector.cpp

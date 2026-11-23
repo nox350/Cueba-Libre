@@ -70,6 +70,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     m_sleep = std::move(services.sleep);
     m_playback = std::move(services.playback);
     m_probe = std::move(services.probe);
+    m_meters = std::move(services.meters);
     resize(1280, 800);
     m_prefs = m_prefsStore->load();
     if (const auto& problem = m_prefsStore->problem())
@@ -102,6 +103,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     m_view->setColumnWidth(CueTreeModel::Loops, 65);
     m_view->setColumnWidth(CueTreeModel::PostWait, 85);
     m_view->setColumnWidth(CueTreeModel::State, 320);
+    m_view->setColumnWidth(CueTreeModel::Meter, 90);
     m_view->expandAll();
     // Glisser-déposer (désactivé en Mode Spectacle, voir onModeChanged) : déplacer par défaut,
     // Ctrl pour copier.
@@ -146,7 +148,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 
     buildMenus();
 
-    m_controlPanel = new ControlPanel({m_go, m_stop, m_stopAll, m_panic, m_previous, m_next}, this);
+    m_controlPanel = new ControlPanel({m_go, m_stop, m_stopAll, m_panic, m_previous, m_next, m_resetPeaks}, this);
     auto* controlDock = new QDockWidget(QStringLiteral("Commandes générales"), this);
     controlDock->setObjectName(QStringLiteral("controlDock"));
     controlDock->setWidget(m_controlPanel);
@@ -241,8 +243,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
         updateActions();
         updateControlPanel();
         // Relevé de la progression environ 30 fois par seconde tant que des cues jouent.
-        if (m_playback && !m_engine->status().active.empty() && !m_playbackTimer->isActive())
-            m_playbackTimer->start();
+        if ((m_playback || m_meters) && !m_engine->status().active.empty()
+            && (!m_playbackTimer->isActive() || m_playbackTimer->interval() != 33))
+            m_playbackTimer->start(33);
     });
     m_playbackTimer = new QTimer(this);
     m_playbackTimer->setInterval(33);
@@ -302,6 +305,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     else if (!m_shortcutProblem.isEmpty())
         showStatus(m_shortcutProblem);
     applyAudioPatch();
+    refreshPlayback();
 }
 
 void MainWindow::applyAudioPatch()
@@ -460,6 +464,10 @@ void MainWindow::buildMenus()
                             QStringLiteral("resumeAll"), &MainWindow::actResumeAll);
     m_restart = addAction(run, QStringLiteral("actionRestart"), QStringLiteral("Redémarrer la sélection"),
                           QStringLiteral("restart"), &MainWindow::actRestart);
+    run->addSeparator();
+    // Exploitation (jamais dans la pile d'annulation) : active aussi en Mode Spectacle.
+    m_resetPeaks = addAction(run, QStringLiteral("actionResetPeaks"), QStringLiteral("Réinitialiser les crêtes"), {},
+                             &MainWindow::actResetPeaks);
 
     QMenu* mode = menuBar()->addMenu(QStringLiteral("&Mode"));
     m_enterShow = addAction(mode, QStringLiteral("actionEnterShowMode"), QStringLiteral("Passer en Mode &Spectacle"), {},
@@ -971,8 +979,91 @@ void MainWindow::refreshPlayback()
     } else {
         m_controlPanel->setTarget(std::nullopt); // des cues jouent, aucune n'est choisie comme cible
     }
-    if (m_playing.empty() && m_engine->status().active.empty())
-        m_playbackTimer->stop();
+    const bool metersMoving = refreshMeters();
+    // Rien ne joue et les vumètres sont au repos : relevé lent (sorties ouvertes ou perdues,
+    // 2 fois par seconde) ; sans vumètres, arrêt.
+    if (m_playing.empty() && m_engine->status().active.empty() && !metersMoving) {
+        if (m_meters)
+            m_playbackTimer->start(500);
+        else
+            m_playbackTimer->stop();
+    } else if (m_playbackTimer->interval() != 33 || !m_playbackTimer->isActive()) {
+        m_playbackTimer->start(33);
+    }
+}
+
+bool MainWindow::refreshMeters()
+{
+    if (!m_meters)
+        return false;
+    const double dt = m_meterClock.isValid() ? std::min(m_meterClock.restart() / 1000.0, 0.5) : 0.0;
+    if (!m_meterClock.isValid())
+        m_meterClock.start();
+    const AudioMeters m = m_meters->takeMeters();
+    bool moving = false;
+
+    // Sorties ouvertes : une barre par canal.
+    std::vector<ControlPanel::OutputMeterView> views;
+    std::map<QString, std::vector<PeakMeter>> outputs;
+    for (const AudioOutputMeters& o : m.outputs) {
+        std::vector<PeakMeter> peaks = std::move(m_outputPeaks[o.deviceId]);
+        peaks.resize(o.channels.size());
+        ControlPanel::OutputMeterView view{o.name, {}};
+        for (size_t c = 0; c < o.channels.size(); ++c) {
+            peaks[c].feed(o.channels[c].peak, o.channels[c].clips, dt);
+            view.channels.push_back(peaks[c].reading());
+            moving = moving || !peaks[c].atRest();
+        }
+        outputs[o.deviceId] = std::move(peaks);
+        views.push_back(std::move(view));
+    }
+    m_outputPeaks = std::move(outputs);
+    m_controlPanel->setOutputMeters(views);
+
+    // Cues : crête la plus haute et écrêtages cumulés de leurs instances.
+    std::unordered_map<CueId, std::pair<float, std::uint64_t>> perCue;
+    for (const AudioCueMeter& c : m.cues) {
+        auto& [peak, clips] = perCue[c.cue];
+        peak = std::max(peak, c.meter.peak);
+        clips += c.meter.clips;
+    }
+    std::unordered_map<CueId, MeterReading> readings;
+    for (auto it = m_cuePeaks.begin(); it != m_cuePeaks.end();) {
+        const auto cur = perCue.find(it->first);
+        it->second.feed(cur == perCue.end() ? 0.0f : cur->second.first, cur == perCue.end() ? 0 : cur->second.second, dt);
+        // Une cue qui ne joue plus garde son vumètre le temps de la retombée, et son témoin
+        // d'écrêtage jusqu'à la réinitialisation.
+        if (cur == perCue.end() && it->second.atRest() && !it->second.reading().clipped) {
+            it = m_cuePeaks.erase(it);
+            continue;
+        }
+        moving = moving || !it->second.atRest();
+        readings[it->first] = it->second.reading();
+        ++it;
+    }
+    for (const auto& [cue, value] : perCue)
+        if (!m_cuePeaks.count(cue)) {
+            PeakMeter& peak = m_cuePeaks[cue];
+            peak.feed(value.first, value.second, dt);
+            readings[cue] = peak.reading();
+            moving = true;
+        }
+    m_model->setCueMeters(readings);
+    const auto target = m_cuePeaks.find(m_target);
+    m_controlPanel->setTargetMeter(target == m_cuePeaks.end() ? std::nullopt
+                                                              : std::optional<MeterReading>(target->second.reading()));
+    return moving;
+}
+
+void MainWindow::actResetPeaks()
+{
+    for (auto& [id, peaks] : m_outputPeaks)
+        for (PeakMeter& p : peaks)
+            p.resetClip();
+    for (auto& [cue, p] : m_cuePeaks)
+        p.resetClip();
+    qCInfo(lcUi) << "Crêtes et témoins d'écrêtage réinitialisés";
+    refreshPlayback();
 }
 
 void MainWindow::updateControlPanel()

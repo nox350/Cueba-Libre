@@ -1,6 +1,7 @@
 #include "ControlPanel.h"
 #include "CueTreeModel.h"
 #include "Inspector.h"
+#include "LevelMeter.h"
 #include "MainWindow.h"
 #include "TimeText.h"
 #include "media_library/MediaProbeService.h"
@@ -103,6 +104,7 @@ MainWindow::Services audioServices(const std::shared_ptr<test::FakeAudio>& audio
     MainWindow::Services s;
     s.audio = audio;
     s.playback = audio;
+    s.meters = audio;
     return s;
 }
 MainWindow::Services sleepServices(std::shared_ptr<ISleepInhibitor> sleep)
@@ -213,8 +215,9 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 9, Cue 14 + 7 couleurs, Exécution 11, Mode 3, Affichage 4
-        QCOMPARE(count, 53);
+        // Fichier 5, Édition 9, Cue 14 + 7 couleurs, Exécution 12 (Réinitialiser les crêtes depuis
+        // l'étape 6a), Mode 3, Affichage 4
+        QCOMPARE(count, 54);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -1378,6 +1381,78 @@ private slots:
         QVERIFY(w.leaveShowMode().ok());
     }
 
+    void metersInPanelAndList()
+    {
+        // Vumètres (étape 6a) : un par canal de chaque sortie (panneau), un par cue (colonne
+        // Niveau), celui de la cible ; témoin d'écrêtage persistant jusqu'à « Réinitialiser les
+        // crêtes », action d'exploitation active aussi en Mode Spectacle.
+        auto audio = std::make_shared<test::FakeAudio>();
+        MainWindow w(nullptr, {}, audioServices(audio));
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, QStringLiteral("/m/a.wav")).value()).ok());
+        w.refreshPlayback();
+        QVERIFY(w.findChild<QLabel*>()); // fenêtre construite
+        QVERIFY(!w.findChild<LevelMeter*>(QStringLiteral("outputMeter_0_0"))); // aucune sortie ouverte
+
+        audio->meters.outputs = {{QStringLiteral("carte-a"), QStringLiteral("Razer"), {{0.5f, 0}, {0.25f, 0}}}};
+        w.refreshPlayback();
+        auto* left = w.findChild<LevelMeter*>(QStringLiteral("outputMeter_0_0"));
+        auto* right = w.findChild<LevelMeter*>(QStringLiteral("outputMeter_0_1"));
+        QVERIFY(left && right);
+        QVERIFY(std::abs(left->reading()->levelDb + 6.02) < 0.01);
+        QVERIFY(std::abs(right->reading()->levelDb + 12.04) < 0.01);
+        QVERIFY(!left->reading()->clipped);
+
+        // Une cue joue : vumètre dans la colonne Niveau et, pour la cible, dans le panneau.
+        w.selectCue(cue);
+        w.engine().sync();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), cue);
+        audio->meters.cues = {{1, cue, {0.5f, 0}}};
+        audio->meters.outputs[0].channels = {{0.5f, 0}, {0.5f, 0}};
+        w.refreshPlayback();
+        const QModelIndex meter = w.cueModel()->indexOf(cue, CueTreeModel::Meter);
+        QVERIFY(std::abs(meter.data(CueTreeModel::MeterLevelRole).toDouble() + 6.02) < 0.01);
+        QVERIFY(!meter.data(CueTreeModel::MeterClipRole).toBool());
+        auto* target = w.findChild<LevelMeter*>(QStringLiteral("transportMeter"));
+        QVERIFY(target && target->reading());
+        QVERIFY(std::abs(target->reading()->levelDb + 6.02) < 0.01);
+
+        // Écrêtage (compteurs qui montent) : témoins allumés, et ils le restent.
+        audio->meters.cues[0].meter = {1.2f, 4};
+        audio->meters.outputs[0].channels[0] = {1.1f, 7};
+        w.refreshPlayback();
+        for (int i = 0; i < 100; ++i) // 100 relevés silencieux (persistance dans le temps : tst_levelmeter)
+            w.refreshPlayback();
+        QVERIFY(left->reading()->clipped);
+        QVERIFY(!right->reading()->clipped);
+        QVERIFY(meter.data(CueTreeModel::MeterClipRole).toBool());
+        QVERIFY(target->reading()->clipped);
+        // La cue s'arrête : son témoin reste allumé dans la liste.
+        w.engine().stopAll();
+        w.engine().sync();
+        audio->meters.cues.clear();
+        for (int i = 0; i < 100; ++i)
+            w.refreshPlayback();
+        QVERIFY(meter.data(CueTreeModel::MeterClipRole).toBool());
+
+        // Réinitialisation, en Mode Spectacle : action d'exploitation, permise.
+        w.enterShowMode();
+        QVERIFY(action(w, "actionResetPeaks")->isEnabled());
+        action(w, "actionResetPeaks")->trigger();
+        QVERIFY(!left->reading()->clipped);
+        QVERIFY(!meter.data(CueTreeModel::MeterClipRole).toBool());
+        QVERIFY(w.leaveShowMode().ok());
+        // Clic sur le témoin d'un vumètre de sortie : même réinitialisation.
+        audio->meters.outputs[0].channels[1] = {1.3f, 2};
+        w.refreshPlayback();
+        QVERIFY(right->reading()->clipped);
+        emit right->clipResetRequested();
+        QVERIFY(!right->reading()->clipped);
+    }
+
     void lastErrorStaysOnOneLine()
     {
         // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
@@ -2214,7 +2289,7 @@ private slots:
         auto* panel = w.findChild<QWidget*>(QStringLiteral("controlPanel"));
         QVERIFY(panel);
         const auto buttons = panel->findChildren<QToolButton*>();
-        QCOMPARE(buttons.size(), 6);
+        QCOMPARE(buttons.size(), 7); // dont « Réinitialiser les crêtes » (étape 6a)
         const QMetaMethod triggered = QMetaMethod::fromSignal(&QAction::triggered);
         for (QToolButton* b : buttons) {
             QVERIFY2(b->defaultAction(), qPrintable(b->objectName()));
@@ -2223,6 +2298,7 @@ private slots:
         }
         QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("goButton"))->defaultAction(), action(w, "actionGo"));
         QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("panicButton"))->defaultAction(), action(w, "actionPanic"));
+        QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("resetPeaksButton"))->defaultAction(), action(w, "actionResetPeaks"));
     }
 
     void previousNextSkipDisabledCues()

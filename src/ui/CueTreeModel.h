@@ -2,6 +2,7 @@
 
 #include "commands/CommandDispatcher.h"
 #include "engine/EngineHost.h"
+#include "LevelMeter.h"
 #include "media_api/IMediaProbe.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
@@ -22,10 +23,10 @@ namespace cueba::ui {
 class CueTreeModel : public QAbstractItemModel {
     Q_OBJECT
 public:
-    enum Column { Number, Name, Type, PreWait, Action, Length, Loops, PostWait, State, ColumnCount };
+    enum Column { Number, Name, Type, PreWait, Action, Length, Loops, PostWait, State, Meter, ColumnCount };
     // Rôles de la colonne État pendant la lecture (étape 6a) : progression (double 0 … 1, absent
     // si inconnue), temps (« 01:23.4 / −00:45.1 · passage 2/∞ »), cible du transport (bool).
-    enum Role { ProgressRole = Qt::UserRole + 1, TimesRole, TargetRole };
+    enum Role { ProgressRole = Qt::UserRole + 1, TimesRole, TargetRole, MeterLevelRole, MeterHoldRole, MeterClipRole };
 
     explicit CueTreeModel(CommandDispatcher& dispatcher, QObject* parent = nullptr);
 
@@ -42,6 +43,8 @@ public:
     // Instantanés de lecture des cues en cours (relevés environ 30 fois par seconde).
     void setPlayback(std::unordered_map<CueId, PlaybackSnapshot> playback);
     void setTarget(CueId cue); // cible du transport, mise en évidence
+    // Vumètres des cues (colonne Niveau) : cues en cours, et cues dont le témoin d'écrêtage reste allumé.
+    void setCueMeters(std::unordered_map<CueId, MeterReading> meters);
     // Dernière issue de chaque cue (terminée, arrêtée, échec), tenue d'après les événements du
     // moteur et effacée au déclenchement suivant. clearOutcomes : nouveau projet.
     void noteEvent(const EngineEvent& event);
@@ -119,6 +122,7 @@ private:
     std::unordered_map<QString, MediaFileInfo> m_media;
     std::unordered_map<CueId, PlaybackSnapshot> m_playback;
     CueId m_target;
+    std::unordered_map<CueId, MeterReading> m_meters;
 };
 
 // Éditeur à liste déroulante pour le mode des groupes ; éditeur texte ailleurs.

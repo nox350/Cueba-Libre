@@ -338,6 +338,77 @@ private slots:
         p->stop(StopMode::Immediate, Duration(0));
     }
 
+    void metersGivePeaksAndClipsOfOutputsAndCues()
+    {
+        // Vumètres (étape 6a) : crête de chaque canal de sortie et de chaque cue, écrêtages
+        // cumulés ; une lecture remet les crêtes à zéro, jamais le compte des écrêtages.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_tone); // amplitude 0,5 sur les deux canaux (−6 dBFS)
+        spec.loop.count = 0;
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
+        // Accumule les lectures (chacune remet les crêtes à zéro) pendant quelques rendus.
+        const auto gather = [&](int buffers) {
+            AudioMeters total;
+            for (int i = 0; i < buffers; ++i) {
+                (void)r.renderUntil("carte-a", [] { return false; }, 1);
+                QTest::qWait(3); // le thread de contrôle relève toutes les 2 ms
+                AudioMeters m = r.engine->takeMeters();
+                if (total.outputs.empty())
+                    total = m;
+                for (size_t o = 0; o < m.outputs.size() && o < total.outputs.size(); ++o)
+                    for (size_t c = 0; c < m.outputs[o].channels.size(); ++c) {
+                        auto& t = total.outputs[o].channels[c];
+                        t.peak = std::max(t.peak, m.outputs[o].channels[c].peak);
+                        t.clips = m.outputs[o].channels[c].clips;
+                    }
+                for (const auto& cm : m.cues)
+                    for (auto& tc : total.cues)
+                        if (tc.instance == cm.instance) {
+                            tc.meter.peak = std::max(tc.meter.peak, cm.meter.peak);
+                            tc.meter.clips = cm.meter.clips;
+                        }
+                if (total.cues.empty())
+                    total.cues = m.cues;
+            }
+            return total;
+        };
+        AudioMeters m = gather(40);
+        QCOMPARE(m.outputs.size(), size_t(1));
+        QCOMPARE(m.outputs[0].deviceId, QStringLiteral("carte-a"));
+        QCOMPARE(m.outputs[0].name, QStringLiteral("Nom lisible de carte-a"));
+        QCOMPARE(m.outputs[0].channels.size(), size_t(2));
+        for (const auto& ch : m.outputs[0].channels) {
+            QVERIFY2(std::abs(ch.peak - 0.5f) < 0.01f, qPrintable(QString::number(ch.peak)));
+            QCOMPARE(ch.clips, std::uint64_t(0));
+        }
+        QCOMPARE(m.cues.size(), size_t(1));
+        QCOMPARE(m.cues[0].cue, spec.cue);
+        QVERIFY2(std::abs(m.cues[0].meter.peak - 0.5f) < 0.01f, qPrintable(QString::number(m.cues[0].meter.peak)));
+        QCOMPARE(m.cues[0].meter.clips, std::uint64_t(0));
+
+        // +12 dB : crête 2,0 (au-delà de 0 dBFS) ; la sortie et la cue écrêtent.
+        p->setLevel(12.0, Duration(0));
+        m = gather(40);
+        QVERIFY2(m.outputs[0].channels[0].peak > 1.9f, qPrintable(QString::number(m.outputs[0].channels[0].peak)));
+        QVERIFY(m.outputs[0].channels[0].clips > 0);
+        QVERIFY(m.cues[0].meter.clips > 0);
+        const auto clips = m.outputs[0].channels[0].clips;
+        // Retour à 0 dB, puis une lecture sans rendu : crêtes à zéro, écrêtages conservés.
+        p->setLevel(0.0, Duration(0));
+        (void)gather(10);
+        QTest::qWait(10);
+        m = r.engine->takeMeters();
+        (void)r.engine->takeMeters();
+        m = r.engine->takeMeters();
+        QCOMPARE(m.outputs[0].channels[0].peak, 0.0f);
+        QVERIFY(m.outputs[0].channels[0].clips >= clips);
+        QVERIFY(m.cues[0].meter.clips > 0);
+        p->stop(StopMode::Immediate, Duration(0));
+    }
+
     void lostOutputStopsItsCuesAndComesBackEmpty()
     {
         Rig r;

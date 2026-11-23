@@ -1,5 +1,7 @@
 #pragma once
 
+#include "LevelMeter.h"
+
 #include <QWidget>
 
 #include <optional>
@@ -26,6 +28,7 @@ public:
         QAction* panic;
         QAction* previous;
         QAction* next;
+        QAction* resetPeaks; // réinitialiser les crêtes et les témoins d'écrêtage
     };
     ControlPanel(const Actions& actions, QWidget* parent = nullptr);
 
@@ -51,6 +54,14 @@ public:
     // Cues en cours que l'on peut choisir comme cible : (identifiant, libellé).
     void setTargetChoices(const std::vector<std::pair<QString, QString>>& choices, const QString& current);
 
+    // Vumètres généraux : une barre par canal de chaque sortie ouverte ; vumètre de la cible.
+    struct OutputMeterView {
+        QString name;
+        std::vector<MeterReading> channels;
+    };
+    void setOutputMeters(const std::vector<OutputMeterView>& outputs);
+    void setTargetMeter(const std::optional<MeterReading>& reading);
+
 signals:
     void targetChosen(const QString& cueId); // choix explicite de l'opérateur
 
@@ -67,6 +78,12 @@ private:
     QLabel* m_targetTimes = nullptr;
     QProgressBar* m_targetBar = nullptr;
     QComboBox* m_targetChoice = nullptr;
+    LevelMeter* m_targetMeter = nullptr;
+    QWidget* m_outputArea = nullptr;           // vumètres généraux (reconstruits si les sorties changent)
+    QLabel* m_noOutput = nullptr;
+    std::vector<std::vector<LevelMeter*>> m_outputMeters;
+    QStringList m_outputNames;
+    QAction* m_resetPeaks = nullptr;
     QString m_errorText; // texte complet (l'étiquette en montre une ligne, l'infobulle tout)
 };
 

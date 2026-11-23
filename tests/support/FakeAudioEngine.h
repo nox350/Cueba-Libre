@@ -69,7 +69,7 @@ private:
     std::shared_ptr<Played> m_p;
 };
 
-class FakeAudio final : public IAudioEngine, public IPlaybackRegistry {
+class FakeAudio final : public IAudioEngine, public IPlaybackRegistry, public IAudioMeters {
 public:
     mutable std::mutex mutex; // createInstance (thread du moteur) contre active() (interface)
     std::vector<std::shared_ptr<Played>> played;
@@ -118,6 +118,21 @@ public:
         return list;
     }
     IPlaybackInstance* find(InstanceId) override { return nullptr; }
+
+    // Vumètres pilotés par le test : renvoyés tels quels, puis crêtes remises à zéro (comme le
+    // vrai moteur ; les compteurs d'écrêtage ne décroissent jamais).
+    AudioMeters meters;
+    AudioMeters takeMeters() override
+    {
+        std::lock_guard lock(mutex);
+        AudioMeters m = meters;
+        for (auto& o : meters.outputs)
+            for (auto& c : o.channels)
+                c.peak = 0.0f;
+        for (auto& c : meters.cues)
+            c.meter.peak = 0.0f;
+        return m;
+    }
     Subscription subscribe(std::function<void(const PlaybackEvent&)>) override { return {}; }
 };
 

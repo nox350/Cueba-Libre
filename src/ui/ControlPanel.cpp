@@ -46,6 +46,19 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     buttons->addWidget(bigButton(actions.previous, QStringLiteral("previousButton"), theme::kMuted, 90, this));
     buttons->addWidget(bigButton(actions.next, QStringLiteral("nextButton"), theme::kMuted, 90, this));
     buttons->addStretch(1);
+    // Vumètres généraux, à droite des boutons, toujours visibles.
+    m_resetPeaks = actions.resetPeaks;
+    m_outputArea = new QWidget(this);
+    m_outputArea->setObjectName(QStringLiteral("outputMeters"));
+    auto* outputs = new QHBoxLayout(m_outputArea);
+    outputs->setContentsMargins(0, 0, 0, 0);
+    m_noOutput = new QLabel(QStringLiteral("Aucune sortie ouverte"), m_outputArea);
+    outputs->addWidget(m_noOutput);
+    buttons->addWidget(m_outputArea);
+    auto* reset = new QToolButton(this);
+    reset->setObjectName(QStringLiteral("resetPeaksButton"));
+    reset->setDefaultAction(actions.resetPeaks);
+    buttons->addWidget(reset);
 
     m_next = new QLabel(this);
     m_next->setObjectName(QStringLiteral("nextCueLabel"));
@@ -92,6 +105,11 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     targetRow->addWidget(m_targetCaption);
     targetRow->addWidget(m_targetTitle, 3);
     targetRow->addWidget(m_targetTimes, 3);
+    m_targetMeter = new LevelMeter(Qt::Horizontal, this);
+    m_targetMeter->setObjectName(QStringLiteral("transportMeter"));
+    m_targetMeter->setFixedWidth(160);
+    connect(m_targetMeter, &LevelMeter::clipResetRequested, this, [this] { m_resetPeaks->trigger(); });
+    targetRow->addWidget(m_targetMeter);
     targetRow->addWidget(m_targetChoice, 1);
 
     auto* layout = new QVBoxLayout(this);
@@ -135,6 +153,62 @@ void ControlPanel::setTarget(const std::optional<TargetView>& view)
     m_targetBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: #%1; }")
                                    .arg(view->paused || !live ? (live ? theme::kWaiting : theme::kMuted) : theme::kRunning, 6, 16,
                                         QLatin1Char('0')));
+}
+
+void ControlPanel::setOutputMeters(const std::vector<OutputMeterView>& outputs)
+{
+    QStringList names;
+    std::vector<size_t> counts;
+    for (const auto& o : outputs) {
+        names << o.name;
+        counts.push_back(o.channels.size());
+    }
+    bool same = names == m_outputNames && counts.size() == m_outputMeters.size();
+    for (size_t i = 0; same && i < counts.size(); ++i)
+        same = counts[i] == m_outputMeters[i].size();
+    if (!same) { // sorties ouvertes ou fermées : les barres sont reconstruites
+        m_outputMeters.clear(); // les barres appartiennent à leur groupe, supprimé ci-dessous
+        const auto toDelete = m_outputArea->findChildren<QWidget*>(QStringLiteral("outputMeterGroup"), Qt::FindDirectChildrenOnly);
+        for (QWidget* w : toDelete)
+            delete w;
+        auto* layout = static_cast<QHBoxLayout*>(m_outputArea->layout());
+        for (size_t i = 0; i < outputs.size(); ++i) {
+            auto* group = new QWidget(m_outputArea);
+            group->setObjectName(QStringLiteral("outputMeterGroup"));
+            auto* v = new QVBoxLayout(group);
+            v->setContentsMargins(4, 0, 4, 0);
+            v->setSpacing(2);
+            auto* bars = new QHBoxLayout;
+            bars->setSpacing(2);
+            std::vector<LevelMeter*> meters;
+            for (size_t c = 0; c < outputs[i].channels.size(); ++c) {
+                auto* m = new LevelMeter(Qt::Vertical, group);
+                m->setObjectName(QStringLiteral("outputMeter_%1_%2").arg(i).arg(c));
+                m->setFixedSize(12, 64);
+                connect(m, &LevelMeter::clipResetRequested, this, [this] { m_resetPeaks->trigger(); });
+                bars->addWidget(m);
+                meters.push_back(m);
+            }
+            v->addLayout(bars);
+            auto* name = new QLabel(group);
+            name->setText(name->fontMetrics().elidedText(outputs[i].name, Qt::ElideRight, 90));
+            name->setToolTip(outputs[i].name);
+            name->setStyleSheet(QStringLiteral("font-size: 10px;"));
+            v->addWidget(name);
+            layout->addWidget(group);
+            m_outputMeters.push_back(std::move(meters));
+        }
+        m_outputNames = names;
+        m_noOutput->setVisible(outputs.empty());
+    }
+    for (size_t i = 0; i < outputs.size(); ++i)
+        for (size_t c = 0; c < outputs[i].channels.size(); ++c)
+            m_outputMeters[i][c]->setReading(outputs[i].channels[c]);
+}
+
+void ControlPanel::setTargetMeter(const std::optional<MeterReading>& reading)
+{
+    m_targetMeter->setReading(reading);
 }
 
 void ControlPanel::setTargetChoices(const std::vector<std::pair<QString, QString>>& choices, const QString& current)

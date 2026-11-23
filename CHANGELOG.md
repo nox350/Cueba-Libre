@@ -36,6 +36,14 @@
   - quand aucune cue ne joue, le panneau montre la cue sélectionnée, atténuée, sous « Sélection » : nom, durée réelle et 00:00.0 ; commandes de transport désactivées ;
   - un geste explicite sur une ligne (sélection, ou clic sur la ligne déjà sélectionnée) efface une cible qui ne joue plus. Une cible qui joue n'est jamais remplacée par une ligne qui ne joue pas.
 - Début et Fin de la zone dans l'inspecteur de la cue Audio (mm:ss.t ; Fin vide = fin du fichier), une étape d'annulation chacun (`edit::audioRegionStart`, `edit::audioRegionEnd`). Une zone inversée est refusée avec un message et rien n'est modifié. Une Fin au-delà du fichier est acceptée : la durée est ramenée à la fin réelle, et l'infobulle de la colonne Durée le dit. Refusé en Spectacle dans la logique. Le modèle, le format et le moteur géraient déjà la zone.
+- Vumètres (crêtemètres) :
+  - un par canal de chaque sortie ouverte, dans le panneau ;
+  - un par cue, dans la nouvelle colonne Niveau ;
+  - celui de la cible, dans le panneau ;
+  - échelle en dBFS de −60 à 0, montée instantanée et retombée de 20 dB/s, crête maintenue 1,5 s ;
+  - témoin d'écrêtage allumé jusqu'à « Exécution › Réinitialiser les crêtes » (action d'exploitation, active en Spectacle ; bouton dans le panneau ; clic sur un témoin). Le témoin d'une cue reste visible dans la liste après sa fin ;
+  - mesures : le mixeur les écrit déjà en atomiques dans le thread temps réel. Le thread de contrôle du moteur les relève (`IAudioMeters`), et l'interface les lit environ 30 fois par seconde (2 fois par seconde au repos).
+- Correction trouvée par TSan pendant ce travail : la voix d'une source est désormais écrite sous le verrou des sources, que le thread de contrôle lit.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

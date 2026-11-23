@@ -181,6 +181,20 @@ void CueTreeModel::setPlayback(std::unordered_map<CueId, PlaybackSnapshot> playb
         refreshCell(cue, State, {TimesRole, ProgressRole, Qt::ToolTipRole});
 }
 
+void CueTreeModel::setCueMeters(std::unordered_map<CueId, MeterReading> meters)
+{
+    std::vector<CueId> changed;
+    for (const auto& [cue, reading] : meters)
+        if (const auto old = m_meters.find(cue); old == m_meters.end() || !(old->second == reading))
+            changed.push_back(cue);
+    for (const auto& [cue, reading] : m_meters)
+        if (!meters.count(cue))
+            changed.push_back(cue);
+    m_meters = std::move(meters);
+    for (const CueId& cue : changed)
+        refreshCell(cue, Meter, {MeterLevelRole, MeterHoldRole, MeterClipRole, Qt::ToolTipRole});
+}
+
 void CueTreeModel::setTarget(CueId cue)
 {
     if (cue == m_target)
@@ -259,6 +273,7 @@ QVariant CueTreeModel::headerData(int section, Qt::Orientation orientation, int 
     case Loops: return QStringLiteral("Boucles");
     case PostWait: return QStringLiteral("Post-attente");
     case State: return QStringLiteral("État");
+    case Meter: return QStringLiteral("Niveau");
     }
     return {};
 }
@@ -349,6 +364,21 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
     }
     if (role == TargetRole)
         return !m_target.isNull() && cue.id() == m_target;
+    if ((role == MeterLevelRole || role == MeterHoldRole || role == MeterClipRole) && index.column() == Meter) {
+        const auto m = m_meters.find(cue.id());
+        if (m == m_meters.end())
+            return {};
+        return role == MeterLevelRole ? QVariant(m->second.levelDb)
+                                      : role == MeterHoldRole ? QVariant(m->second.holdDb) : QVariant(m->second.clipped);
+    }
+    if (role == Qt::ToolTipRole && index.column() == Meter) {
+        const auto m = m_meters.find(cue.id());
+        if (m == m_meters.end())
+            return {};
+        return QStringLiteral("Crête maintenue %1 dBFS%2")
+            .arg(m->second.holdDb, 0, 'f', 1)
+            .arg(m->second.clipped ? QStringLiteral(" · écrêtage (Exécution › Réinitialiser les crêtes)") : QString());
+    }
     if (role == Qt::FontRole && !m_target.isNull() && cue.id() == m_target) {
         QFont bold;
         bold.setBold(true);
@@ -713,6 +743,14 @@ void CueItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& optio
             QRect done = bar;
             done.setWidth(int(bar.width() * std::clamp(f.toDouble(), 0.0, 1.0)));
             painter->fillRect(done, QColor(paused ? theme::kWaiting : theme::kRunning));
+        }
+    }
+    // Colonne Niveau : vumètre de la cue (en cours, ou témoin d'écrêtage encore allumé).
+    if (index.column() == CueTreeModel::Meter) {
+        if (const QVariant level = index.data(CueTreeModel::MeterLevelRole); level.isValid()) {
+            const MeterReading r{level.toDouble(), index.data(CueTreeModel::MeterHoldRole).toDouble(),
+                                 index.data(CueTreeModel::MeterClipRole).toBool()};
+            LevelMeter::paintMeter(*painter, option.rect.adjusted(4, 4, -4, -4), Qt::Horizontal, r);
         }
     }
     // Cible du transport : repère vertical à gauche de la ligne (colonne Numéro).

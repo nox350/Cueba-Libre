@@ -57,6 +57,7 @@ int main(int argc, char* argv[])
     services.sleep = cueba::createLogindSleepInhibitor();
     services.playback = audio; // instantanés de lecture (lecture seule)
     services.probe = std::make_shared<cueba::media::MediaProbeService>();
+    services.meters = audio; // vumètres (lecture seule)
     cueba::ui::MainWindow window(nullptr, {}, services);
     window.show();
     const int status = QApplication::exec();

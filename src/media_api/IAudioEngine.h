@@ -75,6 +75,36 @@ struct AudioDiagnostics {
     std::vector<AudioDeviceDiagnostics> devices;
 };
 
+// Mesures pour les vumètres (étape 6a). peak : crête linéaire (1,0 = 0 dBFS) depuis la lecture
+// précédente ; clips : nombre cumulé d'échantillons au-delà de 0 dBFS (ne décroît jamais : une
+// hausse, même entre deux lectures, signale un écrêtage).
+struct AudioMeter {
+    float peak = 0.0f;
+    std::uint64_t clips = 0;
+};
+struct AudioOutputMeters {
+    QString deviceId;
+    QString name;                      // nom lisible de la sortie
+    std::vector<AudioMeter> channels;  // un par canal du périphérique (crête après le niveau général)
+};
+struct AudioCueMeter {
+    InstanceId instance = 0;
+    CueId cue;
+    AudioMeter meter; // crête de la voix (après niveau, balance et fondu de la cue), tous canaux
+};
+struct AudioMeters {
+    std::vector<AudioOutputMeters> outputs;
+    std::vector<AudioCueMeter> cues;
+};
+
+// Lecture des mesures : un seul lecteur (l'interface), depuis n'importe quel thread. Les valeurs
+// sont relevées par le moteur hors du thread temps réel, qui ne fait qu'écrire des atomiques.
+class IAudioMeters {
+public:
+    virtual ~IAudioMeters() = default;
+    virtual AudioMeters takeMeters() = 0; // les crêtes repartent de zéro après la lecture
+};
+
 // Moteur audio. Chaque périphérique ouvert a sa propre horloge matérielle : aucune
 // synchronisation à l'échantillon près entre périphériques n'est supposée.
 class IAudioEngine {
