@@ -294,7 +294,19 @@ Revérification après ces corrections (2026-11-23, Linux Mint 22, Razer réelle
 5. Arrêt, fin et sélection : après un arrêt, la cible affiche « arrêtée à … » ; un clic sur une autre ligne (ou sur la ligne déjà sélectionnée) ramène « Sélection : » atténuée, avec la durée et 00:00.0. Deux cues en même temps : la cible ne change pas d'elle-même ; le choix dans la liste déroulante du panneau la change.
 6. Passer en Mode Spectacle. Attendu : « Veille bloquée » dans la barre d'état. Dans un terminal : `systemd-inhibit --list` montre une ligne « Cueba - Libre … sleep:idle … block ». Revenir en Édition : la ligne disparaît.
 
-Résultat (en cours, 2026-11-23, Linux Mint 22, Razer réelle) : étape 1 réussie (nom « Wozzie », durée « 00:38.2 ») ; étape 2 réussie pour la liste et le son. Deux défauts du panneau ont été relevés et corrigés (état après un arrêt, ancienne cible restée affichée avant un GO), avec les tests `tst_mainwindow::durationProgressAndTransportTarget` (avant GO, en lecture, arrêt, fin naturelle, échec, clic sur la ligne déjà sélectionnée). Étape 3 réussie (temps figés en pause, reprise au même endroit, aucun clic). Suite à partir de l'étape 4.
+Résultat (2026-11-23, Linux Mint 22, Razer réelle, exécuté par l'utilisateur) : **réussi** (étapes 1 à 6).
+| Étape | Observé |
+|---|---|
+| 1 | Nom « Wozzie » ; Durée « sondage… », puis « 00:38.2 » |
+| 2 | Durée « 3 × 00:38.2 » ; musique entendue ; temps de la colonne État qui avancent. Deux défauts du panneau ont été relevés : « (terminée) » affiché après un arrêt, et l'ancienne cible restée affichée avant un GO. Ils sont corrigés, avec un test (`durationProgressAndTransportTarget`) |
+| 3 | Temps figés en pause, reprise au même endroit, aucun clic ; barre orange en pause, verte en lecture |
+| 4 | Zone Début 00:10.0 / Fin 00:15.0 en boucle infinie : Durée « ∞ (passe de 00:05.0) » ; le même passage de 5 s se répète sans clic à la jonction ; « passage 2/∞ », « 3/∞ », « 4/∞ » ; barre verte |
+| 5 | Arrêt : « arrêtée à … » et barre grise ; retour à « Sélection : » atténuée ; deux cues : la cible reste la première ; changement de cible par la liste déroulante |
+| 6 | « Veille bloquée » affichée, puis retirée ; `systemd-inhibit --list` en Spectacle : « Cueba - Libre 1000 nox 195147 cueba-libre sleep:idle Mode Spectacle block » ; rien après le retour en Édition |
+
+Remarque de l'utilisateur, conforme au fonctionnement prévu : après un GO, la sélection suit la tête de lecture, et « Mettre en pause la sélection » demande donc de resélectionner la cue qui joue. Les commandes qui viseront la cible du transport arrivent en 6b.
+
+Non vérifié : que la mise en veille automatique de Cinnamon respecte le blocage (procédure P3-4, à passer avant le premier spectacle).
 
 ## Procédures de secours
 
