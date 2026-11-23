@@ -51,6 +51,8 @@ public:
     // manquants), dans le fil de sondage : « done » reçoit, pour chaque nom, tous les chemins trouvés.
     virtual void findFiles(const QString& folder, const QStringList& names,
                            std::function<void(std::map<QString, QStringList>)> done) = 0;
+    // Extensions des formats lisibles (filtre de « Choisir… ») ; le contenu reste vérifié ensuite.
+    virtual QStringList readableExtensions() const = 0;
 };
 
 } // namespace cueba

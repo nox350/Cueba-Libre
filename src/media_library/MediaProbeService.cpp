@@ -73,6 +73,12 @@ void MediaProbeService::findFiles(const QString& folder, const QStringList& name
     m_wake.notify_one();
 }
 
+QStringList MediaProbeService::readableExtensions() const
+{
+    static const QStringList list = audio::readableExtensions(); // ne change pas pendant l'exécution
+    return list;
+}
+
 std::optional<MediaFileInfo> MediaProbeService::cached(const QString& path) const
 {
     std::lock_guard lock(m_mutex);

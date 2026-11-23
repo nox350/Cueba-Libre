@@ -50,6 +50,11 @@ struct StreamsInfo {
 };
 Result<StreamsInfo> probeStreams(const QString& path);
 
+// Extensions déclarées par les démultiplexeurs de notre FFmpeg (sans ceux des images fixes), en
+// minuscules, triées, sans doublon : filtre de « Choisir… ». Rien n'est codé en dur ; le contenu
+// reste vérifié après le choix.
+QStringList readableExtensions();
+
 // Nombre exact de trames lu dans l'en-tête, si le format l'y donne exactement (voir exactFrameCount) ;
 // vide sinon (il faut alors un décompte complet).
 Result<std::optional<std::int64_t>> headerFrameCount(const QString& path);

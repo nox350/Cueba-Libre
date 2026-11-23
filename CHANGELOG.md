@@ -30,6 +30,10 @@
   - inspecteur : message rouge, et bouton « Relier… », qui ouvre dans le dossier du projet si celui du fichier n'existe plus ;
   - « Choisir… » et « Relier… » vérifient le contenu avant d'enregistrer ; un fichier qui n'est pas du son est refusé, avec son nom, et la cue ne change pas ;
   - Cue › Rechercher les fichiers manquants… : recherche par nom dans un dossier et ses sous-dossiers, en arrière-plan ; tout ce qui est trouvé une seule fois est relié en **une** annulation ; un nom trouvé plusieurs fois reste à relier à la main ; indisponible en Spectacle.
+- « Choisir… » (étape 7.5) :
+  - filtre par défaut « Fichiers lisibles », avec les extensions des démultiplexeurs de notre FFmpeg et celles de ses multiplexeurs qui portent du son (sans les images fixes) ; 273 extensions sur la machine de développement ;
+  - second filtre « Tous les fichiers » ;
+  - le contenu est toujours vérifié après le choix.
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.

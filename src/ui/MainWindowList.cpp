@@ -440,7 +440,16 @@ void MainWindow::chooseMediaFile(CueId cueId)
     QString start = current.isEmpty() ? projectFolder() : QFileInfo(current).absolutePath();
     if (start.isEmpty() || !QFileInfo(start).isDir())
         start = projectFolder().isEmpty() ? QDir::homePath() : projectFolder();
-    const QString filter = QStringLiteral("Tous les fichiers (*)");
+    // Formats lisibles d'abord (liste tirée de notre FFmpeg), puis « Tous les fichiers » pour une
+    // extension inhabituelle : le contenu est de toute façon vérifié après le choix.
+    QString filter = QStringLiteral("Tous les fichiers (*)");
+    if (m_probe) {
+        QStringList patterns;
+        for (const QString& e : m_probe->readableExtensions())
+            patterns << QStringLiteral("*.") + e;
+        if (!patterns.isEmpty())
+            filter = QStringLiteral("Fichiers lisibles (%1);;").arg(patterns.join(QLatin1Char(' '))) + filter;
+    }
     const QString path = m_fileChooser ? m_fileChooser(start, filter)
                                        : QFileDialog::getOpenFileName(this, QStringLiteral("Fichier audio"), start, filter);
     if (path.isEmpty())

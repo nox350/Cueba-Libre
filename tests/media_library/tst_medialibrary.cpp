@@ -176,6 +176,23 @@ private slots:
         QVERIFY(!found.count(QStringLiteral("autre.wav")));
     }
 
+    void readableExtensionsComeFromOurFfmpeg()
+    {
+        // Filtre de « Choisir… » (étape 7.5) : extensions des démultiplexeurs de notre FFmpeg,
+        // sans les images fixes ; rien de codé en dur.
+        media::MediaProbeService s;
+        const QStringList e = s.readableExtensions();
+        for (const char* wanted : {"wav", "mp3", "flac", "aiff", "ogg", "opus", "m4a", "mp4"})
+            QVERIFY2(e.contains(QLatin1String(wanted)), wanted);
+        for (const char* image : {"png", "jpg", "jpeg", "bmp"})
+            QVERIFY2(!e.contains(QLatin1String(image)), image);
+        QStringList sorted = e;
+        sorted.removeDuplicates();
+        sorted.sort();
+        QCOMPARE(e, sorted);
+        qInfo("%lld extensions lisibles", static_cast<long long>(e.size()));
+    }
+
     void oneHourFilesNeverBlockTheCaller()
     {
         // Une heure en WAV (durée lue dans l'en-tête) et une heure de MP3 (décompte complet).

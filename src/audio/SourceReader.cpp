@@ -155,6 +155,31 @@ Result<StreamsInfo> probeStreams(const QString& path)
     return info;
 }
 
+QStringList readableExtensions()
+{
+    QStringList list;
+    void* it = nullptr;
+    while (const AVInputFormat* f = av_demuxer_iterate(&it)) {
+        const QString name = QString::fromUtf8(f->name);
+        if (name == u"image2" || name.endsWith(QStringLiteral("_pipe")))
+            continue; // images fixes
+        if (f->extensions)
+            for (const QString& e : QString::fromUtf8(f->extensions).split(QLatin1Char(','), Qt::SkipEmptyParts))
+                list << e.trimmed().toLower();
+    }
+    // Certains démultiplexeurs reconnaissent leurs fichiers au contenu seulement et ne déclarent
+    // aucune extension (« wav » ; « ogg » lit aussi « .opus ») : on ajoute les extensions des
+    // multiplexeurs de notre FFmpeg qui portent du son (ce qui exclut les formats d'image).
+    it = nullptr;
+    while (const AVOutputFormat* m = av_muxer_iterate(&it))
+        if (m->audio_codec != AV_CODEC_ID_NONE && m->extensions)
+            for (const QString& e : QString::fromUtf8(m->extensions).split(QLatin1Char(','), Qt::SkipEmptyParts))
+                list << e.trimmed().toLower();
+    list.removeDuplicates();
+    list.sort();
+    return list;
+}
+
 Result<std::optional<std::int64_t>> headerFrameCount(const QString& path)
 {
     Opened o;

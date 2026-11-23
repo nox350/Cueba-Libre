@@ -1715,10 +1715,12 @@ private slots:
         QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cPluie)), root.filePath(QStringLiteral("Copie/médias/acte 1/pluie.wav")));
         QVERIFY(w.dispatcher().redo().ok());
 
-        // « Relier… » : un fichier qui n'est pas du son est refusé, la cue ne change pas.
-        QString offered;
-        w.setFileChooser([&](const QString& start, const QString&) {
+        // « Relier… » : un fichier qui n'est pas du son est refusé, la cue ne change pas. Le filtre
+        // propose d'abord les formats lisibles (étape 7.5), puis tous les fichiers.
+        QString offered, filter;
+        w.setFileChooser([&](const QString& start, const QString& f) {
             offered = start;
+            filter = f;
             return fake;
         });
         w.selectCue(cOrage);
@@ -1726,6 +1728,10 @@ private slots:
         emit choose->clicked();
         QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingMediaWork(), 10000);
         QCOMPARE(offered, root.filePath(QStringLiteral("Copie"))); // dossier du projet (celui du fichier n'existe pas)
+        QVERIFY(filter.startsWith(QStringLiteral("Fichiers lisibles (")));
+        QVERIFY(filter.contains(QStringLiteral("*.wav")) && filter.contains(QStringLiteral("*.mp3")));
+        QVERIFY(!filter.contains(QStringLiteral("*.png")));
+        QVERIFY(filter.endsWith(QStringLiteral(";;Tous les fichiers (*)")));
         QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cOrage)), before);
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("« texte.mp3 » n'est pas un fichier audio ou vidéo lisible")));
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Le fichier de la cue n'a pas changé")));

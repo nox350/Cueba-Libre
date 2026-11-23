@@ -32,6 +32,8 @@ public:
     void findFiles(const QString& folder, const QStringList& names,
                    std::function<void(std::map<QString, QStringList>)> done) override;
 
+    QStringList readableExtensions() const override;
+
     // Sondages faits par décodage ou lecture d'en-tête (tests : cache effectif).
     int probesDone() const;
 

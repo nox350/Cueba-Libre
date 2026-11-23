@@ -145,7 +145,7 @@ Plan validé le 2026-11-22 (avec vos ajustements). Étapes :
      - position journalisée toutes les 5 s ;
      - actif en Spectacle ;
      - tests en pause, dans une boucle infinie, au-delà de la fin, pendant un fondu, après le rebranchement, sur MP3, WAV et FLAC.
-7. Dépôt de fichiers audio, qui ferme GD3 et K15 ; chemins relatifs au projet (format 2) ; fichiers manquants et reliaison ; type détecté par le contenu ; « Choisir… » limité aux formats lisibles. **En cours.**
+7. Dépôt de fichiers audio, qui ferme GD3 et K15 ; chemins relatifs au projet (format 2) ; fichiers manquants et reliaison ; type détecté par le contenu ; « Choisir… » limité aux formats lisibles. **Faite (2026-11-23, points 7.1 à 7.5) ; procédure P3-5 à exécuter par vous.** Ensuite : plan court de la 7b (« Regrouper pour l'export »), à proposer après vos tests.
 8. Fin de phase.
 
 Décisions :
