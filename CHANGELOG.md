@@ -8,6 +8,12 @@
   - contrôles avant la copie : FAT32 (4 Go par fichier), caractères et noms refusés par FAT32, exFAT et NTFS, espace libre, destination non vide ;
   - copie vérifiée : empreinte SHA-256 calculée pendant la lecture de la source, copie forcée sur le disque puis relue ; dossier de travail dans le même dossier parent, renommé à la fin ; annulation ou erreur sans reste ;
   - priorité basse (processeur et disque) quand des cues jouent.
+- Regrouper pour l'export, fenêtre (7b.2) : Fichier › Regrouper pour l'export… ;
+  - un dossier vide devient le paquet ; sinon, le paquet est créé dedans, au nom du projet ;
+  - genre des médias examiné en arrière-plan, puis résumé (fichiers, taille, espace libre, disque FAT32/exFAT/NTFS, renommés, introuvables, avertissement si des cues jouent) ; un problème bloquant est expliqué avant toute copie ;
+  - copie dans un fil à part, progression non modale avec « Annuler » ; l'interface reste utilisable ; passage en priorité basse dès qu'une cue joue ou que le spectacle commence ;
+  - à la fin : message, rapport complet, « Ouvrir le projet regroupé » ;
+  - refusé hors du Mode Édition dans la logique ; quitter pendant un regroupement demande confirmation et n'en garde rien.
 
 - **Format de projet 2** :
   - le fichier d'une cue Audio est sa référence de média, écrite relative au dossier du projet si le média s'y trouve (sous-dossiers compris), absolue sinon ;

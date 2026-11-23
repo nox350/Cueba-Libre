@@ -73,6 +73,7 @@ struct BundlePlan {
     std::vector<BundleMissing> missing;
     std::map<QString, QString> targets; // chemin absolu d'origine → chemin relatif dans le paquet
     qint64 totalBytes = 0;
+    std::optional<qint64> bytesAvailable; // espace libre relevé au moment du plan
     FileSystemRules rules;
     QStringList blocking; // raisons qui empêchent la copie (message clair avant de commencer)
     int renamedCount() const;

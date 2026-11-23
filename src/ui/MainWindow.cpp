@@ -330,6 +330,7 @@ MainWindow::~MainWindow()
         std::lock_guard lock(m_probeRelay->mutex); // idem pour les examens (dépôts) en cours
         m_probeRelay->target = nullptr;
     }
+    stopBundle(); // annule la copie en cours et attend son fil ; rien n'en reste
     m_playbackTimer->stop();
     qApp->removeEventFilter(this);
     m_view->setModel(nullptr);
@@ -393,6 +394,9 @@ void MainWindow::buildMenus()
     saveAs->setObjectName(QStringLiteral("actionSaveAs"));
     bindShortcut(QStringLiteral("saveAs"), saveAs);
     onTriggered(saveAs, [this] { actSaveAs(); });
+    file->addSeparator();
+    m_bundleAction = addAction(file, QStringLiteral("actionBundle"), QStringLiteral("&Regrouper pour l'export…"), {},
+                               &MainWindow::actBundle);
     file->addSeparator();
     QAction* quit = file->addAction(QStringLiteral("&Quitter"));
     quit->setObjectName(QStringLiteral("actionQuit"));
@@ -634,6 +638,13 @@ void MainWindow::updateActions()
         allEnabled = allEnabled && p.findCue(id)->enabled;
     m_toggleEnabled->setEnabled(editing && !selection.empty());
     m_findMissing->setEnabled(editing && m_probe != nullptr);
+    m_bundleAction->setEnabled(m_dispatcher->mode() == AppMode::Edit && m_probe != nullptr && !isBundling());
+    // Regroupement en cours : priorité basse dès qu'une cue joue ou que le spectacle commence.
+    if (m_bundleJob && !m_bundleJob->control.lowPriority
+        && (m_engine->hasActiveCues() || m_dispatcher->mode() != AppMode::Edit)) {
+        m_bundleJob->control.lowPriority = true;
+        showStatus(QStringLiteral("Des cues jouent : le regroupement continue en priorité basse."));
+    }
     m_toggleEnabled->setText(allEnabled ? QStringLiteral("Désactiver la sélection") : QStringLiteral("Activer la sélection"));
     m_cut->setEnabled(editing && !selection.empty());
     m_copy->setEnabled(!selection.empty());
@@ -1635,6 +1646,14 @@ QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     flushPendingEdit(); // avant la question « enregistrer les modifications ? »
+    if (isBundling()
+        && QMessageBox::question(this, QStringLiteral("Regroupement en cours"),
+                                 QStringLiteral("Un regroupement pour l'export est en cours. L'annuler et quitter ? Rien "
+                                                "n'en sera gardé."))
+               != QMessageBox::Yes) {
+        event->ignore();
+        return;
+    }
     if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Quitter"))) {
         m_prefs.windowGeometry = saveGeometry();
         m_prefs.windowState = saveState();

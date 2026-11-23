@@ -284,6 +284,7 @@ BundlePlan planBundle(const Project& project, const std::map<QString, MediaKind>
     plan.projectName = project.name();
     plan.destination = QDir::cleanPath(target.destination);
     plan.rules = target.rules;
+    plan.bytesAvailable = target.bytesAvailable;
 
     const QFileInfo dest(plan.destination);
     bool changed = false;

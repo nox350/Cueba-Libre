@@ -6,7 +6,7 @@ add_library(cueba_ui STATIC
     Inspector.h Inspector.cpp
     Theme.h Theme.cpp
     CueFilter.h CueFilter.cpp
-    MainWindow.h MainWindow.cpp MainWindowList.cpp
+    MainWindow.h MainWindow.cpp MainWindowList.cpp MainWindowBundle.cpp
     PreferencesDialog.h PreferencesDialog.cpp
     ShortcutCatalog.h ShortcutCatalog.cpp
     PlaybackText.h PlaybackText.cpp

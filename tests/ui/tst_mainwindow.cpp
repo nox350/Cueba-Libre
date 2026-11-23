@@ -28,6 +28,8 @@
 #include <QSpinBox>
 #include <QProgressBar>
 #include <QDataStream>
+#include <QDirIterator>
+#include <QTimer>
 #include <QToolButton>
 #include <QPointer>
 #include <QStandardPaths>
@@ -216,9 +218,10 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 9, Cue 15 (Rechercher les fichiers manquants depuis l'étape 7) +
-        // 7 couleurs, Exécution 12 (Réinitialiser les crêtes depuis l'étape 6a), Mode 3, Affichage 4
-        QCOMPARE(count, 55);
+        // Fichier 6 (Regrouper pour l'export depuis l'étape 7b), Édition 9, Cue 15 (Rechercher les
+        // fichiers manquants depuis l'étape 7) + 7 couleurs, Exécution 12 (Réinitialiser les crêtes
+        // depuis l'étape 6a), Mode 3, Affichage 4
+        QCOMPARE(count, 56);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -2978,6 +2981,212 @@ private slots:
               static_cast<long long>(edit[edit.size() / 2]), static_cast<long long>(edit.back()));
         QVERIFY2(select[select.size() / 2] < 500000, "plus de 500 ms pour remplir l'inspecteur");
         QVERIFY2(edit[edit.size() / 2] < 500000, "plus de 500 ms par modification depuis l'inspecteur");
+    }
+    void bundleForExportFromTheWindow()
+    {
+        // Étape 7b.2 : Fichier › Regrouper pour l'export…, avec la vraie bibliothèque multimédia.
+        // Dossier choisi non vide : le paquet est créé dedans, au nom du projet ; rangement par
+        // genre reconnu par le contenu (une vidéo dans medias/Vidéos) ; homonymes ; introuvable ;
+        // projet ouvert inchangé (ni modifié, ni chemin changé) ; le paquet s'ouvre et joue ses
+        // fichiers. Le mot de passe du Mode Spectacle et le patch audio de la machine ne sont
+        // jamais dans le paquet, ni aucun chemin de la machine.
+        QTemporaryDir root;
+        const QString a = root.filePath(QStringLiteral("perso/Musique/pluie.wav"));
+        const QString b = root.filePath(QStringLiteral("perso/Archives/pluie.wav"));
+        const QString film = root.filePath(QStringLiteral("perso/films/entrée.mp4"));
+        const QString gone = root.filePath(QStringLiteral("perso/Disparu/vent.wav"));
+        QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("perso/Musique"))) && QDir().mkpath(root.filePath(QStringLiteral("perso/Archives")))
+                && QDir().mkpath(root.filePath(QStringLiteral("perso/films"))));
+        QVERIFY(writeSilentWav(a, 4800) && writeSilentWav(b, 9600));
+        QVERIFY(test::writeVideo(film, "mp4", true).isEmpty());
+        const QString export_ = root.filePath(QStringLiteral("clé"));
+        QVERIFY(QDir().mkpath(export_));
+        QFile other(export_ + QStringLiteral("/autre chose.txt"));
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.close();
+
+        // Préférences de la machine : mot de passe et patch audio, avec des marqueurs reconnaissables.
+        const QString device = QStringLiteral("alsa_output.usb-Regie-Marqueur-7731.analog-stereo");
+        Preferences prefs;
+        prefs.audioOutputs = {{QStringLiteral("Principale"), device}};
+        QVERIFY(PreferencesStore().save(prefs).ok());
+
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        QVERIFY(w.changeShowPassword({}, QStringLiteral("Tr0mbone-Régie")).ok());
+        const PasswordHash hash = *w.preferences().showModePassword;
+        QCOMPARE(w.preferences().audioOutputs.at(QStringLiteral("Principale")), device);
+        std::vector<CueId> ids;
+        for (const QString& path : {a, b, film, gone, a}) {
+            action(w, "actionNew_audio")->trigger();
+            ids.push_back(w.currentCue());
+            QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), ids.back(), path).value()).ok());
+        }
+        QVERIFY(w.saveToFile(root.filePath(QStringLiteral("perso/Le Songe.cueba"))).ok());
+        const QByteArray before = serializeProject(w.dispatcher().project(), {});
+
+        QString startDir, summary, doneMessage, donePath;
+        BundlePlan seen;
+        w.setFolderChooser([&](const QString& start) {
+            startDir = start;
+            return export_;
+        });
+        w.setBundleHooks(
+            [&](const BundlePlan& plan, const QString& text) {
+                seen = plan;
+                summary = text;
+                return true;
+            },
+            [&](const QString& message, const QString& path) {
+                doneMessage = message;
+                donePath = path;
+            });
+        QVERIFY(action(w, "actionBundle")->isEnabled());
+        action(w, "actionBundle")->trigger();
+        QVERIFY(QTest::qWaitFor([&] { return !doneMessage.isEmpty(); }, 20000));
+        QVERIFY(!w.isBundling());
+        QCOMPARE(startDir, root.path()); // à côté du dossier du projet
+        const QString dest = export_ + QStringLiteral("/Le Songe");
+        QCOMPARE(seen.destination, dest);
+        QVERIFY2(summary.contains(QStringLiteral("3 fichier(s) à copier")), qPrintable(summary));
+        QVERIFY(summary.contains(QStringLiteral("1 fichier(s) renommé(s)")));
+        QVERIFY(summary.contains(QStringLiteral("1 fichier(s) introuvable(s)")));
+        QVERIFY(!summary.contains(QStringLiteral("des cues sont en cours")));
+        QVERIFY2(doneMessage.contains(QStringLiteral("3 fichier(s) copié(s) et vérifié(s), 1 renommé(s), 1 introuvable(s)")),
+                 qPrintable(doneMessage));
+        QCOMPARE(donePath, dest + QStringLiteral("/Le Songe.cueba"));
+
+        QStringList tree;
+        QDirIterator it(dest, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext())
+            tree << QDir(dest).relativeFilePath(it.next());
+        tree.sort();
+        QCOMPARE(tree, (QStringList{QStringLiteral("Le Songe.cueba"), QStringLiteral("Rapport de regroupement.txt"),
+                                    QStringLiteral("medias/Sons/pluie (2).wav"), QStringLiteral("medias/Sons/pluie.wav"),
+                                    QStringLiteral("medias/Vidéos/entrée.mp4")}));
+
+        // Ni secret, ni patch, ni chemin de la machine, dans aucun fichier écrit dans le paquet.
+        QStringList needles{device, QStringLiteral("Regie-Marqueur-7731"), QStringLiteral("Tr0mbone"), root.path(),
+                            QDir::homePath(), QDir::tempPath(), QStringLiteral("showModePassword"), QStringLiteral("audioOutputs")};
+        for (const QByteArray& secret : {hash.salt, hash.hash})
+            needles << QString::fromLatin1(secret.toHex()) << QString::fromLatin1(secret.toBase64());
+        for (const QString& file : tree) {
+            QFile f(dest + QLatin1Char('/') + file);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray bytes = f.readAll();
+            for (const QByteArray& secret : {hash.salt, hash.hash})
+                QVERIFY2(!bytes.contains(secret), qPrintable(file));
+            for (const QString& needle : needles)
+                QVERIFY2(!bytes.contains(needle.toUtf8()), qPrintable(file + QStringLiteral(" contient ") + needle));
+        }
+
+        // Le projet ouvert n'a pas changé : mêmes chemins, pas modifié.
+        QCOMPARE(serializeProject(w.dispatcher().project(), {}), before);
+        QVERIFY(!w.dispatcher().isModified());
+
+        // Le paquet s'ouvre : médias dans le paquet, l'introuvable y pointe.
+        QVERIFY(w.openFile(donePath).ok());
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(ids[0])), dest + QStringLiteral("/medias/Sons/pluie.wav"));
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(ids[2])), dest + QStringLiteral("/medias/Vidéos/entrée.mp4"));
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(ids[3])), dest + QStringLiteral("/medias/Sons/vent.wav"));
+        QTRY_COMPARE(w.missingFileCount(), 1);
+    }
+
+    void bundleRefusedInShowModeAndCheckedForFat()
+    {
+        // Refus en Mode Spectacle dans la logique (pas seulement dans le menu) ; FAT32 : fichier de
+        // plus de 4 Go refusé avant la copie, avec un message clair ; rien n'est créé.
+        QTemporaryDir root;
+        const QString big = root.filePath(QStringLiteral("long.wav"));
+        {
+            // Fichier creux, sans en-tête : le sondage le refuse aussitôt (un en-tête WAV suivi de
+            // 4 Go de zéros ferait décompter 4 Go à la bibliothèque multimédia). Sa taille compte.
+            QFile f(big);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.resize((qint64(4) << 30) + 10));
+        }
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        action(w, "actionNew_audio")->trigger();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), w.currentCue(), big).value()).ok());
+        QString done;
+        bool confirmed = false;
+        w.setBundleHooks([&](const BundlePlan&, const QString&) { return confirmed = true; },
+                         [&](const QString& m, const QString&) { done = m; },
+                         [](const QString&) { return FileSystemRules::forType(QStringLiteral("vfat")); });
+        const QString dest = root.filePath(QStringLiteral("Clé/Le Songe"));
+        QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("Clé"))));
+
+        w.enterShowMode();
+        QVERIFY(!action(w, "actionBundle")->isEnabled());
+        auto refused = w.bundleProject(dest);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
+        QVERIFY(refused.error().message.contains(QStringLiteral("refusé en Mode Spectacle")));
+        int asked = 0;
+        w.setFolderChooser([&](const QString&) {
+            ++asked;
+            return root.filePath(QStringLiteral("Clé"));
+        });
+        action(w, "actionBundle")->trigger(); // désactivée : rien ne se passe, pas même le choix du dossier
+        QCOMPARE(asked, 0);
+        QVERIFY(!w.isBundling());
+        QVERIFY(w.leaveShowMode().ok());
+
+        done.clear();
+        QVERIFY(w.bundleProject(dest).ok());
+        QVERIFY(QTest::qWaitFor([&] { return !done.isEmpty(); }, 20000));
+        QVERIFY2(done.contains(QStringLiteral("« long.wav » fait 4,0 Go : trop gros pour un disque en FAT32")), qPrintable(done));
+        QVERIFY(done.contains(QStringLiteral("rien n'a été copié")));
+        QVERIFY(!confirmed);
+        QVERIFY(QDir(root.filePath(QStringLiteral("Clé"))).isEmpty());
+    }
+
+    void bundleCancelledAndLowPriorityWhileCuesPlay()
+    {
+        // Des cues jouent : avertissement dans le résumé, copie en priorité basse ; annulation
+        // pendant la copie : rien ne reste ; la cue joue toujours.
+        QTemporaryDir root;
+        const QString big = root.filePath(QStringLiteral("long.wav"));
+        {
+            QFile f(big); // creux, sans en-tête (voir bundleRefusedInShowModeAndCheckedForFat)
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.resize(qint64(300) << 20)); // 300 Mio : la copie dure assez pour être annulée
+        }
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        action(w, "actionNew_audio")->trigger();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), w.currentCue(), big).value()).ok());
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId wait = w.currentCue();
+        setWaitDuration(w, wait, QStringLiteral("60"));
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_VERIFY(w.engine().hasActiveCues());
+
+        QString summary, done;
+        w.setBundleHooks(
+            [&](const BundlePlan&, const QString& text) {
+                summary = text;
+                QTimer::singleShot(0, &w, [&w] { w.cancelBundle(); }); // dès que la copie a commencé
+                return true;
+            },
+            [&](const QString& m, const QString&) { done = m; });
+        const QString parent = root.filePath(QStringLiteral("Clé"));
+        QVERIFY(QDir().mkpath(parent));
+        QVERIFY(w.bundleProject(parent + QStringLiteral("/Le Songe")).ok());
+        QVERIFY(QTest::qWaitFor([&] { return !done.isEmpty(); }, 60000));
+        QVERIFY2(summary.contains(QStringLiteral("Attention : des cues sont en cours. La copie se fera en priorité basse")),
+                 qPrintable(summary));
+        QCOMPARE(done, QStringLiteral("Regroupement annulé : rien n'a été gardé."));
+        QVERIFY(QDir(parent).isEmpty());
+        QVERIFY(!w.isBundling());
+        QVERIFY(action(w, "actionBundle")->isEnabled());
+        w.engine().sync();
+        QCOMPARE(w.engine().state(wait), CueRunState::Running);
     }
 };
 

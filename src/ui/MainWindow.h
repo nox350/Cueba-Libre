@@ -10,6 +10,7 @@
 #include "media_api/IAudioEngine.h"
 #include "media_api/IMediaProbe.h"
 #include "platform/SleepInhibitor.h"
+#include "project/ProjectBundle.h"
 #include "project/ProjectFormat.h"
 #include "settings/Preferences.h"
 #include "PreferencesDialog.h"
@@ -17,11 +18,13 @@
 
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QPointer>
 
 #include <map>
 #include <mutex>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -124,6 +127,28 @@ public:
     void setFileChooser(FileChooser chooser) { m_fileChooser = std::move(chooser); }
     void setRelinkConfirm(RelinkConfirm confirm) { m_relinkConfirm = std::move(confirm); }
     bool hasPendingMediaWork() const { return m_pendingMediaWork > 0; }
+
+    // Regrouper pour l'export (étape 7b) : genre des médias examiné en arrière-plan, résumé (avec
+    // les contrôles du disque de destination), puis copie vérifiée dans un fil à part, avec
+    // progression et annulation. destination : dossier du paquet, nouveau ou vide. Refusé hors du
+    // Mode Édition. Rend la main aussitôt ; le projet ouvert n'est jamais modifié.
+    Result<void> bundleProject(const QString& destination);
+    bool isBundling() const { return m_pendingBundle.has_value() || m_bundleJob != nullptr; }
+    void cancelBundle();
+    // Texte du résumé montré avant la copie.
+    static QString bundleSummary(const BundlePlan& plan, bool cuesPlaying);
+    // Tests : remplacent les boîtes et le type du disque de destination.
+    using FolderChooser = std::function<QString(const QString& startDir)>;
+    using BundleConfirm = std::function<bool(const BundlePlan& plan, const QString& summary)>;
+    using BundleDone = std::function<void(const QString& message, const QString& projectPath)>;
+    using DestinationRules = std::function<FileSystemRules(const QString& parentFolder)>;
+    void setFolderChooser(FolderChooser chooser) { m_folderChooser = std::move(chooser); }
+    void setBundleHooks(BundleConfirm confirm, BundleDone done, DestinationRules rules = {})
+    {
+        m_bundleConfirm = std::move(confirm);
+        m_bundleDone = std::move(done);
+        m_bundleRules = std::move(rules);
+    }
     // Monter / descendre d'un cran, entrer dans le groupe précédent, sortir du groupe : la
     // sélection, dans son conteneur ; avec un filtre, la voisine prise en compte est visible.
     Result<void> moveSelection(bool up);
@@ -307,6 +332,36 @@ private:
     int m_pendingMediaWork = 0; // examens de « Choisir… » et recherches en cours
     int m_lastMissingCount = 0;
     QAction* m_findMissing = nullptr;
+    // Regrouper pour l'export (étape 7b).
+    void actBundle();
+    void onBundleInspected(int request, const MediaFileInfo& info);
+    void planAndConfirmBundle();
+    void startBundle(BundlePlan plan);
+    void onBundleProgress(const BundleProgress& progress);
+    void onBundleFinished(Result<BundleOutcome> result);
+    void stopBundle(); // annule et attend le fil (fermeture)
+    void bundleRefused(const QString& message);
+    struct PendingBundle {
+        int request = 0;
+        QString destination;
+        int remaining = 0;
+        std::map<QString, MediaKind> kinds;
+    };
+    struct BundleJob {
+        BundlePlan plan;
+        QByteArray projectJson;
+        BundleControl control;
+        std::thread thread;
+        QPointer<QWidget> dialog;
+    };
+    std::optional<PendingBundle> m_pendingBundle;
+    std::unique_ptr<BundleJob> m_bundleJob;
+    int m_bundleRequests = 0;
+    QAction* m_bundleAction = nullptr;
+    FolderChooser m_folderChooser;
+    BundleConfirm m_bundleConfirm;
+    BundleDone m_bundleDone;
+    DestinationRules m_bundleRules;
     void actFindMissing();
     void onMediaInfo(const MediaFileInfo& info);
     QString projectFolder() const;
