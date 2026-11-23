@@ -316,7 +316,9 @@ Non vérifié : que la mise en veille automatique de Cinnamon respecte le blocag
 3. Écrêtage, en sécurité : volume du système à 20 %, casque posé. Niveau de la cue à +12 dB pendant 3 s, puis retour à 0 dB. Attendu : les témoins rouges s'allument (sortie et cue) et **restent allumés** après le retour à 0 dB.
 4. Exécution › Réinitialiser les crêtes (ou clic sur un témoin), aussi en Mode Spectacle. Attendu : tous les témoins s'éteignent.
 
-Résultat : à exécuter par l'utilisateur.
+Résultat (en cours, 2026-11-23, Linux Mint 22, Razer réelle) :
+- étape 1 réussie : deux barres vides, nom de la Razer, témoins gris, colonne Niveau vide ;
+- étape 2 : les barres bougent avec la musique. Le témoin d'écrêtage s'allume à 0 dB sur Wozzie.mp3 et reste gris quelques dB plus bas. **Prouvé par la mesure**, avec notre décodeur (`CUEBA_PEAK_FILE=… tst_audiodecode measurePeakOfAFile`) : la crête décodée de Wozzie.mp3 vaut **1,1365, soit +1,11 dBFS**, à 44,1 kHz (80 échantillons au-delà de 0 dBFS). Après conversion à 48 kHz, ce que reçoit le mixeur, elle vaut 1,1374, soit +1,12 dBFS (91 échantillons). Les dépassements sont répartis de 0 à 38 s. Le fichier lui-même dépasse 0 dBFS : le témoin est juste. Il faut au moins −1,2 dB sur la cue pour qu'il reste éteint.
 
 ### P3-4 — La mise en veille automatique de Cinnamon respecte-t-elle le blocage ? (avant le premier spectacle)
 But : vérifier, sur la machine de spectacle, que l'ordinateur ne se met pas en veille pendant le Mode Spectacle, alors qu'il s'y mettrait sans l'application. Ne joue aucun son ; prévoir environ 25 minutes. À faire une étape à la fois, avec Claude.

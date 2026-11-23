@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QFileInfo>
 #include <QtTest>
 
 using namespace cueba;
@@ -235,6 +236,41 @@ private slots:
         QCOMPARE(counted.value().frames, countFrames(mp3).value());
         QCOMPARE(counted.value().sampleRate, 44100);
         QVERIFY(!exactFrameCount(file("absent.wav")).ok());
+    }
+
+    void measurePeakOfAFile()
+    {
+        // Mesure à la demande (CUEBA_PEAK_FILE=<chemin>) : crête décodée réelle d'un fichier, en
+        // dBFS, à sa fréquence d'origine et après conversion à 48 kHz (ce que reçoit le mixeur).
+        // Sert à prouver une observation sur les vumètres (P3-3).
+        const QString path = qEnvironmentVariable("CUEBA_PEAK_FILE");
+        if (path.isEmpty())
+            QSKIP("Mesure non demandée (CUEBA_PEAK_FILE=<fichier> pour l'exécuter)");
+        const auto info = probe(path);
+        QVERIFY2(info.ok(), info.ok() ? "" : qPrintable(info.error().message));
+        for (int rate : {info.value().sampleRate, 48000}) {
+            SourceReader r;
+            QVERIFY(r.open(path, rate).ok());
+            const std::vector<float> all = readAll(r, 100'000'000);
+            float peak = 0.0f;
+            long over = 0;
+            const int ch = r.channels();
+            QStringList moments; // secondes où la crête dépasse 0 dBFS (une par seconde au plus)
+            for (size_t i = 0; i < all.size(); ++i) {
+                const float x = std::abs(all[i]);
+                peak = std::max(peak, x);
+                if (x > 1.0f) {
+                    ++over;
+                    const QString at = QString::number(double(i / size_t(ch)) / rate, 'f', 0);
+                    if (!moments.contains(at))
+                        moments << at;
+                }
+            }
+            qInfo("  dépassements vers : %s s", qPrintable(moments.join(QStringLiteral(", "))));
+            qInfo("%s à %d Hz : crête %.4f (%+.2f dBFS), %ld échantillons au-delà de 0 dBFS sur %zu",
+                  qPrintable(QFileInfo(path).fileName()), rate, double(peak), 20.0 * std::log10(double(peak)), over,
+                  all.size());
+        }
     }
 
     void passStartsAreExact()
