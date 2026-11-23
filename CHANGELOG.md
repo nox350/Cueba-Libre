@@ -14,6 +14,7 @@
   - copie dans un fil à part, progression non modale avec « Annuler » ; l'interface reste utilisable ; passage en priorité basse dès qu'une cue joue ou que le spectacle commence ;
   - à la fin : message, rapport complet, « Ouvrir le projet regroupé » ;
   - refusé hors du Mode Édition dans la logique ; quitter pendant un regroupement demande confirmation et n'en garde rien.
+- Documentation (7b.3) : `ARCHITECTURE.md` §5.3 et §8 (paquet, copie vérifiée, fil de copie), `ROADMAP.md`, `FEATURES.md`, `KNOWN_ISSUES.md` (K28, K29), procédure manuelle P3-6 dans `TESTING.md`.
 
 - **Format de projet 2** :
   - le fichier d'une cue Audio est sa référence de média, écrite relative au dossier du projet si le média s'y trouve (sous-dossiers compris), absolue sinon ;
