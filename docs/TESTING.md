@@ -333,7 +333,14 @@ Aucun défaut signalé.
 6. Ouvrir une copie du seul fichier de projet, **sans** `medias/` : « Fichier introuvable » dans la liste et dans l'inspecteur ; Cue › Rechercher les fichiers manquants… dans le dossier d'origine : tout est relié en une fois ; la lecture marche.
 7. « Choisir… » dans l'inspecteur : le filtre « Fichiers lisibles » est proposé par défaut ; un fichier illisible choisi via « Tous les fichiers » est refusé avec un message clair, et la cue ne change pas.
 
-Résultat : à exécuter par l'utilisateur.
+Résultat (2026-11-23, Linux Mint 22, Nemo et Firefox, sortie audio réelle, exécuté par l'utilisateur) : **réussi**, avec une limite connue acceptée (étape 7).
+- étape 1 réussie : cue « Wozzie » créée à l'endroit du dépôt, sans boîte ; durée correcte ; musique entendue ;
+- étape 2 réussie : trois fichiers dans l'ordre naturel, groupe séquentiel, une seule annulation ;
+- étape 3 réussie : faux MP3 (texte) et vidéo refusés avec le bon message et leur nom ; « 2 Ouverture » seul accepté (donc sans boîte) ;
+- étape 4 réussie : image glissée depuis Firefox refusée, aucune cue créée ;
+- étape 5 réussie : copie de `MonSpectacle/` dans un autre dossier ; chemins `medias/…` relatifs dans le fichier, chemin absolu pour le fichier hors du dossier ; l'inspecteur pointe vers la copie ; les trois sons jouent ;
+- étape 6 réussie : projet sans `medias/` : « Fichier introuvable » ; « Rechercher les fichiers manquants… » relie les deux fichiers en une fois ; une seule annulation défait les deux ; les sons jouent ;
+- étape 7 : messages de refus corrects (`notes.txt` via « Tous les fichiers », `faux son.mp3`), dernier choix appliqué et joué. **Écart** : `notes.txt` est visible dès le filtre « Fichiers lisibles », car notre FFmpeg déclare `.txt` pour ses formats de texte et de sous-titres (tty, mpl2, vplayer). L'utilisateur a choisi de laisser ainsi : le contenu est vérifié après le choix (K27).
 
 ### P3-4 — La mise en veille automatique de Cinnamon respecte-t-elle le blocage ? (avant le premier spectacle)
 But : vérifier, sur la machine de spectacle, que l'ordinateur ne se met pas en veille pendant le Mode Spectacle, alors qu'il s'y mettrait sans l'application. Ne joue aucun son ; prévoir environ 25 minutes. À faire une étape à la fois, avec Claude.
