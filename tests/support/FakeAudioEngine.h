@@ -6,7 +6,9 @@
 
 #include "media_api/IAudioEngine.h"
 
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -19,7 +21,10 @@ struct Played {
     ClockTime startedAt{};
     int loads = 0, starts = 0, pauses = 0, resumes = 0;
     std::vector<std::pair<StopMode, Duration>> stops;
-    bool destroyed = false;
+    std::atomic<bool> destroyed{false};
+    // Position dans la passe et passe jouée, pilotées par le test (registre active()).
+    std::atomic<std::int64_t> positionUs{0};
+    std::atomic<int> loopIndex{0};
 };
 
 class FakeInstance final : public IPlaybackInstance {
@@ -64,8 +69,9 @@ private:
     std::shared_ptr<Played> m_p;
 };
 
-class FakeAudio final : public IAudioEngine {
+class FakeAudio final : public IAudioEngine, public IPlaybackRegistry {
 public:
+    mutable std::mutex mutex; // createInstance (thread du moteur) contre active() (interface)
     std::vector<std::shared_ptr<Played>> played;
     std::vector<AudioDeviceInfo> deviceList; // ce que devices() renvoie
     std::vector<AudioPatch> patches;         // patchs reçus
@@ -83,12 +89,36 @@ public:
             return *refuse;
         auto p = std::make_shared<Played>();
         p->spec = spec;
+        std::lock_guard lock(mutex);
         played.push_back(p);
         return std::unique_ptr<IPlaybackInstance>(std::make_unique<FakeInstance>(p));
     }
     void setMasterLevel(double) override {}
     void panic(Duration fade) override { panics.push_back(fade); }
     AudioDiagnostics diagnostics() const override { return {}; }
+
+    // Registre : instances vivantes, avec la position pilotée par le test.
+    std::vector<PlaybackSnapshot> active() const override
+    {
+        std::lock_guard lock(mutex);
+        std::vector<PlaybackSnapshot> list;
+        InstanceId id = 0;
+        for (const auto& p : played) {
+            ++id;
+            if (p->destroyed)
+                continue;
+            PlaybackSnapshot s;
+            s.id = id;
+            s.cue = p->spec.cue;
+            s.state = p->state;
+            s.position = MediaTime(p->positionUs.load());
+            s.loopIndex = p->loopIndex.load();
+            list.push_back(s);
+        }
+        return list;
+    }
+    IPlaybackInstance* find(InstanceId) override { return nullptr; }
+    Subscription subscribe(std::function<void(const PlaybackEvent&)>) override { return {}; }
 };
 
 } // namespace cueba::test

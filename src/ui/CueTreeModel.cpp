@@ -3,6 +3,7 @@
 #include <QFileInfo>
 
 #include "CueIcons.h"
+#include "PlaybackText.h"
 #include "Theme.h"
 #include "TimeText.h"
 #include "commands/CueCommands.h"
@@ -21,6 +22,8 @@
 #include <QBrush>
 #include <QColor>
 #include <QComboBox>
+#include <QApplication>
+#include <QPainter>
 #include <QLineEdit>
 #include <QRegularExpression>
 
@@ -138,6 +141,57 @@ void CueTreeModel::setEngineStatus(const EngineStatus& status)
     }
 }
 
+void CueTreeModel::setProbing(bool probing)
+{
+    m_probing = probing;
+}
+
+void CueTreeModel::setMediaInfo(const MediaFileInfo& info)
+{
+    m_media[info.path] = info;
+    // Seules les cellules concernées changent (Durée ; État pour le restant).
+    for (const auto& [id, node] : m_byCue)
+        if (const auto* a = node->cue->paramsAs<AudioParams>(); a && a->file == info.path) {
+            refreshCell(id, Length, {Qt::DisplayRole, Qt::ToolTipRole});
+            refreshCell(id, State, {TimesRole, ProgressRole});
+        }
+}
+
+std::optional<MediaFileInfo> CueTreeModel::mediaInfo(const QString& path) const
+{
+    const auto it = m_media.find(path);
+    return it == m_media.end() ? std::nullopt : std::optional<MediaFileInfo>(it->second);
+}
+
+void CueTreeModel::setPlayback(std::unordered_map<CueId, PlaybackSnapshot> playback)
+{
+    std::vector<CueId> changed;
+    for (const auto& [cue, snap] : playback) {
+        const auto old = m_playback.find(cue);
+        if (old == m_playback.end() || old->second.position != snap.position || old->second.loopIndex != snap.loopIndex
+            || old->second.state != snap.state)
+            changed.push_back(cue);
+    }
+    for (const auto& [cue, snap] : m_playback)
+        if (!playback.count(cue))
+            changed.push_back(cue);
+    m_playback = std::move(playback);
+    // Jamais DisplayRole ni EditRole : un éditeur ouvert garderait sa saisie (voir setEngineStatus).
+    for (const CueId& cue : changed)
+        refreshCell(cue, State, {TimesRole, ProgressRole, Qt::ToolTipRole});
+}
+
+void CueTreeModel::setTarget(CueId cue)
+{
+    if (cue == m_target)
+        return;
+    const CueId old = m_target;
+    m_target = cue;
+    for (const CueId& id : {old, cue})
+        if (const QModelIndex first = indexOf(id, 0); first.isValid())
+            emit dataChanged(first, indexOf(id, ColumnCount - 1), {TargetRole, Qt::FontRole});
+}
+
 void CueTreeModel::refreshCell(CueId cue, int column, const QList<int>& roles)
 {
     if (const QModelIndex cell = indexOf(cue, column); cell.isValid())
@@ -201,6 +255,7 @@ QVariant CueTreeModel::headerData(int section, Qt::Orientation orientation, int 
     case Type: return QStringLiteral("Type");
     case PreWait: return QStringLiteral("Pré-attente");
     case Action: return QStringLiteral("Action");
+    case Length: return QStringLiteral("Durée");
     case Loops: return QStringLiteral("Boucles");
     case PostWait: return QStringLiteral("Post-attente");
     case State: return QStringLiteral("État");
@@ -282,7 +337,32 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             return group->loop.isInfinite() ? QStringLiteral("∞") : QString::number(group->loop.count);
         case PostWait: return formatDuration(cue.postWait);
         case State: return stateText(cue);
+        case Length:
+            if (role == Qt::EditRole)
+                return {};
+            if (const auto* a = cue.paramsAs<AudioParams>())
+                return audioDurationText(*a, mediaInfo(a->file), m_probing);
+            if (const auto* w = cue.paramsAs<WaitParams>())
+                return formatClock(w->duration);
+            return {};
         }
+    }
+    if (role == TargetRole)
+        return !m_target.isNull() && cue.id() == m_target;
+    if (role == Qt::FontRole && !m_target.isNull() && cue.id() == m_target) {
+        QFont bold;
+        bold.setBold(true);
+        return bold;
+    }
+    if ((role == TimesRole || role == ProgressRole) && index.column() == State) {
+        const auto* a = cue.paramsAs<AudioParams>();
+        const auto snap = m_playback.find(cue.id());
+        if (!a || snap == m_playback.end())
+            return {};
+        const PlaybackTimes t = playbackTimes(*a, passLength(*a, mediaInfo(a->file)), snap->second);
+        if (role == TimesRole)
+            return t.text();
+        return t.fraction < 0 ? QVariant() : QVariant(t.fraction);
     }
     if (role == Qt::DecorationRole) {
         if (index.column() == Type)
@@ -292,6 +372,24 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
         if (index.column() == Name && cue.color != CueColor::None)
             return colorChip(cue.color);
         return {};
+    }
+    if (role == Qt::ToolTipRole && index.column() == Length) {
+        const auto* a = cue.paramsAs<AudioParams>();
+        const auto info = a ? mediaInfo(a->file) : std::nullopt;
+        if (!info)
+            return {};
+        if (info->status != MediaFileInfo::Status::Ready)
+            return info->error;
+        return QStringLiteral("Fichier : %1, %2 Hz, %3 canal(aux), %4 (%5)")
+            .arg(info->duration ? formatClock(Duration(info->duration->count())) : QStringLiteral("durée inconnue"))
+            .arg(info->sampleRate)
+            .arg(info->channels)
+            .arg(info->codec,
+                 info->durationFromHeader ? QStringLiteral("durée lue dans l'en-tête") : QStringLiteral("durée décomptée"));
+    }
+    if (role == Qt::ToolTipRole && index.column() == State) {
+        if (const auto times = data(index, TimesRole); times.isValid())
+            return QStringLiteral("Écoulé / restant : %1").arg(times.toString());
     }
     if (role == Qt::ToolTipRole) {
         QStringList lines;
@@ -589,6 +687,33 @@ void CueItemDelegate::setModelData(QWidget* editor, QAbstractItemModel* model, c
         return;
     }
     QStyledItemDelegate::setModelData(editor, model, index);
+}
+
+void CueItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const
+{
+    const QVariant times = index.column() == CueTreeModel::State ? index.data(CueTreeModel::TimesRole) : QVariant();
+    if (!times.isValid()) {
+        QStyledItemDelegate::paint(painter, option, index);
+    } else {
+        // « En cours  01:23.4 / −00:45.1 » et une barre de progression en bas de la cellule.
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt, index);
+        opt.text = opt.text + QStringLiteral("  ") + times.toString();
+        const QWidget* widget = option.widget;
+        QStyle* style = widget ? widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
+        if (const QVariant f = index.data(CueTreeModel::ProgressRole); f.isValid()) {
+            const QRect bar(option.rect.left() + 2, option.rect.bottom() - 3, option.rect.width() - 4, 3);
+            const bool paused = opt.text.startsWith(QStringLiteral("En pause"));
+            painter->fillRect(bar, QColor(0x3a, 0x3d, 0x45));
+            QRect done = bar;
+            done.setWidth(int(bar.width() * std::clamp(f.toDouble(), 0.0, 1.0)));
+            painter->fillRect(done, QColor(paused ? theme::kWaiting : theme::kRunning));
+        }
+    }
+    // Cible du transport : repère vertical à gauche de la ligne (colonne Numéro).
+    if (index.column() == CueTreeModel::Number && index.data(CueTreeModel::TargetRole).toBool())
+        painter->fillRect(QRect(option.rect.left(), option.rect.top(), 4, option.rect.height()), QColor(theme::kAccent));
 }
 
 } // namespace cueba::ui

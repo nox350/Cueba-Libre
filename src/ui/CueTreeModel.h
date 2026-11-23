@@ -2,6 +2,7 @@
 
 #include "commands/CommandDispatcher.h"
 #include "engine/EngineHost.h"
+#include "media_api/IMediaProbe.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
 
@@ -21,7 +22,10 @@ namespace cueba::ui {
 class CueTreeModel : public QAbstractItemModel {
     Q_OBJECT
 public:
-    enum Column { Number, Name, Type, PreWait, Action, Loops, PostWait, State, ColumnCount };
+    enum Column { Number, Name, Type, PreWait, Action, Length, Loops, PostWait, State, ColumnCount };
+    // Rôles de la colonne État pendant la lecture (étape 6a) : progression (double 0 … 1, absent
+    // si inconnue), temps (« 01:23.4 / −00:45.1 · passage 2/∞ »), cible du transport (bool).
+    enum Role { ProgressRole = Qt::UserRole + 1, TimesRole, TargetRole };
 
     explicit CueTreeModel(CommandDispatcher& dispatcher, QObject* parent = nullptr);
 
@@ -30,6 +34,14 @@ public:
     CueListId listAt(const QModelIndex& index) const; // liste de la ligne (ou de la cue)
     QModelIndex indexOf(CueId cue, int column = 0) const;
     void setEngineStatus(const EngineStatus& status);
+    // Durées réelles (sondage en arrière-plan). probing : un service de sondage existe (sinon les
+    // durées non connues sont « inconnue » et non « sondage… »).
+    void setProbing(bool probing);
+    void setMediaInfo(const MediaFileInfo& info);
+    std::optional<MediaFileInfo> mediaInfo(const QString& path) const;
+    // Instantanés de lecture des cues en cours (relevés environ 30 fois par seconde).
+    void setPlayback(std::unordered_map<CueId, PlaybackSnapshot> playback);
+    void setTarget(CueId cue); // cible du transport, mise en évidence
     // Dernière issue de chaque cue (terminée, arrêtée, échec), tenue d'après les événements du
     // moteur et effacée au déclenchement suivant. clearOutcomes : nouveau projet.
     void noteEvent(const EngineEvent& event);
@@ -103,6 +115,10 @@ private:
         QString message;
     };
     std::unordered_map<CueId, Outcome> m_outcomes;
+    bool m_probing = false;
+    std::unordered_map<QString, MediaFileInfo> m_media;
+    std::unordered_map<CueId, PlaybackSnapshot> m_playback;
+    CueId m_target;
 };
 
 // Éditeur à liste déroulante pour le mode des groupes ; éditeur texte ailleurs.
@@ -113,6 +129,8 @@ public:
     QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
     void setEditorData(QWidget* editor, const QModelIndex& index) const override;
     void setModelData(QWidget* editor, QAbstractItemModel* model, const QModelIndex& index) const override;
+    // Colonne État : temps et barre de progression ; cible du transport : repère à gauche.
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
 };
 
 // Libellés des modes de groupe.

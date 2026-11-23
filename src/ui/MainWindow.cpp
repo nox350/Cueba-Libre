@@ -2,6 +2,7 @@
 
 #include "ControlPanel.h"
 #include "CueIcons.h"
+#include "PlaybackText.h"
 #include "CueFilter.h"
 #include "CueTreeModel.h"
 #include "Inspector.h"
@@ -67,6 +68,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 {
     m_audio = std::move(services.audio);
     m_sleep = std::move(services.sleep);
+    m_playback = std::move(services.playback);
+    m_probe = std::move(services.probe);
     resize(1280, 800);
     m_prefs = m_prefsStore->load();
     if (const auto& problem = m_prefsStore->problem())
@@ -91,6 +94,14 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     m_view->header()->setStretchLastSection(false);
     m_view->header()->setSectionResizeMode(CueTreeModel::Name, QHeaderView::Stretch);
     m_view->setColumnWidth(CueTreeModel::Number, 160);
+    // Durée et État (temps écoulé / restant, passage) : assez larges pour ne pas être coupés.
+    m_view->setColumnWidth(CueTreeModel::Type, 90);
+    m_view->setColumnWidth(CueTreeModel::PreWait, 85);
+    m_view->setColumnWidth(CueTreeModel::Action, 130);
+    m_view->setColumnWidth(CueTreeModel::Length, 160);
+    m_view->setColumnWidth(CueTreeModel::Loops, 65);
+    m_view->setColumnWidth(CueTreeModel::PostWait, 85);
+    m_view->setColumnWidth(CueTreeModel::State, 320);
     m_view->expandAll();
     // Glisser-déposer (désactivé en Mode Spectacle, voir onModeChanged) : déplacer par défaut,
     // Ctrl pour copier.
@@ -162,6 +173,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 
     connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
         m_engine->setProject(m_dispatcher->snapshot());
+        requestProbes();
         updateTitle();
         updateActions();
         m_inspector->showCues(selectedCues(), currentCue());
@@ -195,6 +207,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
             m_collapsed.erase(cueAtView(i));
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
+        // Sélection explicite d'une ligne qui joue : elle devient la cible du transport.
+        if (!m_followingPlayhead && m_playing.count(currentCue()))
+            setTransportTarget(currentCue());
         if (!m_followingPlayhead)
             m_engine->setPlayhead(currentCue());
         updateActions();
@@ -216,7 +231,26 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
         m_model->setEngineStatus(m_engine->status());
         updateActions();
         updateControlPanel();
+        // Relevé de la progression environ 30 fois par seconde tant que des cues jouent.
+        if (m_playback && !m_engine->status().active.empty() && !m_playbackTimer->isActive())
+            m_playbackTimer->start();
     });
+    m_playbackTimer = new QTimer(this);
+    m_playbackTimer->setInterval(33);
+    connect(m_playbackTimer, &QTimer::timeout, this, &MainWindow::refreshPlayback);
+    connect(m_controlPanel, &ControlPanel::targetChosen, this,
+            [this](const QString& id) { setTransportTarget(CueId::fromString(id)); });
+    m_model->setProbing(m_probe != nullptr);
+    if (m_probe) {
+        // Résultats livrés dans le fil de sondage : renvoyés vers l'interface (abandonnés si la
+        // fenêtre a disparu entre-temps).
+        m_probe->setListener([this](const MediaFileInfo& info) {
+            QMetaObject::invokeMethod(this, [this, info] {
+                m_model->setMediaInfo(info);
+                refreshPlayback();
+            }, Qt::QueuedConnection);
+        });
+    }
     connect(m_engine, &EngineHost::operationFailed, this, &MainWindow::showError);
     // Après un GO, la sélection suit la tête de lecture, sans la renvoyer au moteur. Si la cue
     // suivante est masquée par le filtre, la sélection est vidée : la tête de lecture reste
@@ -276,6 +310,9 @@ void MainWindow::applyAudioPatch()
 
 MainWindow::~MainWindow()
 {
+    if (m_probe)
+        m_probe->setListener(nullptr); // attend un éventuel appel en cours ; plus aucun ensuite
+    m_playbackTimer->stop();
     qApp->removeEventFilter(this);
     m_view->setModel(nullptr);
     delete m_proxy;
@@ -672,8 +709,9 @@ void MainWindow::updateSleepInhibition(bool show)
         const QString message = QStringLiteral("La mise en veille du système n'a pas pu être bloquée (%1). "
                                                "Désactivez-la dans les réglages d'alimentation avant le spectacle.")
                                     .arg(r.error().message);
-        showError(message);                   // barre d'état et journal
-        m_controlPanel->setLastError(message); // reste affiché dans le panneau
+        showError(message);    // barre d'état et journal
+        m_lastError = message; // reste affiché dans le panneau (Dernière erreur)
+        updateControlPanel();
     });
 }
 
@@ -788,12 +826,97 @@ void MainWindow::savePreferences()
 void MainWindow::onEngineEvent(const EngineEvent& event)
 {
     m_model->noteEvent(event);
+    if (event.type == EngineEvent::Type::Started) {
+        const Cue* cue = m_dispatcher->project().findCue(event.cue);
+        if (const auto* a = cue ? cue->paramsAs<AudioParams>() : nullptr) {
+            if (m_probe && !a->file.isEmpty())
+                m_probe->request(a->file); // fichier remplacé sur le disque : relu (sinon rien)
+            // GO : la cue lancée devient la cible seulement si la cible actuelle ne joue plus.
+            if (m_playback && (m_target.isNull() || !m_engine->status().active.count(m_target)))
+                setTransportTarget(event.cue);
+        }
+    }
     if ((event.type == EngineEvent::Type::Error || event.type == EngineEvent::Type::Warning) && !event.message.isEmpty())
         showStatus(event.message);
     if (event.type == EngineEvent::Type::Error && !event.message.isEmpty()) {
         m_lastError = event.message;
         updateControlPanel();
     }
+}
+
+void MainWindow::requestProbes()
+{
+    if (!m_probe)
+        return;
+    m_dispatcher->project().forEachCue([this](const Cue& c, int) {
+        if (const auto* a = c.paramsAs<AudioParams>(); a && !a->file.isEmpty() && m_requestedFiles.insert(a->file).second)
+            m_probe->request(a->file);
+    });
+}
+
+void MainWindow::setTransportTarget(CueId cue)
+{
+    if (cue == m_target)
+        return;
+    m_target = cue;
+    m_lastTargetView.reset();
+    m_model->setTarget(cue);
+    if (const Cue* c = m_dispatcher->project().findCue(cue))
+        qCInfo(lcUi).noquote() << "Cible du transport :" << cueLabel(*c);
+    refreshPlayback();
+}
+
+void MainWindow::refreshPlayback()
+{
+    if (!m_playback)
+        return;
+    // Instantané le plus pertinent de chaque cue : en lecture ou en pause, le plus récent.
+    std::unordered_map<CueId, PlaybackSnapshot> playing;
+    for (PlaybackSnapshot& s : m_playback->active()) {
+        if (s.state != PlaybackState::Running && s.state != PlaybackState::Paused)
+            continue;
+        const auto it = playing.find(s.cue);
+        if (it == playing.end() || s.id > it->second.id)
+            playing[s.cue] = std::move(s);
+    }
+    const Project& p = m_dispatcher->project();
+    std::vector<std::pair<QString, QString>> choices;
+    p.forEachCue([&](const Cue& c, int) {
+        if (playing.count(c.id()))
+            choices.emplace_back(c.id().toString(), cueLabel(c));
+    });
+    if (choices != m_targetChoices || (m_target.isNull() != m_targetChoices.empty())) {
+        m_targetChoices = choices;
+        m_controlPanel->setTargetChoices(choices, m_target.isNull() ? QString() : m_target.toString());
+    }
+    m_model->setPlayback(playing);
+    m_playing = std::move(playing);
+
+    const Cue* target = p.findCue(m_target);
+    if (!target) {
+        m_controlPanel->setTarget(std::nullopt);
+    } else if (const auto snap = m_playing.find(m_target); snap != m_playing.end()) {
+        ControlPanel::TargetView view;
+        view.title = cueLabel(*target);
+        if (const auto* a = target->paramsAs<AudioParams>()) {
+            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(a->file)), snap->second);
+            view.times = t.text();
+            view.fraction = t.fraction;
+        }
+        const auto state = m_engine->status().active.find(m_target);
+        view.paused = state != m_engine->status().active.end() && state->second == CueRunState::Paused;
+        m_lastTargetView = view;
+        m_controlPanel->setTarget(view);
+    } else {
+        // La cible ne joue plus : elle reste affichée (jamais remplacée en silence).
+        ControlPanel::TargetView view = m_lastTargetView.value_or(ControlPanel::TargetView{cueLabel(*target), {}, -1.0, false, true});
+        view.title = cueLabel(*target);
+        view.ended = true;
+        view.paused = false;
+        m_controlPanel->setTarget(view);
+    }
+    if (m_playing.empty() && m_engine->status().active.empty())
+        m_playbackTimer->stop();
 }
 
 void MainWindow::updateControlPanel()

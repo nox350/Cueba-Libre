@@ -11,7 +11,9 @@
 #include <QStringList>
 
 #include <memory>
+#include <deque>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace cueba::audio {
@@ -32,6 +34,17 @@ Result<MediaInfo> probe(const QString& path);
 
 // Durée exacte en trames de la source, par décodage complet (lent : à faire hors du chemin critique).
 Result<std::int64_t> countFrames(const QString& path);
+
+// Nombre exact de trames de la source, et comment il a été obtenu :
+//  - lu dans l'en-tête pour les formats où il y est exact (PCM en WAV / AIFF / W64, FLAC avec le
+//    nombre total d'échantillons de STREAMINFO), sans décoder ;
+//  - sinon par décodage complet (MP3, AAC, Opus, Vorbis…), où l'en-tête n'est qu'une estimation.
+struct FrameCount {
+    std::int64_t frames = 0;
+    int sampleRate = 0;
+    bool fromHeader = false;
+};
+Result<FrameCount> exactFrameCount(const QString& path);
 
 class SourceReader {
 public:
@@ -56,6 +69,10 @@ public:
     int channels() const { return m_channels; }
     int outputRate() const { return m_outputRate; }
     int loopIndex() const { return m_loopIndex; } // boucle en cours (0 = première)
+    // Début de chaque passe récente, en trames de sortie depuis l'ouverture ou le dernier seek()
+    // (négatif après un seek : la passe a « commencé » avant la position atteinte). Exact au
+    // délai du rééchantillonneur près (0 sans changement de fréquence). Les 16 dernières passes.
+    const std::deque<std::pair<int, std::int64_t>>& passStarts() const { return m_passStarts; }
 
 private:
     struct Impl;
@@ -68,6 +85,8 @@ private:
     int m_outputRate = 0;
     int m_loops = 1;
     int m_loopIndex = 0;
+    std::int64_t m_emitted = 0; // trames rendues par read() depuis l'ouverture ou le dernier seek()
+    std::deque<std::pair<int, std::int64_t>> m_passStarts{{0, 0}};
     std::int64_t m_seekTarget = 0; // trames de la source antérieures à cette position écartées (positionnement)
     bool m_finished = false;
     std::optional<Error> m_error;

@@ -106,7 +106,11 @@ struct Source {
     std::vector<float> decodeBuffer; // thread de décodage
     std::atomic<PlaybackState> state{PlaybackState::Unloaded};
     std::atomic<std::int64_t> delivered{0}; // trames écrites dans l'anneau
-    std::atomic<int> loopIndex{0};          // copie publiée par le décodage (le lecteur n'est lu que par lui)
+    // Débuts des passes récentes (copie de SourceReader::passStarts, publiée par le décodage) :
+    // l'instantané en déduit la passe réellement jouée et la position dans celle-ci.
+    mutable std::mutex passMutex;
+    std::vector<std::pair<int, std::int64_t>> passStarts{{0, 0}};
+    int publishedLoop = 0; // thread de décodage seulement
     std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
     std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
     std::atomic<bool> retired{false};       // l'instance (le handle) a été détruite
@@ -168,11 +172,18 @@ struct AudioEngine::Impl {
         snap.duration = s.duration;
         snap.levelDb = s.spec.levelDb;
         if (s.ring && s.sourceChannels > 0) {
+            // Trames réellement passées au mixeur depuis le démarrage (ou le positionnement), puis
+            // passe qui les contient : position dans la passe, à partir du début de la zone.
             const auto inRing = static_cast<std::int64_t>(s.ring->readable()) / s.sourceChannels;
             const std::int64_t played = std::max<std::int64_t>(s.delivered.load() - inRing, 0);
-            snap.position = MediaTime(played * 1000000 / config.sampleRate);
+            std::lock_guard lock(s.passMutex);
+            auto pass = s.passStarts.front();
+            for (const auto& p : s.passStarts)
+                if (p.second <= played)
+                    pass = p;
+            snap.loopIndex = pass.first;
+            snap.position = MediaTime(std::max<std::int64_t>(played - pass.second, 0) * 1000000 / config.sampleRate);
         }
-        snap.loopIndex = s.loopIndex.load();
         {
             std::lock_guard lock(s.errorMutex);
             snap.error = s.error;
@@ -353,6 +364,12 @@ struct AudioEngine::Impl {
         }
     }
 
+    static void publishPasses(Source& s)
+    {
+        std::lock_guard lock(s.passMutex);
+        s.passStarts.assign(s.reader->passStarts().begin(), s.reader->passStarts().end());
+    }
+
     // Remplit l'anneau d'une source ; vrai si quelque chose a été décodé.
     bool fill(Source& s)
     {
@@ -368,7 +385,10 @@ struct AudioEngine::Impl {
         if (n)
             s.ring->write(s.decodeBuffer.data(), n * ch);
         s.delivered += static_cast<std::int64_t>(n);
-        s.loopIndex = s.reader->loopIndex();
+        if (s.reader->loopIndex() != s.publishedLoop) {
+            s.publishedLoop = s.reader->loopIndex();
+            publishPasses(s);
+        }
         if (s.reader->finished()) {
             if (s.reader->error())
                 s.fail(*s.reader->error());
@@ -537,6 +557,8 @@ public:
             return r;
         m_s->ring->reset(); // la voix est prête mais ne lit pas encore l'anneau
         m_s->delivered = 0;
+        m_s->publishedLoop = m_s->reader->loopIndex();
+        AudioEngine::Impl::publishPasses(*m_s);
         m_s->endOfStream = false;
         m_s->decoding = true;
         return {};

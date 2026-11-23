@@ -142,6 +142,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 - **Instants** : le rappel temps réel publie le couple (trame, instant de l'horloge du moteur de cues), qui sert à convertir `start(at)` en trame. | core, media_api, audio_rt, ffmpeg, libpipewire, Qt DBus (rtkit) |
 | `cueba_engine` (phase 3, étape 5) | Pause / reprise génériques : les tâches d'une cue gardent leur échéance et leur fonction ; une pause les retire du planificateur et les reprogramme avec leur temps restant, y compris Auto-Continue. `RunContext::fail`, `ICueRun::pause/resume`, `ICueExecutor::prepare/panic`. `AudioExecutor` ne dépend que de `IAudioEngine`. `EngineHost` peut recevoir l'horloge partagée avec l'audio et ne publie vers l'interface que ce qui change | model, scheduler, media_api |
 | `cueba_platform` (phase 3, étape 6a) | Services du système d'exploitation : `ISleepInhibitor`, verrou « sleep:idle » en mode « block » auprès de systemd-logind (D-Bus système, appel asynchrone), pris en Mode Spectacle et relâché au retour en Édition ; un refus est signalé sans bloquer le mode | core (Qt DBus en privé) |
+| `cueba_media_library` (phase 3, étape 6a) | Bibliothèque multimédia : `MediaProbeService` (implémente `IMediaProbe` de `media_api`), sondage dans un seul fil de priorité basse (nice 10), cache par chemin, taille et date de modification ; durée exacte (`audio::exactFrameCount` : en-tête pour WAV / AIFF / FLAC, décompte complet sinon). L'écouteur est appelé dans le fil de sondage : l'interface renvoie le résultat vers son thread. La lecture ne dépend jamais du sondage | media_api, audio (en privé) |
 | `cueba-libre` (racine de composition) | Crée l'horloge partagée, `PipeWireBackend`, `AudioEngine`, puis `MainWindow` avec ces services. Sans PipeWire : démarrage normal, les cues Audio échouent avec un message (K22) | tout |
 | `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
 | `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
@@ -380,9 +381,10 @@ using InstanceId = std::uint64_t;            // unique pour la durée de la sess
 
 struct PlaybackSnapshot {                    // copie de lecture, publiée à fréquence bornée (~30 Hz)
     InstanceId id; CueId cue; PlaybackState state;
-    MediaTime position;                      // position réelle, issue de l'horloge du moteur
+    MediaTime position;                      // position réellement jouée dans la passe en cours (début de zone = 0)
     std::optional<MediaTime> duration;       // vide tant que le média n'a pas été réellement sondé
-    double levelDb; int loopIndex; std::optional<Error> error;
+    double levelDb; int loopIndex;           // passe réellement jouée (0 = première)
+    std::optional<Error> error;
 };
 
 class IPlaybackInstance {

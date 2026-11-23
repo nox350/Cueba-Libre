@@ -1,10 +1,12 @@
 #pragma once
 
+#include "ControlPanel.h"
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
 #include "media_api/IAudioEngine.h"
+#include "media_api/IMediaProbe.h"
 #include "platform/SleepInhibitor.h"
 #include "settings/Preferences.h"
 #include "PreferencesDialog.h"
@@ -14,7 +16,10 @@
 
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 class QAction;
 class QComboBox;
@@ -22,6 +27,7 @@ class QLineEdit;
 class QMenu;
 class QLabel;
 class QKeyEvent;
+class QTimer;
 class QTreeView;
 
 class QMimeData;
@@ -47,6 +53,10 @@ public:
         std::shared_ptr<IAudioEngine> audio;
         std::shared_ptr<const IClock> clock;
         std::shared_ptr<ISleepInhibitor> sleep; // nul : la mise en veille n'est pas bloquée (tests)
+        // Instantanés de lecture, lus environ 30 fois par seconde (lecture seule : aucune commande
+        // ne passe par là). Nul : pas de progression affichée.
+        std::shared_ptr<IPlaybackRegistry> playback;
+        std::shared_ptr<IMediaProbe> probe; // sondage des fichiers (durée réelle) ; nul : durées inconnues
     };
     explicit MainWindow(QWidget* parent = nullptr, const QString& preferencesPath = {});
     MainWindow(QWidget* parent, const QString& preferencesPath, Services services);
@@ -230,6 +240,23 @@ private:
     QLabel* m_sleepIndicator = nullptr;
     std::shared_ptr<ISleepInhibitor> m_sleep;
     void updateSleepInhibition(bool show);
+
+    // Progression, durées réelles et cible du transport (étape 6a).
+public:
+    CueId transportTarget() const { return m_target; }
+    void setTransportTarget(CueId cue); // choix explicite de l'opérateur
+    void refreshPlayback();             // relevé des instantanés (appelé par le minuteur, et par les tests)
+
+private:
+    void requestProbes();
+    std::shared_ptr<IPlaybackRegistry> m_playback;
+    std::shared_ptr<IMediaProbe> m_probe;
+    QTimer* m_playbackTimer = nullptr;
+    CueId m_target;
+    std::unordered_map<CueId, PlaybackSnapshot> m_playing;
+    std::vector<std::pair<QString, QString>> m_targetChoices;
+    std::optional<ControlPanel::TargetView> m_lastTargetView;
+    std::unordered_set<QString> m_requestedFiles;
 
     // Conservés pendant la reconstruction de la liste.
     CueId m_keepCurrent;

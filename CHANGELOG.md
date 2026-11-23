@@ -23,6 +23,14 @@
   - la perte d'une sortie est notée sous `cueba.audio` (elle l'était sous « default »), avec le nom lisible et l'identifiant ;
   - le retour d'une sortie est désormais noté (« revenue : rouverte »), ou son échec avec la cause.
 - Mode Spectacle : la mise en veille du système est bloquée auprès de systemd-logind (verrou « sleep:idle », mode « block », module `cueba_platform`). Le verrou est relâché au retour en Édition. L'indicateur « Veille bloquée » apparaît dans la barre d'état, et un refus du système est signalé dans la barre d'état et dans « Dernière erreur », sans empêcher le Mode Spectacle. Le verrou a été vérifié avec le vrai logind (`tst_platform`, `CUEBA_TEST_LOGIND=1`). **Non vérifié** : que la mise en veille automatique de Cinnamon respecte ce verrou (procédure manuelle).
+- Durée réelle et progression :
+  - nouveau module `cueba_media_library` (`MediaProbeService`, interface `IMediaProbe`) : sondage en arrière-plan dans un seul fil de priorité basse, avec un cache par chemin, taille et date de modification ;
+  - durée exacte lue dans l'en-tête pour WAV, AIFF et FLAC (`exactFrameCount`, toujours égale au décompte complet dans les tests), décompte complet pour MP3, AAC, Opus et Vorbis ;
+  - nouvelle colonne **Durée** : « sondage… », « 01:23.4 », « 3 × 01:23.4 », « ∞ (passe de 01:23.4) », « fichier introuvable », « illisible », « inconnue » ;
+  - colonne État d'une cue Audio en cours : temps écoulé et restant (mm:ss.t), passage (« passage 2/3 », « passage 5/∞ ») et barre de progression ;
+  - panneau des commandes : cible du transport (numéro et nom en grand, temps, barre de progression, choix parmi les cues en cours). La ligne de la cible est mise en évidence dans la liste ;
+  - relevé environ 30 fois par seconde des instantanés du moteur audio (`IPlaybackRegistry::active`), jamais par le thread temps réel ;
+  - moteur audio : la position est donnée **dans la passe réellement jouée**, et le numéro de passage est celui qui est joué. Avant, la position était un cumul, et le passage était celui du décodeur, qui a de l'avance.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

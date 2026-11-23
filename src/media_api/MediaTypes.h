@@ -48,7 +48,9 @@ struct PlaybackSnapshot {
     InstanceId id = 0;
     CueId cue;
     PlaybackState state = PlaybackState::Unloaded;
-    MediaTime position{0};             // position réellement jouée, selon l'horloge du moteur média
+    // Position réellement jouée dans la passe en cours, à partir du début de la zone lue (étape
+    // 6a) ; loopIndex : passe réellement jouée (0 = première), pas celle du décodeur, en avance.
+    MediaTime position{0};
     std::optional<MediaTime> duration; // vide tant que le média n'a pas été réellement sondé
     double levelDb = 0.0;
     int loopIndex = 0;

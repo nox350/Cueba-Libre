@@ -125,6 +125,34 @@ Result<std::int64_t> countFrames(const QString& path)
     return total;
 }
 
+Result<FrameCount> exactFrameCount(const QString& path)
+{
+    std::int64_t header = 0;
+    int rate = 0;
+    {
+        Opened o;
+        if (auto r = openMedia(path, o); !r.ok())
+            return r.error();
+        const AVStream* s = o.format->streams[o.stream];
+        rate = o.codec->sample_rate;
+        const QByteArray demuxer(o.format->iformat->name);
+        const AVCodecID id = o.codec->codec_id;
+        const bool pcm = id >= AV_CODEC_ID_FIRST_AUDIO && id < AV_CODEC_ID_ADPCM_IMA_QT; // famille PCM de FFmpeg
+        const bool exactContainer = (pcm && (demuxer == "wav" || demuxer == "aiff" || demuxer == "w64"))
+                                    || (id == AV_CODEC_ID_FLAC && demuxer == "flac");
+        // Le compte est en échantillons seulement si la base de temps du flux est 1 / fréquence.
+        if (exactContainer && s->duration != AV_NOPTS_VALUE && s->duration > 0 && s->time_base.num == 1
+            && s->time_base.den == rate && s->start_time <= 0)
+            header = s->duration;
+    }
+    if (header > 0)
+        return FrameCount{header, rate, true};
+    auto counted = countFrames(path);
+    if (!counted.ok())
+        return counted.error();
+    return FrameCount{counted.value(), rate, false};
+}
+
 // ---------------------------------------------------------------------------------------------
 
 struct SourceReader::Impl {
@@ -204,6 +232,8 @@ Result<void> SourceReader::seek(MediaTime position)
     m_pendingPos = 0;
     m_finished = false;
     m_seekTarget = target;
+    m_emitted = 0;
+    m_passStarts = {{m_loopIndex, -av_rescale(position.count(), m_outputRate, 1000000)}};
     return {};
 }
 
@@ -218,6 +248,7 @@ std::size_t SourceReader::read(float* destination, std::size_t frames)
             std::copy_n(m_pending.data() + m_pendingPos, n * ch, destination + written * ch);
             m_pendingPos += n * ch;
             written += n;
+            m_emitted += static_cast<std::int64_t>(n);
             continue;
         }
         m_pending.clear();
@@ -307,6 +338,11 @@ void SourceReader::endOfRegion()
         // Boucle : retour au début de la zone ; le rééchantillonneur n'est pas vidé, la suite
         // est donc continue à travers la jonction.
         ++m_loopIndex;
+        // La nouvelle passe commence après tout ce qui a été rendu ou converti jusqu'ici.
+        m_passStarts.emplace_back(m_loopIndex, m_emitted + static_cast<std::int64_t>((m_pending.size() - m_pendingPos) /
+                                                                                     static_cast<std::size_t>(m_channels)));
+        if (m_passStarts.size() > 16)
+            m_passStarts.pop_front();
         m_seekTarget = 0; // seul le début de zone compte désormais
         const AVStream* s = d->media.format->streams[d->media.stream];
         const std::int64_t ts = av_rescale_q(d->in, AVRational{1, d->sourceRate}, s->time_base);

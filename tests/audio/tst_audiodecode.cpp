@@ -93,6 +93,13 @@ private slots:
         const auto exact = countFrames(spec.path);
         QVERIFY(exact.ok());
         QVERIFY2(std::abs(exact.value() - 48000) <= 1, qPrintable(QStringLiteral("%1 trames").arg(exact.value())));
+        // Durée exacte (étape 6a) : lue dans l'en-tête pour WAV, AIFF et FLAC, toujours égale au
+        // décompte complet ; décompte complet pour les formats avec perte.
+        const auto counted = exactFrameCount(spec.path);
+        QVERIFY(counted.ok());
+        QCOMPARE(counted.value().frames, exact.value());
+        QCOMPARE(counted.value().sampleRate, 48000);
+        QCOMPARE(counted.value().fromHeader, lossless);
 
         SourceReader r;
         QVERIFY(r.open(spec.path, 48000).ok());
@@ -217,6 +224,49 @@ private slots:
         const auto many = readAll(inf, 200000);
         QCOMPARE(long(many.size()), 200000L);
         QVERIFY(!inf.finished());
+    }
+
+    void exactFrameCountOfMp3IsDecoded()
+    {
+        const QString mp3 = dataFile("sine1k_44k1_stereo_0s5.mp3");
+        const auto counted = exactFrameCount(mp3);
+        QVERIFY(counted.ok());
+        QVERIFY(!counted.value().fromHeader); // l'en-tête d'un MP3 n'est qu'une estimation
+        QCOMPARE(counted.value().frames, countFrames(mp3).value());
+        QCOMPARE(counted.value().sampleRate, 44100);
+        QVERIFY(!exactFrameCount(file("absent.wav")).ok());
+    }
+
+    void passStartsAreExact()
+    {
+        // Début de chaque passe en trames de sortie : exact sans rééchantillonnage, à quelques
+        // trames près avec (44,1 → 48 kHz) ; après un positionnement, négatif de la position.
+        ToneSpec spec{file("passes.wav"), "wav", "pcm_s16le", 48000, 2, 4800, {440.0, 660.0}, 0.3};
+        QVERIFY(writeTones(spec).isEmpty());
+        SourceReader r;
+        QVERIFY(r.open(spec.path, 48000).ok());
+        r.setRegion(MediaTime(0), std::nullopt, 0);
+        (void)readAll(r, 20000);
+        const auto& starts = r.passStarts();
+        QVERIFY(starts.size() >= 4);
+        for (const auto& [pass, start] : starts)
+            QCOMPARE(start, std::int64_t(pass) * 4800);
+        QVERIFY(r.seek(MediaTime(25000)).ok()); // 1 200 trames dans la passe en cours
+        QCOMPARE(r.passStarts().size(), size_t(1));
+        QCOMPARE(r.passStarts().front().first, r.loopIndex());
+        QCOMPARE(r.passStarts().front().second, std::int64_t(-1200));
+
+        SourceReader mp3; // 0,5 s à 44,1 kHz
+        QVERIFY(mp3.open(dataFile("sine1k_44k1_stereo_0s5.mp3"), 48000).ok());
+        mp3.setRegion(MediaTime(0), std::nullopt, 0);
+        const auto frames = countFrames(dataFile("sine1k_44k1_stereo_0s5.mp3"));
+        QVERIFY(frames.ok());
+        (void)readAll(mp3, 100000);
+        const double length = double(frames.value()) * 48000.0 / 44100.0;
+        for (const auto& [pass, start] : mp3.passStarts()) {
+            const double error = std::abs(double(start) - pass * length);
+            QVERIFY2(error <= 64, qPrintable(QStringLiteral("passe %1 : écart %2 trames").arg(pass).arg(error)));
+        }
     }
 
     void infiniteLoopOverWholeFile()

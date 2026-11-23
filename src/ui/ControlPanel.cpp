@@ -3,8 +3,11 @@
 #include "Theme.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QProgressBar>
+#include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -61,12 +64,75 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     info->addWidget(m_running, 1);
     info->addWidget(m_error, 3);
 
+    // Cible du transport : ce que les commandes de transport (étape 6b) viseront. Elle n'est
+    // jamais remplacée en silence : choix explicite, ou GO quand aucune cible ne joue.
+    m_targetTitle = new QLabel(this);
+    m_targetTitle->setObjectName(QStringLiteral("transportTargetLabel"));
+    m_targetTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold;"));
+    m_targetTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_targetTimes = new QLabel(this);
+    m_targetTimes->setObjectName(QStringLiteral("transportTimesLabel"));
+    m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;"));
+    m_targetBar = new QProgressBar(this);
+    m_targetBar->setObjectName(QStringLiteral("transportProgress"));
+    m_targetBar->setRange(0, 1000);
+    m_targetBar->setTextVisible(false);
+    m_targetBar->setFixedHeight(10);
+    m_targetChoice = new QComboBox(this);
+    m_targetChoice->setObjectName(QStringLiteral("transportTargetChoice"));
+    m_targetChoice->setToolTip(QStringLiteral("Cible du transport parmi les cues en cours"));
+    m_targetChoice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    connect(m_targetChoice, &QComboBox::activated, this, [this](int i) {
+        if (const QString id = m_targetChoice->itemData(i).toString(); !id.isEmpty())
+            emit targetChosen(id);
+    });
+    auto* targetRow = new QHBoxLayout;
+    targetRow->addWidget(new QLabel(QStringLiteral("Cible :"), this));
+    targetRow->addWidget(m_targetTitle, 3);
+    targetRow->addWidget(m_targetTimes, 3);
+    targetRow->addWidget(m_targetChoice, 1);
+
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(buttons);
     layout->addLayout(info);
+    layout->addLayout(targetRow);
+    layout->addWidget(m_targetBar);
     setNextCue({});
     setRunningCount(0);
     setLastError({});
+    setTarget(std::nullopt);
+    setTargetChoices({}, {});
+}
+
+void ControlPanel::setTarget(const std::optional<TargetView>& view)
+{
+    if (!view) {
+        m_targetTitle->setText(QStringLiteral("aucune"));
+        m_targetTimes->clear();
+        m_targetBar->setValue(0);
+        m_targetBar->setEnabled(false);
+        return;
+    }
+    m_targetTitle->setText(view->ended ? QStringLiteral("%1 (terminée)").arg(view->title) : view->title);
+    m_targetTitle->setToolTip(view->title);
+    m_targetTimes->setText(view->paused ? QStringLiteral("En pause · %1").arg(view->times) : view->times);
+    m_targetBar->setEnabled(!view->ended);
+    m_targetBar->setValue(view->fraction < 0 ? 0 : int(view->fraction * 1000));
+    m_targetBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: #%1; }")
+                                   .arg(view->paused ? theme::kWaiting : theme::kRunning, 6, 16, QLatin1Char('0')));
+}
+
+void ControlPanel::setTargetChoices(const std::vector<std::pair<QString, QString>>& choices, const QString& current)
+{
+    const QSignalBlocker block(m_targetChoice);
+    m_targetChoice->clear();
+    if (choices.empty())
+        m_targetChoice->addItem(QStringLiteral("(aucune cue en cours)"));
+    for (const auto& [id, label] : choices)
+        m_targetChoice->addItem(label, id);
+    const int i = m_targetChoice->findData(current);
+    m_targetChoice->setCurrentIndex(i < 0 ? 0 : i);
+    m_targetChoice->setEnabled(!choices.empty());
 }
 
 void ControlPanel::setNextCue(const QString& text)

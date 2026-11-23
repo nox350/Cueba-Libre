@@ -3,6 +3,7 @@
 #include "Inspector.h"
 #include "MainWindow.h"
 #include "TimeText.h"
+#include "media_library/MediaProbeService.h"
 #include "project/ProjectFormat.h"
 #include "support/FakeAudioEngine.h"
 #include "support/LargeProject.h"
@@ -23,6 +24,8 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QSpinBox>
+#include <QProgressBar>
+#include <QDataStream>
 #include <QToolButton>
 #include <QPointer>
 #include <QStandardPaths>
@@ -73,6 +76,21 @@ void acceptNextQuestion()
         if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
             box->button(QMessageBox::Yes)->click();
     });
+}
+
+// Services injectés : moteur audio de test (qui sert aussi de registre des lectures).
+MainWindow::Services audioServices(const std::shared_ptr<test::FakeAudio>& audio)
+{
+    MainWindow::Services s;
+    s.audio = audio;
+    s.playback = audio;
+    return s;
+}
+MainWindow::Services sleepServices(std::shared_ptr<ISleepInhibitor> sleep)
+{
+    MainWindow::Services s;
+    s.sleep = std::move(sleep);
+    return s;
 }
 
 std::vector<CueId> rootCues(MainWindow& w) { return w.dispatcher().project().cueLists().front().children; }
@@ -753,7 +771,7 @@ private slots:
         // Phase 3, étape 5 : chemin minimal. Nouvelle cue Audio, fichier choisi dans l'inspecteur
         // (annulable), GO, pause / reprise, fin de lecture. Moteur audio de test injecté.
         auto audio = std::make_shared<test::FakeAudio>();
-        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
+        MainWindow w(nullptr, {}, audioServices(audio));
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Aucune sortie audio choisie")));
         action(w, "actionNew_audio")->trigger();
         const CueId cue = w.currentCue();
@@ -813,7 +831,7 @@ private slots:
         // P3-1 : « Lectures » réglé à ∞ au clavier, puis clic sur le bouton GO (qui ne prend pas
         // le focus) : la saisie en cours est validée avant le GO, la cue joue en boucle infinie.
         auto audio = std::make_shared<test::FakeAudio>();
-        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
+        MainWindow w(nullptr, {}, audioServices(audio));
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         action(w, "actionNew_audio")->trigger();
@@ -845,7 +863,7 @@ private slots:
         // Chaque cas tape une valeur dans « Lectures » sans quitter le champ, puis prend un chemin.
         auto audio = std::make_shared<test::FakeAudio>();
         QTemporaryDir dir;
-        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), MainWindow::Services{audio, nullptr, nullptr});
+        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), audioServices(audio));
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.activateWindow();
@@ -1010,7 +1028,7 @@ private slots:
             }
         };
         auto sleep = std::make_shared<FakeSleep>();
-        MainWindow w(nullptr, {}, MainWindow::Services{nullptr, nullptr, sleep});
+        MainWindow w(nullptr, {}, sleepServices(sleep));
         auto* indicator = w.findChild<QLabel*>(QStringLiteral("sleepInhibitedIndicator"));
         QVERIFY(indicator && indicator->isHidden());
         QVERIFY(!sleep->pending);
@@ -1039,6 +1057,171 @@ private slots:
         QVERIFY(sleep->pending);
         QVERIFY(w.leaveShowMode().ok());
         QVERIFY(!sleep->pending);
+    }
+
+    void durationProgressAndTransportTarget()
+    {
+        // Étape 6a : colonne Durée (sondage réel en arrière-plan), temps et progression dans la
+        // liste et le panneau, règles de la cible du transport.
+        QTemporaryDir dir;
+        const QString wav = dir.filePath(QStringLiteral("ton.wav"));
+        {
+            // WAV 16 bits mono 48 kHz de 1,5 s, écrit à la main (pas d'encodeur dans ce test).
+            const qint32 frames = 72000;
+            QByteArray data(frames * 2, '\0');
+            QFile f(wav);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QDataStream out(&f);
+            out.setByteOrder(QDataStream::LittleEndian);
+            out.writeRawData("RIFF", 4);
+            out << qint32(36 + data.size());
+            out.writeRawData("WAVEfmt ", 8);
+            out << qint32(16) << qint16(1) << qint16(1) << qint32(48000) << qint32(96000) << qint16(2) << qint16(16);
+            out.writeRawData("data", 4);
+            out << qint32(data.size());
+            out.writeRawData(data.constData(), data.size());
+        }
+        auto audio = std::make_shared<test::FakeAudio>();
+        auto services = audioServices(audio);
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        const auto addAudio = [&](const QString& file, int loops) -> CueId {
+            action(w, "actionNew_audio")->trigger();
+            const CueId id = w.currentCue();
+            if (!w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), id, file).value()).ok()
+                || !w.dispatcher()
+                        .execute(edit::audio(w.dispatcher().project(), id, QStringLiteral("l"),
+                                             [loops](AudioParams& p) { p.loop.count = loops; })
+                                     .value())
+                        .ok())
+                qFatal("cue Audio");
+            return id;
+        };
+        const CueId a = addAudio(wav, 3);
+        const CueId b = addAudio(wav, 0);
+        const CueId c = addAudio(dir.filePath(QStringLiteral("absent.wav")), 1);
+        const CueId d = addAudio(wav, 1);
+        const auto length = [&](CueId id) { return w.cueModel()->indexOf(id, CueTreeModel::Length).data().toString(); };
+        QTRY_COMPARE(length(a), QStringLiteral("3 × 00:01.5"));
+        QTRY_COMPARE(length(b), QStringLiteral("∞ (passe de 00:01.5)"));
+        QTRY_COMPARE(length(c), QStringLiteral("fichier introuvable"));
+        QVERIFY(w.cueModel()->indexOf(a, CueTreeModel::Length).data(Qt::ToolTipRole).toString().contains(
+            QStringLiteral("durée lue dans l'en-tête")));
+        QCOMPARE(w.cueModel()->headerData(CueTreeModel::Length, Qt::Horizontal).toString(), QStringLiteral("Durée"));
+
+        auto* title = w.findChild<QLabel*>(QStringLiteral("transportTargetLabel"));
+        auto* times = w.findChild<QLabel*>(QStringLiteral("transportTimesLabel"));
+        auto* bar = w.findChild<QProgressBar*>(QStringLiteral("transportProgress"));
+        auto* choice = w.findChild<QComboBox*>(QStringLiteral("transportTargetChoice"));
+        QVERIFY(title && times && bar && choice);
+        QCOMPARE(title->text(), QStringLiteral("aucune"));
+
+        // GO sur A : aucune cible ne jouait, A devient la cible.
+        w.selectCue(a);
+        w.engine().sync();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), a);
+        const auto playedOf = [&](CueId id) -> test::Played& {
+            for (auto& p : audio->played)
+                if (p->spec.cue == id && p->starts > 0)
+                    return *p;
+            qFatal("pas de lecture");
+        };
+        playedOf(a).positionUs = 500000; // 2e passage, 0,5 s
+        playedOf(a).loopIndex = 1;
+        w.refreshPlayback();
+        const auto state = [&](CueId id, int role) { return w.cueModel()->indexOf(id, CueTreeModel::State).data(role); };
+        QCOMPARE(state(a, CueTreeModel::TimesRole).toString(), QStringLiteral("00:02.0 / −00:02.5 · passage 2/3"));
+        QCOMPARE(state(a, CueTreeModel::ProgressRole).toDouble(), 2.0 / 4.5);
+        QVERIFY(state(a, CueTreeModel::TargetRole).toBool());
+        QVERIFY(title->text().contains(cueLabel(*w.dispatcher().project().findCue(a))));
+        QCOMPARE(times->text(), QStringLiteral("00:02.0 / −00:02.5 · passage 2/3"));
+        QCOMPARE(bar->value(), 444);
+
+        // B démarre pendant que A joue : la cible ne change pas d'elle-même.
+        w.engine().start(b);
+        w.engine().sync();
+        QTRY_VERIFY(w.engine().state(b) == CueRunState::Running);
+        w.refreshPlayback();
+        QCOMPARE(w.transportTarget(), a);
+        QCOMPARE(choice->count(), 2);
+        // Choix explicite dans le panneau : B devient la cible.
+        const int bIndex = choice->findData(b.toString());
+        QVERIFY(bIndex >= 0);
+        choice->setCurrentIndex(bIndex);
+        emit choice->activated(bIndex);
+        QCOMPARE(w.transportTarget(), b);
+        QVERIFY(!state(a, CueTreeModel::TargetRole).toBool());
+        playedOf(b).positionUs = 300000;
+        playedOf(b).loopIndex = 4;
+        w.refreshPlayback();
+        QCOMPARE(times->text(), QStringLiteral("00:00.3 / −00:01.2 · passage 5/∞"));
+        // Sélection explicite d'une ligne qui joue : elle devient la cible.
+        w.selectCue(a);
+        QCOMPARE(w.transportTarget(), a);
+        w.selectCue(b);
+        QCOMPARE(w.transportTarget(), b);
+
+        // B se termine : elle reste la cible, affichée « terminée » ; rien ne la remplace en silence.
+        playedOf(b).state = PlaybackState::Ended;
+        QTRY_VERIFY(w.engine().state(b) == CueRunState::Idle);
+        w.refreshPlayback();
+        QCOMPARE(w.transportTarget(), b);
+        QVERIFY(title->text().endsWith(QStringLiteral("(terminée)")));
+        QCOMPARE(choice->count(), 1); // seule A joue encore
+        // Un nouveau GO (D) : la cible ne jouait plus, D la remplace.
+        w.engine().start(d);
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), d);
+
+        // Sans service de sondage (tests, ou bibliothèque absente) : « inconnue », jamais inventée.
+        MainWindow bare(nullptr, {}, audioServices(std::make_shared<test::FakeAudio>()));
+        action(bare, "actionNew_audio")->trigger();
+        const CueId e = bare.currentCue();
+        QVERIFY(bare.dispatcher().execute(edit::audioFile(bare.dispatcher().project(), e, wav).value()).ok());
+        QCOMPARE(bare.cueModel()->indexOf(e, CueTreeModel::Length).data().toString(), QStringLiteral("inconnue"));
+        w.engine().stopAll();
+        w.engine().sync();
+    }
+
+    void goNeverWaitsForProbing()
+    {
+        // GO n'attend jamais le sondage : pendant le décompte d'un MP3 d'une heure (7 200 copies
+        // du MP3 de test), une cue Audio sur ce même fichier démarre aussitôt.
+        QTemporaryDir dir;
+        const QString longMp3 = dir.filePath(QStringLiteral("heure.mp3"));
+        {
+            QFile in(QStringLiteral(CUEBA_TEST_DATA_DIR "/sine1k_44k1_stereo_0s5.mp3"));
+            QVERIFY(in.open(QIODevice::ReadOnly));
+            const QByteArray one = in.readAll();
+            QFile out(longMp3);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            for (int i = 0; i < 7200; ++i)
+                out.write(one);
+        }
+        auto audio = std::make_shared<test::FakeAudio>();
+        auto services = audioServices(audio);
+        auto probe = std::make_shared<media::MediaProbeService>();
+        services.probe = probe;
+        MainWindow w(nullptr, {}, services);
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, longMp3).value()).ok());
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Length).data().toString(), QStringLiteral("sondage…"));
+        QElapsedTimer t;
+        t.start();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
+        const qint64 ms = t.elapsed();
+        QVERIFY2(!probe->cached(longMp3), "le sondage aurait dû être encore en cours");
+        QVERIFY2(ms < 200, qPrintable(QString::number(ms)));
+        qInfo("GO pendant le sondage d'une heure de MP3 : cue en cours après %lld ms", static_cast<long long>(ms));
+        QTRY_VERIFY_WITH_TIMEOUT(w.cueModel()->indexOf(cue, CueTreeModel::Length).data().toString().startsWith(QStringLiteral("1:")),
+                                 60000);
+        w.engine().stopAll();
+        w.engine().sync();
     }
 
     void lastErrorStaysOnOneLine()
@@ -1096,7 +1279,7 @@ private slots:
         hdmi.maxOutputChannels = 2;
         audio->deviceList = {razer, hdmi};
         {
-            MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
+            MainWindow w(nullptr, {}, audioServices(audio));
             QVERIFY(audio->patches.empty());
             std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
             auto* combo = d->findChild<QComboBox*>(QStringLiteral("prefAudioOutput"));
@@ -1117,7 +1300,7 @@ private slots:
             QCOMPARE(w.applyPreferences(other, std::nullopt).error().code, ErrorCode::LockedInShowMode);
             QVERIFY(w.leaveShowMode().ok());
         }
-        MainWindow again(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
+        MainWindow again(nullptr, {}, audioServices(audio));
         QCOMPARE(audio->patches.size(), size_t(2)); // appliqué au démarrage
         QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
     }

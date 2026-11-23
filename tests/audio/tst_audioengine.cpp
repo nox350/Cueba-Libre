@@ -297,6 +297,47 @@ private slots:
         QCOMPARE(long(first) - long(before), 480L + 1);
     }
 
+    void snapshotGivesPositionWithinThePlayedPass()
+    {
+        // Étape 6a (progression) : la position est donnée dans la passe réellement jouée (et non
+        // décodée, qui a de l'avance), à partir du début de la zone ; elle est figée en pause.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_tone); // 0,5 s
+        spec.loop.count = 0;
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        MediaTime last{0};
+        int lastPass = 0;
+        bool sawPass2 = false;
+        QVERIFY(r.renderUntil("carte-a", [&]() -> bool {
+            const auto snap = p->snapshot();
+            if (snap.loopIndex < lastPass || (snap.loopIndex == lastPass && snap.position < last))
+                qFatal("position qui recule");
+            if (snap.loopIndex > lastPass) {
+                // Passage observé au plus un tampon (240 trames = 5 ms) après la jonction.
+                if (snap.position >= MediaTime(5000))
+                    qFatal("jonction de passe mal placée : %lld µs", static_cast<long long>(snap.position.count()));
+                if (snap.loopIndex == 2)
+                    sawPass2 = true;
+            }
+            if (snap.position >= MediaTime(500000))
+                qFatal("position au-delà de la passe");
+            last = snap.position;
+            lastPass = snap.loopIndex;
+            return snap.loopIndex == 2 && snap.position > MediaTime(100000);
+        }));
+        QVERIFY(sawPass2);
+        // Pause : la position ne bouge plus.
+        p->pause();
+        (void)r.renderUntil("carte-a", [] { return false; }, 10);
+        const auto frozen = p->snapshot();
+        (void)r.renderUntil("carte-a", [] { return false; }, 20);
+        QCOMPARE(p->snapshot().position, frozen.position);
+        QCOMPARE(p->snapshot().loopIndex, 2);
+        p->stop(StopMode::Immediate, Duration(0));
+    }
+
     void lostOutputStopsItsCuesAndComesBackEmpty()
     {
         Rig r;
