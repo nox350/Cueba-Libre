@@ -768,8 +768,12 @@ private slots:
         emit file->editingFinished();
         QCOMPARE(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file, QStringLiteral("/media/ambiance.wav"));
         QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Action).data().toString(), QStringLiteral("ambiance.wav"));
+        // Demande B : le nom suit le fichier (une seule étape d'annulation avec le choix).
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Name).data().toString(), QStringLiteral("ambiance"));
+        QCOMPARE(w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"))->text(), QStringLiteral("ambiance"));
         QVERIFY(w.dispatcher().undo().ok());
         QVERIFY(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file.isEmpty());
+        QVERIFY(w.dispatcher().project().findCue(cue)->name.isEmpty());
         QVERIFY(w.dispatcher().redo().ok());
 
         w.selectCue(cue);

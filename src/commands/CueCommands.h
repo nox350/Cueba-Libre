@@ -111,6 +111,11 @@ CommandResult groupMode(const Project& p, CueId id, GroupMode mode);
 CommandResult groupLoop(const Project& p, CueId id, LoopConfig loop);
 // Paramètres d'une cue Audio (une étape d'annulation, intitulée « text ») ; refusé pour un autre type.
 CommandResult audio(const Project& p, CueId id, const QString& text, const std::function<void(AudioParams&)>& modify);
+// Choix du fichier d'une cue Audio, en une étape d'annulation. Le nom suit le fichier (nom du
+// fichier sans sa dernière extension) tant qu'il n'a pas été modifié à la main : nom vide, ou égal
+// au nom tiré de l'ancien fichier. Aucun accès au disque.
+CommandResult audioFile(const Project& p, CueId id, const QString& path);
+QString nameFromMediaFile(const QString& path);
 } // namespace edit
 
 } // namespace cueba

@@ -1,5 +1,7 @@
 #include "commands/CueCommands.h"
 
+#include <QFileInfo>
+
 #include <unordered_set>
 
 namespace cueba {
@@ -303,6 +305,24 @@ CommandResult audio(const Project& p, CueId id, const QString& text, const std::
         if (!params)
             return params.error();
         modify(*params.value());
+        return {};
+    });
+}
+
+QString nameFromMediaFile(const QString& path)
+{
+    return path.isEmpty() ? QString() : QFileInfo(path).completeBaseName();
+}
+
+CommandResult audioFile(const Project& p, CueId id, const QString& path)
+{
+    return cue(p, id, QStringLiteral("Choisir le fichier audio"), [&](Cue& c) -> Result<void> {
+        auto params = paramsOf<AudioParams>(c, QStringLiteral("Audio"));
+        if (!params)
+            return params.error();
+        if (c.name.isEmpty() || c.name == nameFromMediaFile(params.value()->file))
+            c.name = nameFromMediaFile(path);
+        params.value()->file = path;
         return {};
     });
 }

@@ -233,7 +233,7 @@ public:
 private:
     void setFile(const QString& path)
     {
-        m_submit(edit::audio(*m_project, m_cue, QStringLiteral("Choisir le fichier audio"), [path](AudioParams& a) { a.file = path; }));
+        m_submit(edit::audioFile(*m_project, m_cue, path)); // le nom suit, s'il n'a pas été modifié à la main
     }
     QLineEdit* m_file;
     QDoubleSpinBox* m_level;

@@ -69,6 +69,67 @@ class TstCommands : public QObject {
     }
 
 private slots:
+    void audioFileNameFollowsUntilEditedByHand()
+    {
+        // Demande B (étape 6a) : le nom suit le fichier tant qu'il n'a pas été modifié à la main ;
+        // fichier et nom changent en une seule étape d'annulation ; refusé en Spectacle.
+        auto types = createBuiltinCueTypeRegistry();
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
+        const CueId a = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
+        CommandDispatcher d(std::move(b).build());
+        const auto cue = [&] { return d.project().findCue(a); };
+        const auto file = [&] { return cue()->paramsAs<AudioParams>()->file; };
+
+        QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/Wozzie.mp3")), QStringLiteral("Wozzie"));
+        QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/piste.01.flac")), QStringLiteral("piste.01")); // dernière extension seulement
+        QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/sans-extension")), QStringLiteral("sans-extension"));
+        QCOMPARE(edit::nameFromMediaFile(QString()), QString());
+
+        // Premier choix : nom vide → nom du fichier ; une seule étape d'annulation.
+        QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Wozzie.mp3")))).ok());
+        QCOMPARE(cue()->name, QStringLiteral("Wozzie"));
+        QCOMPARE(file(), QStringLiteral("/m/Wozzie.mp3"));
+        QVERIFY(d.undo().ok());
+        QVERIFY(cue()->name.isEmpty());
+        QVERIFY(file().isEmpty());
+        QVERIFY(!d.canUndo());
+        QVERIFY(d.redo().ok());
+        QCOMPARE(cue()->name, QStringLiteral("Wozzie"));
+
+        // Changement de fichier : le nom (resté automatique) suit.
+        QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Pluie.wav")))).ok());
+        QCOMPARE(cue()->name, QStringLiteral("Pluie"));
+        QVERIFY(d.undo().ok());
+        QCOMPARE(cue()->name, QStringLiteral("Wozzie"));
+        QCOMPARE(file(), QStringLiteral("/m/Wozzie.mp3"));
+
+        // Nom modifié à la main : il ne suit plus, même après plusieurs changements de fichier.
+        QVERIFY(d.execute(must(edit::name(d.project(), a, QStringLiteral("Ambiance du hall")))).ok());
+        QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Pluie.wav")))).ok());
+        QCOMPARE(cue()->name, QStringLiteral("Ambiance du hall"));
+        QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Orage.wav")))).ok());
+        QCOMPARE(cue()->name, QStringLiteral("Ambiance du hall"));
+        // Nom effacé à la main : de nouveau automatique au choix suivant.
+        QVERIFY(d.execute(must(edit::name(d.project(), a, QString()))).ok());
+        QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Vent.ogg")))).ok());
+        QCOMPARE(cue()->name, QStringLiteral("Vent"));
+
+        // Mode Spectacle : refusé dans la logique, rien ne change.
+        const Project before = d.project();
+        d.setMode(AppMode::Show);
+        auto r = d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Autre.wav"))));
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().code, ErrorCode::LockedInShowMode);
+        QVERIFY(d.project() == before);
+        // Refus pour un autre type de cue.
+        d.setMode(AppMode::Edit);
+        Fixture f;
+        CommandDispatcher other(f.build());
+        QVERIFY(!edit::audioFile(other.project(), f.m2, QStringLiteral("/m/x.wav")).ok());
+    }
+
     void projectIsReadOnlyFromOutside()
     {
         Fixture f;
