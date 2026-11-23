@@ -5,6 +5,7 @@
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
 #include "media_api/IAudioEngine.h"
+#include "platform/SleepInhibitor.h"
 #include "settings/Preferences.h"
 #include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
@@ -45,6 +46,7 @@ public:
     struct Services {
         std::shared_ptr<IAudioEngine> audio;
         std::shared_ptr<const IClock> clock;
+        std::shared_ptr<ISleepInhibitor> sleep; // nul : la mise en veille n'est pas bloquée (tests)
     };
     explicit MainWindow(QWidget* parent = nullptr, const QString& preferencesPath = {});
     MainWindow(QWidget* parent, const QString& preferencesPath, Services services);
@@ -225,6 +227,9 @@ private:
     QWidget* m_central = nullptr;
     QLabel* m_banner = nullptr;
     QLabel* m_passwordIndicator = nullptr;
+    QLabel* m_sleepIndicator = nullptr;
+    std::shared_ptr<ISleepInhibitor> m_sleep;
+    void updateSleepInhibition(bool show);
 
     // Conservés pendant la reconstruction de la liste.
     CueId m_keepCurrent;

@@ -4,6 +4,7 @@
 #include "audio/PipeWireBackend.h"
 #include "ffmpeg/FfmpegInfo.h"
 #include "log/Log.h"
+#include "platform/SleepInhibitor.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -49,7 +50,8 @@ int main(int argc, char* argv[])
         qCWarning(cueba::lcApp).noquote() << "Audio indisponible :" << backend.error().message;
     }
 
-    cueba::ui::MainWindow window(nullptr, {}, cueba::ui::MainWindow::Services{audio, clock});
+    cueba::ui::MainWindow window(nullptr, {},
+                                 cueba::ui::MainWindow::Services{audio, clock, cueba::createLogindSleepInhibitor()});
     window.show();
     const int status = QApplication::exec();
     qCInfo(cueba::lcApp) << "Arrêt normal, code" << status;

@@ -22,6 +22,7 @@
   - au démarrage d'une cue Audio, les réglages réellement joués sont notés (fichier, lectures, niveau, sortie) ;
   - la perte d'une sortie est notée sous `cueba.audio` (elle l'était sous « default »), avec le nom lisible et l'identifiant ;
   - le retour d'une sortie est désormais noté (« revenue : rouverte »), ou son échec avec la cause.
+- Mode Spectacle : la mise en veille du système est bloquée auprès de systemd-logind (verrou « sleep:idle », mode « block », module `cueba_platform`). Le verrou est relâché au retour en Édition. L'indicateur « Veille bloquée » apparaît dans la barre d'état, et un refus du système est signalé dans la barre d'état et dans « Dernière erreur », sans empêcher le Mode Spectacle. Le verrou a été vérifié avec le vrai logind (`tst_platform`, `CUEBA_TEST_LOGIND=1`). **Non vérifié** : que la mise en veille automatique de Cinnamon respecte ce verrou (procédure manuelle).
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

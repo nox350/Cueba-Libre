@@ -753,7 +753,7 @@ private slots:
         // Phase 3, étape 5 : chemin minimal. Nouvelle cue Audio, fichier choisi dans l'inspecteur
         // (annulable), GO, pause / reprise, fin de lecture. Moteur audio de test injecté.
         auto audio = std::make_shared<test::FakeAudio>();
-        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Aucune sortie audio choisie")));
         action(w, "actionNew_audio")->trigger();
         const CueId cue = w.currentCue();
@@ -813,7 +813,7 @@ private slots:
         // P3-1 : « Lectures » réglé à ∞ au clavier, puis clic sur le bouton GO (qui ne prend pas
         // le focus) : la saisie en cours est validée avant le GO, la cue joue en boucle infinie.
         auto audio = std::make_shared<test::FakeAudio>();
-        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+        MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         action(w, "actionNew_audio")->trigger();
@@ -845,7 +845,7 @@ private slots:
         // Chaque cas tape une valeur dans « Lectures » sans quitter le champ, puis prend un chemin.
         auto audio = std::make_shared<test::FakeAudio>();
         QTemporaryDir dir;
-        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), MainWindow::Services{audio, nullptr});
+        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), MainWindow::Services{audio, nullptr, nullptr});
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.activateWindow();
@@ -981,6 +981,66 @@ private slots:
         QCOMPARE(loopsOf(a), 8);
     }
 
+    void showModeBlocksSystemSleep()
+    {
+        // Décision 7 (étape 6a) : la mise en veille est bloquée en Spectacle, relâchée au retour en
+        // Édition ; un refus du système est signalé sans empêcher le Mode Spectacle.
+        struct FakeSleep : ISleepInhibitor {
+            std::function<void(Result<void>)> pending;
+            QString reason;
+            bool active = false;
+            int releases = 0;
+            void acquire(const QString& why, std::function<void(Result<void>)> done) override
+            {
+                reason = why;
+                pending = std::move(done);
+            }
+            void release() override
+            {
+                ++releases;
+                active = false;
+                pending = nullptr;
+            }
+            bool isActive() const override { return active; }
+            void answer(Result<void> r)
+            {
+                active = r.ok();
+                auto done = std::exchange(pending, nullptr);
+                done(std::move(r));
+            }
+        };
+        auto sleep = std::make_shared<FakeSleep>();
+        MainWindow w(nullptr, {}, MainWindow::Services{nullptr, nullptr, sleep});
+        auto* indicator = w.findChild<QLabel*>(QStringLiteral("sleepInhibitedIndicator"));
+        QVERIFY(indicator && indicator->isHidden());
+        QVERIFY(!sleep->pending);
+
+        w.enterShowMode();
+        QVERIFY(sleep->pending);
+        QCOMPARE(sleep->reason, QStringLiteral("Mode Spectacle"));
+        QVERIFY(indicator->isHidden()); // pas avant l'accord du système
+        sleep->answer({});
+        QVERIFY(!indicator->isHidden());
+        QVERIFY(w.leaveShowMode().ok());
+        QVERIFY(!sleep->active);
+        QVERIFY(indicator->isHidden());
+
+        // Refus : signalé (Dernière erreur), le Mode Spectacle reste actif.
+        w.enterShowMode();
+        sleep->answer(Error{ErrorCode::IoError, QStringLiteral("Permission denied")});
+        QVERIFY(indicator->isHidden());
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+        auto* last = w.findChild<QLabel*>(QStringLiteral("lastErrorLabel"));
+        QVERIFY(last->toolTip().contains(QStringLiteral("La mise en veille du système n'a pas pu être bloquée (Permission denied)")));
+        QVERIFY(w.leaveShowMode().ok());
+
+        // Retour en Édition avant la réponse : la demande est abandonnée.
+        w.enterShowMode();
+        QVERIFY(sleep->pending);
+        QVERIFY(w.leaveShowMode().ok());
+        QVERIFY(!sleep->pending);
+    }
+
     void lastErrorStaysOnOneLine()
     {
         // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
@@ -1036,7 +1096,7 @@ private slots:
         hdmi.maxOutputChannels = 2;
         audio->deviceList = {razer, hdmi};
         {
-            MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr});
+            MainWindow w(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
             QVERIFY(audio->patches.empty());
             std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
             auto* combo = d->findChild<QComboBox*>(QStringLiteral("prefAudioOutput"));
@@ -1057,7 +1117,7 @@ private slots:
             QCOMPARE(w.applyPreferences(other, std::nullopt).error().code, ErrorCode::LockedInShowMode);
             QVERIFY(w.leaveShowMode().ok());
         }
-        MainWindow again(nullptr, {}, MainWindow::Services{audio, nullptr});
+        MainWindow again(nullptr, {}, MainWindow::Services{audio, nullptr, nullptr});
         QCOMPARE(audio->patches.size(), size_t(2)); // appliqué au démarrage
         QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
     }

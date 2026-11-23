@@ -66,6 +66,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
                                                                                  : preferencesPath))
 {
     m_audio = std::move(services.audio);
+    m_sleep = std::move(services.sleep);
     resize(1280, 800);
     m_prefs = m_prefsStore->load();
     if (const auto& problem = m_prefsStore->problem())
@@ -238,6 +239,12 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
                                                    "(Édition › Préférences › Mode Spectacle)."));
     statusBar()->addPermanentWidget(m_passwordIndicator);
     updatePasswordIndicator();
+    // Indicateur : le système a accordé le blocage de la mise en veille (Mode Spectacle).
+    m_sleepIndicator = new QLabel(QStringLiteral("Veille bloquée"), this);
+    m_sleepIndicator->setObjectName(QStringLiteral("sleepInhibitedIndicator"));
+    m_sleepIndicator->setToolTip(QStringLiteral("Pendant le Mode Spectacle, la mise en veille du système est bloquée."));
+    m_sleepIndicator->setVisible(false);
+    statusBar()->addPermanentWidget(m_sleepIndicator);
 
     qApp->installEventFilter(this);
     updateTitle();
@@ -636,10 +643,38 @@ void MainWindow::onModeChanged()
     const int frame = show ? 4 : 0;
     m_central->layout()->setContentsMargins(frame, 0, frame, frame);
     qCInfo(lcUi) << (show ? "Mode Spectacle" : "Mode Édition");
+    updateSleepInhibition(show);
     showStatus(show ? QStringLiteral("Mode Spectacle : le spectacle est verrouillé. GO, STOP et PANIC restent actifs.")
                     : QStringLiteral("Mode Édition."));
     updateTitle();
     updateActions();
+}
+
+void MainWindow::updateSleepInhibition(bool show)
+{
+    if (!m_sleep)
+        return;
+    if (!show) {
+        const bool wasActive = m_sleep->isActive();
+        m_sleep->release(); // relâche aussi une demande encore sans réponse
+        m_sleepIndicator->setVisible(false);
+        if (wasActive)
+            qCInfo(lcUi) << "Mise en veille du système de nouveau permise";
+        return;
+    }
+    m_sleep->acquire(QStringLiteral("Mode Spectacle"), [this](Result<void> r) {
+        if (r.ok()) {
+            m_sleepIndicator->setVisible(true);
+            qCInfo(lcUi) << "Mise en veille du système bloquée pendant le Mode Spectacle";
+            return;
+        }
+        // Refus du système : signalé, jamais bloquant (le Mode Spectacle reste actif).
+        const QString message = QStringLiteral("La mise en veille du système n'a pas pu être bloquée (%1). "
+                                               "Désactivez-la dans les réglages d'alimentation avant le spectacle.")
+                                    .arg(r.error().message);
+        showError(message);                   // barre d'état et journal
+        m_controlPanel->setLastError(message); // reste affiché dans le panneau
+    });
 }
 
 void MainWindow::enterShowMode()
