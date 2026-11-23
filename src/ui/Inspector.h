@@ -61,7 +61,7 @@ public:
     // Cues sélectionnées et cue courante ; à rappeler après chaque modification du projet.
     void showCues(const std::vector<CueId>& selection, CueId current);
     void setReadOnly(bool readOnly);
-    void flush(); // valide la saisie des notes en attente
+    void flush(); // valide toute saisie en attente (champ ayant le focus, notes) pour la cue affichée
     CueId cue() const { return m_cue; }
 
 signals:

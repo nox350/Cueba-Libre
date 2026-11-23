@@ -835,6 +835,148 @@ private slots:
         QCOMPARE(audio->played.back()->starts, 1);
     }
 
+    void pendingEditIsFlushedOnEveryPath()
+    {
+        // Demande A (étape 6a) : un seul point valide la saisie en cours, quel que soit le chemin.
+        // Chaque cas tape une valeur dans « Lectures » sans quitter le champ, puis prend un chemin.
+        auto audio = std::make_shared<test::FakeAudio>();
+        QTemporaryDir dir;
+        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), MainWindow::Services{audio, nullptr});
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        action(w, "actionNew_audio")->trigger();
+        const CueId a = w.currentCue();
+        action(w, "actionNew_audio")->trigger();
+        const CueId b = w.currentCue();
+        for (CueId id : {a, b})
+            QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), id, QStringLiteral("f"),
+                                                       [](AudioParams& p) { p.file = QStringLiteral("/media/x.wav"); })
+                                               .value())
+                        .ok());
+        auto* loops = w.inspector()->findChild<QSpinBox*>(QStringLiteral("inspectorAudioLoops"));
+        auto* name = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"));
+        QVERIFY(loops && name);
+        const auto loopsOf = [&](CueId id) { return w.dispatcher().project().findCue(id)->paramsAs<AudioParams>()->loop.count; };
+        const auto type = [&](CueId on, int value) {
+            w.selectCue(on);
+            loops->setFocus();
+            QTRY_VERIFY(loops->hasFocus());
+            loops->selectAll();
+            QTest::keyClicks(loops, QString::number(value));
+            QCOMPARE(loops->value(), value);
+            QVERIFY(loopsOf(on) != value); // pas encore validée
+        };
+
+        // Toutes les actions de la fenêtre passent par le point unique (menus, sous-menus, boutons).
+        std::function<void(QMenu*)> walk = [&](QMenu* menu) {
+            for (QAction* act : menu->actions()) {
+                if (act->isSeparator())
+                    continue;
+                if (act->menu()) {
+                    walk(act->menu());
+                    continue;
+                }
+                const bool viewOnly = act->objectName().startsWith(QStringLiteral("actionToggle")) &&
+                                      act->objectName().endsWith(QStringLiteral("Dock")); // afficher / masquer un panneau
+                QVERIFY2(viewOnly || act->property(MainWindow::kFlushesProperty).toBool(), qPrintable(act->objectName()));
+            }
+        };
+        for (QAction* top : w.menuBar()->actions())
+            walk(top->menu());
+        for (auto* button : w.findChild<ControlPanel*>()->findChildren<QToolButton*>())
+            if (button->defaultAction())
+                QVERIFY2(button->defaultAction()->property(MainWindow::kFlushesProperty).toBool(), qPrintable(button->objectName()));
+
+        // GO au menu.
+        type(a, 3);
+        action(w, "actionGo")->trigger();
+        QCOMPARE(loopsOf(a), 3);
+        w.engine().sync();
+        w.engine().stopAll();
+        w.engine().sync();
+
+        // GO reconfiguré sur F5 : dans un champ, la touche va au champ (K18) et ne lance rien ; la
+        // saisie n'est pas perdue. Tout arrêter « partout » (Maj+Échap) agit et la valide.
+        Preferences prefs = w.preferences();
+        prefs.shortcuts[QStringLiteral("go")] = QStringLiteral("F5");
+        QVERIFY(w.applyPreferences(prefs, std::nullopt).ok());
+        w.engine().sync();
+        w.engine().start(b); // Tout arrêter n'est actif que si une cue joue
+        w.engine().sync();
+        QTRY_VERIFY(action(w, "actionStopAll")->isEnabled());
+        type(a, 4);
+        QTest::keyClick(loops, Qt::Key_F5);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(a), CueRunState::Idle);
+        QCOMPARE(loops->value(), 4);
+        QTest::keyClick(loops, Qt::Key_Escape, Qt::ShiftModifier);
+        QCOMPARE(loopsOf(a), 4);
+        w.engine().sync();
+        QCOMPARE(w.engine().state(b), CueRunState::Idle);
+        // Hors d'un champ, F5 lance bien GO.
+        w.cueView()->setFocus();
+        w.selectCue(a);
+        w.engine().sync();
+        QTest::keyClick(w.windowHandle(), Qt::Key_F5);
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(a), CueRunState::Running);
+        w.engine().stopAll();
+        w.engine().sync();
+
+        // Cue courante changée par programme : la valeur va à l'ancienne cue, jamais à la nouvelle.
+        type(a, 5);
+        w.selectCue(b);
+        QCOMPARE(loopsOf(a), 5);
+        QCOMPARE(loopsOf(b), 1);
+        // Même chose pour le nom.
+        w.selectCue(a);
+        name->setFocus();
+        QTRY_VERIFY(name->hasFocus());
+        name->selectAll();
+        QTest::keyClicks(name, QStringLiteral("Ambiance"));
+        w.selectCue(b);
+        QCOMPARE(w.dispatcher().project().findCue(a)->name, QStringLiteral("Ambiance"));
+        QVERIFY(w.dispatcher().project().findCue(b)->name != QStringLiteral("Ambiance"));
+
+        // Enregistrer (raccourci de menu) : la valeur est dans le fichier.
+        const QString path = dir.filePath(QStringLiteral("p.cueba"));
+        QVERIFY(w.saveToFile(path).ok());
+        type(a, 6);
+        action(w, "actionSave")->trigger();
+        QCOMPARE(loopsOf(a), 6);
+        QVERIFY(!w.dispatcher().isModified());
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(f.readAll().contains("\"loops\": 6"));
+        }
+
+        // Entrée en Mode Spectacle (aussi appelée hors des menus).
+        type(a, 7);
+        w.enterShowMode();
+        QCOMPARE(loopsOf(a), 7);
+        QVERIFY(w.leaveShowMode().ok());
+
+        // Fermeture : validée avant la question « modifications non enregistrées » (qui apparaît
+        // donc), à laquelle on répond Annuler.
+        QVERIFY(w.saveToFile(path).ok());
+        type(a, 8);
+        bool asked = false;
+        QTimer::singleShot(0, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                asked = true;
+                for (QAbstractButton* button : box->buttons())
+                    if (box->buttonRole(button) == QMessageBox::RejectRole)
+                        button->click();
+            }
+        });
+        QVERIFY(!w.close());
+        QVERIFY(asked);
+        QCOMPARE(loopsOf(a), 8);
+    }
+
     void lastErrorStaysOnOneLine()
     {
         // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
@@ -1225,12 +1367,14 @@ private slots:
         w.cueView()->edit(w.viewIndex(memo, CueTreeModel::Name));
         QPointer<QLineEdit> editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
         QVERIFY(editor);
-        QTest::keyClicks(editor, QStringLiteral("abandon")); // QTest ne simule que l'ASCII
+        QTest::keyClicks(editor, QStringLiteral("valide")); // QTest ne simule que l'ASCII
         w.enterShowMode();
         QVERIFY(banner->isVisible());
         QVERIFY(w.windowTitle().startsWith(QStringLiteral("[SPECTACLE] ")));
         QTRY_VERIFY(editor.isNull() || !editor->isVisible()); // éditeur fermé
-        QCOMPARE(w.dispatcher().project().findCue(memo)->name, QString()); // saisie abandonnée, rien d'appliqué
+        // Étape 6a (demande A) : la saisie en cours est validée avant le verrou (en phase 2,
+        // elle était abandonnée).
+        QCOMPARE(w.dispatcher().project().findCue(memo)->name, QStringLiteral("valide"));
 
         QVERIFY(w.leaveShowMode().ok());
         QVERIFY(!banner->isVisible());

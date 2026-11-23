@@ -119,6 +119,9 @@ private:
     // shortcutId : entrée du catalogue des raccourcis (vide : aucun raccourci configurable).
     QAction* addAction(QMenu* menu, const QString& name, const QString& text, const QString& shortcutId,
                        void (MainWindow::*slot)());
+    // Seul branchement des actions de la fenêtre (menus, boutons, raccourcis, raccourcis
+    // « partout ») : la saisie en cours est validée avant l'action (flushPendingEdit).
+    void onTriggered(QAction* action, std::function<void()> handler);
     void bindShortcut(const QString& id, QAction* action);
     void applyShortcuts(const ShortcutMap& shortcuts);
     void buildMenus();
@@ -152,7 +155,14 @@ private:
     CueListId listAtView(const QModelIndex& index) const;
     bool confirmStopRunningCues(const QString& action);
 
-    void commitPendingEdit();
+public:
+    // Valide toute saisie en cours (champ de l'inspecteur, notes, éditeur de la liste) pour la
+    // cue qu'elle concerne. Appelée avant chaque action, au changement de cue courante, à
+    // l'entrée en Mode Spectacle et à la fermeture.
+    void flushPendingEdit();
+    static constexpr const char* kFlushesProperty = "cuebaFlushesPendingEdit";
+
+private:
     void actNew();
     void actOpen();
     bool actSave();

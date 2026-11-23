@@ -39,7 +39,7 @@ void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
     m_copy = editMenu->addAction(QStringLiteral("&Copier"));
     m_copy->setObjectName(QStringLiteral("actionCopy"));
     bindShortcut(QStringLiteral("copy"), m_copy);
-    connect(m_copy, &QAction::triggered, this, &MainWindow::copySelection);
+    onTriggered(m_copy, [this] { copySelection(); });
     m_paste = addAction(editMenu, QStringLiteral("actionPaste"), QStringLiteral("C&oller"), QStringLiteral("paste"),
                         &MainWindow::actPaste);
     m_duplicate = addAction(editMenu, QStringLiteral("actionDuplicate"), QStringLiteral("Du&pliquer"),
@@ -48,7 +48,7 @@ void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
     m_find = editMenu->addAction(QStringLiteral("&Rechercher"));
     m_find->setObjectName(QStringLiteral("actionFind"));
     bindShortcut(QStringLiteral("find"), m_find);
-    connect(m_find, &QAction::triggered, this, [this] {
+    onTriggered(m_find, [this] {
         m_search->setFocus();
         m_search->selectAll();
     });
@@ -65,7 +65,7 @@ void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
     for (CueColor color : kAllCueColors) {
         QAction* a = m_colorMenu->addAction(colorChip(color), cueColorName(color));
         a->setObjectName(QStringLiteral("actionColor_%1").arg(toString(color)));
-        connect(a, &QAction::triggered, this, [this, color] {
+        onTriggered(a, [this, color] {
             if (auto r = setSelectionColor(color); !r.ok())
                 showError(r.error().message);
         });
@@ -74,13 +74,13 @@ void MainWindow::buildListActions(QMenu* editMenu, QMenu* cueMenu)
 
     m_expandAll = new QAction(QStringLiteral("Développer tous les groupes"), this);
     m_expandAll->setObjectName(QStringLiteral("actionExpandAll"));
-    connect(m_expandAll, &QAction::triggered, this, [this] {
+    onTriggered(m_expandAll, [this] {
         m_collapsed.clear();
         m_view->expandAll();
     });
     m_collapseAll = new QAction(QStringLiteral("Réduire tous les groupes"), this);
     m_collapseAll->setObjectName(QStringLiteral("actionCollapseAll"));
-    connect(m_collapseAll, &QAction::triggered, this, [this] {
+    onTriggered(m_collapseAll, [this] {
         m_dispatcher->project().forEachCue([this](const Cue& c, int) {
             if (!c.children().empty())
                 m_collapsed.insert(c.id());

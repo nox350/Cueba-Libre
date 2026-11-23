@@ -221,6 +221,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     // suivante est masquée par le filtre, la sélection est vidée : la tête de lecture reste
     // celle du moteur (affichée dans « Prochaine »).
     connect(m_engine, &EngineHost::playheadAdvanced, this, [this](CueId playhead) {
+        flushPendingEdit(); // avant que l'inspecteur ne change de cue (voir selectCue)
         m_followingPlayhead = true;
         if (playhead.isNull() || !viewIndex(playhead).isValid())
             m_view->selectionModel()->clear();
@@ -280,10 +281,33 @@ QAction* MainWindow::addAction(QMenu* menu, const QString& name, const QString& 
 {
     QAction* action = menu->addAction(text);
     action->setObjectName(name);
-    connect(action, &QAction::triggered, this, slot);
+    onTriggered(action, [this, slot] { (this->*slot)(); });
     if (!shortcutId.isEmpty())
         bindShortcut(shortcutId, action);
     return action;
+}
+
+void MainWindow::onTriggered(QAction* action, std::function<void()> handler)
+{
+    action->setProperty(kFlushesProperty, true);
+    connect(action, &QAction::triggered, this, [this, handler = std::move(handler)] {
+        flushPendingEdit();
+        handler();
+    });
+}
+
+void MainWindow::flushPendingEdit()
+{
+    // Un champ en cours de saisie n'est validé qu'en le quittant, et les boutons du transport ne
+    // prennent pas le focus (P3-1 : « ∞ » tapé dans Lectures, clic sur GO, une seule lecture).
+    m_inspector->flush();
+    // Éditeur ouvert dans la liste (nom, numéro, durées) : validé, puis fermé.
+    const auto editors = m_view->viewport()->findChildren<QWidget*>(Qt::FindDirectChildrenOnly);
+    for (QWidget* editor : editors)
+        if (editor->isVisible()) {
+            emit m_view->itemDelegate()->commitData(editor);
+            emit m_view->itemDelegate()->closeEditor(editor, QAbstractItemDelegate::NoHint);
+        }
 }
 
 void MainWindow::bindShortcut(const QString& id, QAction* action)
@@ -302,16 +326,16 @@ void MainWindow::buildMenus()
     m_save = file->addAction(QStringLiteral("&Enregistrer"));
     m_save->setObjectName(QStringLiteral("actionSave"));
     bindShortcut(QStringLiteral("save"), m_save);
-    connect(m_save, &QAction::triggered, this, [this] { actSave(); });
+    onTriggered(m_save, [this] { actSave(); });
     QAction* saveAs = file->addAction(QStringLiteral("Enregistrer &sous…"));
     saveAs->setObjectName(QStringLiteral("actionSaveAs"));
     bindShortcut(QStringLiteral("saveAs"), saveAs);
-    connect(saveAs, &QAction::triggered, this, [this] { actSaveAs(); });
+    onTriggered(saveAs, [this] { actSaveAs(); });
     file->addSeparator();
     QAction* quit = file->addAction(QStringLiteral("&Quitter"));
     quit->setObjectName(QStringLiteral("actionQuit"));
     bindShortcut(QStringLiteral("quit"), quit);
-    connect(quit, &QAction::triggered, this, &QWidget::close);
+    onTriggered(quit, [this] { close(); });
 
     QMenu* editMenu = menuBar()->addMenu(QStringLiteral("É&dition"));
     m_undo = addAction(editMenu, QStringLiteral("actionUndo"), QStringLiteral("&Annuler"), QStringLiteral("undo"),
@@ -334,7 +358,7 @@ void MainWindow::buildMenus()
         QAction* a = cueMenu->addAction(QStringLiteral("Nouvelle cue %1").arg(t->displayName()));
         a->setObjectName(QStringLiteral("actionNew_%1").arg(type));
         bindShortcut(shortcutId, a);
-        connect(a, &QAction::triggered, this, [this, type] {
+        onTriggered(a, [this, type] {
             if (auto r = createCue(type); !r.ok())
                 showError(r.error().message);
         });
@@ -463,6 +487,11 @@ std::vector<CueId> MainWindow::selectedCues() const
 
 void MainWindow::selectCue(CueId cue)
 {
+    // Changement de cue courante par programme : la saisie en cours va d'abord à la cue qu'elle
+    // concerne (sinon l'inspecteur l'appliquerait à la nouvelle). Elle est validée avant, jamais
+    // pendant le changement de sélection : la commande reconstruit la liste. Un clic dans la
+    // liste n'en a pas besoin : le champ perd le focus avant que la sélection ne change.
+    flushPendingEdit();
     const QModelIndex index = viewIndex(cue);
     if (!index.isValid())
         return;
@@ -472,6 +501,7 @@ void MainWindow::selectCue(CueId cue)
 
 void MainWindow::selectCues(const std::vector<CueId>& cues)
 {
+    flushPendingEdit(); // voir selectCue
     QItemSelection selection;
     for (const CueId& id : cues)
         if (const QModelIndex i = viewIndex(id); i.isValid())
@@ -614,7 +644,7 @@ void MainWindow::onModeChanged()
 
 void MainWindow::enterShowMode()
 {
-    m_inspector->flush(); // la saisie des notes en attente est validée avant le verrou
+    flushPendingEdit(); // la saisie en cours est validée avant le verrou
     m_dispatcher->setMode(AppMode::Show);
 }
 
@@ -985,7 +1015,6 @@ void MainWindow::actOpen()
 
 bool MainWindow::actSave()
 {
-    commitPendingEdit();
     if (m_filePath.isEmpty())
         return actSaveAs();
     if (auto r = saveToFile(m_filePath); !r.ok()) {
@@ -998,7 +1027,6 @@ bool MainWindow::actSave()
 
 bool MainWindow::actSaveAs()
 {
-    commitPendingEdit();
     const QString suggested = m_filePath.isEmpty() ? m_dispatcher->project().name() + QStringLiteral(".cueba") : m_filePath;
     QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer le projet sous"), suggested, kFileFilter);
     if (path.isEmpty())
@@ -1177,19 +1205,8 @@ void MainWindow::actSetShowPassword()
     openPreferences(static_cast<int>(PreferencesDialog::Page::ShowMode));
 }
 
-void MainWindow::commitPendingEdit()
-{
-    // Un champ de l'inspecteur en cours de saisie n'est validé qu'en le quittant ; les boutons du
-    // transport ne prennent pas le focus. Sans cela, GO jouerait l'ancienne valeur (P3-1 : « ∞ »
-    // tapé dans Lectures, puis clic sur GO : une seule lecture).
-    QWidget* focus = QApplication::focusWidget();
-    if (focus && m_inspector->isAncestorOf(focus))
-        focus->clearFocus(); // émet editingFinished : la commande passe avant l'action
-}
-
 void MainWindow::actGo()
 {
-    commitPendingEdit();
     // La tête de lecture a été transmise au moteur à chaque changement de sélection (même file
     // d'opérations, donc avant ce GO) ; après un GO, c'est le moteur qui la fait avancer.
     m_engine->go();
@@ -1214,7 +1231,6 @@ void MainWindow::actResumeAll() { m_engine->resumeAll(); }
 
 void MainWindow::actRestart()
 {
-    commitPendingEdit();
     for (const CueId& id : selectedCues())
         m_engine->restart(id);
 }
@@ -1270,6 +1286,7 @@ QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    flushPendingEdit(); // avant la question « enregistrer les modifications ? »
     if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Quitter"))) {
         m_prefs.windowGeometry = saveGeometry();
         m_prefs.windowState = saveState();

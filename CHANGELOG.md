@@ -10,6 +10,14 @@
 - Étape 3 : décodage FFmpeg (`SourceReader`, `probe`, `countFrames`), `tst_audiodecode` ; MP3 de test dans `tests/data` (provenance documentée).
 - Étape 4 : backend PipeWire natif et moteur audio (`PipeWireBackend`, `AudioEngine`), priorité temps réel par rtkit (K21 contourné), `tst_audioengine`, `tst_pipewire` (avec `CUEBA_TEST_PIPEWIRE=1`).
 - Étape 5 : pause / reprise / tout mettre en pause / tout reprendre / redémarrer dans le moteur de cues ; type de cue Audio et son exécuteur ; chemin minimal pour entendre un son (Nouvelle cue Audio, section Audio de l'inspecteur, Préférences › Audio, moteur audio créé au démarrage) ; `tst_audioexecutor`, chaîne complète sans son dans `tst_pipewire`.
+### Modifié (étape 6a)
+- Saisie en cours : un point unique (`MainWindow::flushPendingEdit`) valide le champ de l'inspecteur qui a le focus, les notes et l'éditeur ouvert dans la liste, pour la cue qu'ils concernent. Il est appelé :
+  - avant **chaque** action de la fenêtre : menus, boutons, raccourcis même reconfigurés, raccourcis « partout ». Toutes les actions passent par `MainWindow::onTriggered`, et un test le vérifie pour chaque élément de menu et chaque bouton du panneau ;
+  - avant tout changement de cue courante fait par programme (sélection qui suit la tête de lecture, sélection par programme) ;
+  - à l'entrée en Mode Spectacle ;
+  - à la fermeture, avant la question sur les modifications non enregistrées.
+- **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
+- Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu
 - K2 (FFmpeg système GPL) et K3 (`pipewire-jack` absent, installé par l'utilisateur).
 - Après P3-1 : le message de sortie perdue affiche le nom lisible de la sortie, et le détail technique va au journal. « Dernière erreur » tient sur une ligne. Un GO après le retour d'une sortie ne réutilise plus une instance préparée qui a échoué. Le message d'échec donne la vraie cause. GO, Redémarrer et Enregistrer valident d'abord la saisie en cours de l'inspecteur : une valeur « Lectures : ∞ » tapée sans quitter le champ n'était pas prise en compte.

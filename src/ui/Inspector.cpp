@@ -5,6 +5,7 @@
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -488,6 +489,10 @@ void Inspector::commitText(QLineEdit* field,
 
 void Inspector::flush()
 {
+    // Champ en cours de saisie : le quitter émet editingFinished, et sa section valide la
+    // valeur pour la cue qu'elle affiche encore.
+    if (QWidget* focus = QApplication::focusWidget(); focus && isAncestorOf(focus))
+        focus->clearFocus();
     if (!m_notesTimer.isActive() && m_cue.isNull())
         return;
     m_notesTimer.stop();
