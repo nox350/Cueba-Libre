@@ -578,8 +578,9 @@ ListEditResult createFromFiles(const Project& p, const QStringList& files, FileD
     }
     if (!refused.isEmpty())
         return Error{ErrorCode::InvalidArgument,
-                     QStringLiteral("Aucun type de cue ne lit ce fichier : %1. Les cues audio et vidéo arrivent en "
-                                    "phase 3 ; rien n'a été créé.")
+                     QStringLiteral("Aucun type de cue ne lit ce fichier par dépôt : %1 ; rien n'a été créé. Le dépôt "
+                                    "de fichiers audio n'est pas encore disponible : en attendant, Cue › Nouvelle cue "
+                                    "Audio, puis Fichier › Choisir… dans l'inspecteur.")
                          .arg(refused.join(QStringLiteral(", ")))};
 
     NumberAllocator numbers(p);

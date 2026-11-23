@@ -54,7 +54,7 @@ std::vector<CueId> rootChildren(const CommandDispatcher& d) { return d.project()
 QByteArray json(const Project& p) { return serializeProject(p, {}); }
 
 // Type de test qui « lit » les fichiers .essai : défini ici seulement, jamais enregistré
-// dans l'application (aucun type intégré n'accepte de fichier avant la phase 3).
+// dans l'application (aucun type intégré n'accepte encore de fichier déposé : étape 7 de la phase 3).
 struct TestFileParams final : CueParamsBase<TestFileParams> {
     QString path;
     friend bool operator==(const TestFileParams&, const TestFileParams&) = default;
@@ -315,7 +315,9 @@ private slots:
                                        FileDropLayout::Independent, ContainerRef::list(f.list), f.m2);
         QVERIFY(!r.ok());
         QVERIFY(r.error().message.contains(QStringLiteral("musique.wav, film.mp4")));
-        QVERIFY(r.error().message.contains(QStringLiteral("phase 3")));
+        // Le type Audio existe : le message ne l'annonce plus comme futur, il dit quoi faire.
+        QVERIFY(!r.error().message.contains(QStringLiteral("phase 3")));
+        QVERIFY(r.error().message.contains(QStringLiteral("Cue › Nouvelle cue Audio")));
         QVERIFY(!edit::createFromFiles(d.project(), {}, FileDropLayout::Independent, ContainerRef::list(f.list), {}).ok());
     }
 

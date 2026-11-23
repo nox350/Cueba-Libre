@@ -44,6 +44,7 @@
   - témoin d'écrêtage allumé jusqu'à « Exécution › Réinitialiser les crêtes » (action d'exploitation, active en Spectacle ; bouton dans le panneau ; clic sur un témoin). Le témoin d'une cue reste visible dans la liste après sa fin ;
   - mesures : le mixeur les écrit déjà en atomiques dans le thread temps réel. Le thread de contrôle du moteur les relève (`IAudioMeters`), et l'interface les lit environ 30 fois par seconde (2 fois par seconde au repos).
 - Correction trouvée par TSan pendant ce travail : la voix d'une source est désormais écrite sous le verrou des sources, que le thread de contrôle lit.
+- Message de refus d'un dépôt de fichiers : il n'annonce plus les cues audio « en phase 3 » (le type Audio existe). Il dit que le dépôt de fichiers audio n'est pas encore disponible (étape 7), et comment créer la cue en attendant.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

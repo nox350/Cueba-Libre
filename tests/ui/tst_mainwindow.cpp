@@ -2169,7 +2169,8 @@ private slots:
         files.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/musique.wav"))});
         QVERIFY(m->canDropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
         QVERIFY(!m->dropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
-        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("phase 3")));
+        QVERIFY(!w.statusBar()->currentMessage().contains(QStringLiteral("phase 3")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Cue › Nouvelle cue Audio")));
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("musique.wav")));
         QMimeData remote;
         remote.setUrls({QUrl(QStringLiteral("https://exemple.org/son.wav"))});

@@ -264,7 +264,7 @@ Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, 
             files << url.toLocalFile();
         }
         // Le choix de disposition (cues indépendantes, groupe séquentiel ou parallèle) sera
-        // proposé quand des types de cues liront des fichiers (phase 3).
+        // proposé avec le dépôt de fichiers audio (phase 3, étape 7).
         return applyListEdit(edit::createFromFiles(p, files, FileDropLayout::Independent, parent, before));
     }
     return Error{ErrorCode::InvalidArgument, QStringLiteral("Ce contenu ne peut pas être déposé dans la liste des cues.")};
