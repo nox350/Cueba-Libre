@@ -33,13 +33,19 @@ public:
     void setRunningCount(int count);
     void setLastError(const QString& message); // vide : aucune
 
-    // Cible du transport (étape 6a) : numéro et nom en grand, temps, progression. Vide : aucune.
+    // Zone du transport (étape 6a). Deux sortes :
+    //  - Target : la cible du transport (en lecture, ou terminée avec son issue) ;
+    //  - Selection : aucune cue ne joue, la cue sélectionnée est montrée en atténué, sous le libellé
+    //    « Sélection » ; les commandes de transport sont désactivées.
+    // Vide : « Cible : aucune ».
     struct TargetView {
-        QString title;          // « 1 · Wozzie »
+        enum class Kind { Target, Selection };
+        Kind kind = Kind::Target;
+        QString title;          // « 1 Wozzie »
         QString times;          // « 01:23.4 / −00:45.1 · passage 2/∞ »
         double fraction = -1.0; // négatif : inconnue
         bool paused = false;
-        bool ended = false;     // la cible ne joue plus (elle reste affichée, jamais remplacée en silence)
+        QString outcome;        // « arrêtée à 00:07.2 », « terminée », « échec à 00:07.2 » ; vide : en lecture
     };
     void setTarget(const std::optional<TargetView>& view);
     // Cues en cours que l'on peut choisir comme cible : (identifiant, libellé).
@@ -56,6 +62,7 @@ private:
     QLabel* m_next = nullptr;
     QLabel* m_running = nullptr;
     QLabel* m_error = nullptr;
+    QLabel* m_targetCaption = nullptr; // « Cible : » ou « Sélection : »
     QLabel* m_targetTitle = nullptr;
     QLabel* m_targetTimes = nullptr;
     QProgressBar* m_targetBar = nullptr;

@@ -31,6 +31,10 @@
   - panneau des commandes : cible du transport (numéro et nom en grand, temps, barre de progression, choix parmi les cues en cours). La ligne de la cible est mise en évidence dans la liste ;
   - relevé environ 30 fois par seconde des instantanés du moteur audio (`IPlaybackRegistry::active`), jamais par le thread temps réel ;
   - moteur audio : la position est donnée **dans la passe réellement jouée**, et le numéro de passage est celui qui est joué. Avant, la position était un cumul, et le passage était celui du décodeur, qui a de l'avance.
+- Panneau des commandes, après l'étape 2 de P3-2 :
+  - après un arrêt, la cible affiche « arrêtée à 00:07.2 » (et non plus « terminée »), barre figée et grisée ; une fin normale affiche « terminée », un échec « échec à 00:07.2 » ;
+  - quand aucune cue ne joue, le panneau montre la cue sélectionnée, atténuée, sous « Sélection » : nom, durée réelle et 00:00.0 ; commandes de transport désactivées ;
+  - un geste explicite sur une ligne (sélection, ou clic sur la ligne déjà sélectionnée) efface une cible qui ne joue plus. Une cible qui joue n'est jamais remplacée par une ligne qui ne joue pas.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

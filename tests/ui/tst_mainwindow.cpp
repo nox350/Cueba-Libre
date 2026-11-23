@@ -1109,44 +1109,114 @@ private slots:
             QStringLiteral("durée lue dans l'en-tête")));
         QCOMPARE(w.cueModel()->headerData(CueTreeModel::Length, Qt::Horizontal).toString(), QStringLiteral("Durée"));
 
+        auto* caption = w.findChild<QLabel*>(QStringLiteral("transportCaptionLabel"));
         auto* title = w.findChild<QLabel*>(QStringLiteral("transportTargetLabel"));
         auto* times = w.findChild<QLabel*>(QStringLiteral("transportTimesLabel"));
         auto* bar = w.findChild<QProgressBar*>(QStringLiteral("transportProgress"));
         auto* choice = w.findChild<QComboBox*>(QStringLiteral("transportTargetChoice"));
-        QVERIFY(title && times && bar && choice);
-        QCOMPARE(title->text(), QStringLiteral("aucune"));
+        QVERIFY(caption && title && times && bar && choice);
+        const auto label = [&](CueId id) { return cueLabel(*w.dispatcher().project().findCue(id)); };
+        const auto playedOf = [&](CueId id) -> test::Played& {
+            for (auto it = audio->played.rbegin(); it != audio->played.rend(); ++it)
+                if ((*it)->spec.cue == id && (*it)->starts > 0)
+                    return **it;
+            qFatal("pas de lecture");
+        };
+        const auto state = [&](CueId id, int role) { return w.cueModel()->indexOf(id, CueTreeModel::State).data(role); };
 
-        // GO sur A : aucune cible ne jouait, A devient la cible.
+        // 1. Avant GO : aucune cue ne joue, la sélection est montrée, atténuée, sous « Sélection »,
+        //    avec sa durée réelle et 00:00.0 ; commandes de transport désactivées.
+        w.selectCue(a);
+        QCOMPARE(caption->text(), QStringLiteral("Sélection :"));
+        QCOMPARE(title->text(), label(a));
+        QCOMPARE(times->text(), QStringLiteral("00:00.0 · durée 3 × 00:01.5"));
+        QVERIFY(!bar->isEnabled());
+        QVERIFY(!choice->isEnabled());
+        QVERIFY(w.transportTarget().isNull());
+        w.selectCue(b);
+        QCOMPARE(title->text(), label(b));
+        QCOMPARE(times->text(), QStringLiteral("00:00.0 · durée ∞ (passe de 00:01.5)"));
+
+        // 2. En lecture : GO sur A, aucune cible ne jouait, A devient la cible.
         w.selectCue(a);
         w.engine().sync();
         action(w, "actionGo")->trigger();
         w.engine().sync();
         QTRY_COMPARE(w.transportTarget(), a);
-        const auto playedOf = [&](CueId id) -> test::Played& {
-            for (auto& p : audio->played)
-                if (p->spec.cue == id && p->starts > 0)
-                    return *p;
-            qFatal("pas de lecture");
-        };
         playedOf(a).positionUs = 500000; // 2e passage, 0,5 s
         playedOf(a).loopIndex = 1;
         w.refreshPlayback();
-        const auto state = [&](CueId id, int role) { return w.cueModel()->indexOf(id, CueTreeModel::State).data(role); };
+        QCOMPARE(caption->text(), QStringLiteral("Cible :"));
         QCOMPARE(state(a, CueTreeModel::TimesRole).toString(), QStringLiteral("00:02.0 / −00:02.5 · passage 2/3"));
         QCOMPARE(state(a, CueTreeModel::ProgressRole).toDouble(), 2.0 / 4.5);
         QVERIFY(state(a, CueTreeModel::TargetRole).toBool());
-        QVERIFY(title->text().contains(cueLabel(*w.dispatcher().project().findCue(a))));
+        QCOMPARE(title->text(), label(a));
         QCOMPARE(times->text(), QStringLiteral("00:02.0 / −00:02.5 · passage 2/3"));
         QCOMPARE(bar->value(), 444);
+        QVERIFY(bar->isEnabled());
+        // La sélection a suivi la tête de lecture (cue suivante) : la cible ne change pas.
+        QVERIFY(w.currentCue() != a);
+        QCOMPARE(w.transportTarget(), a);
 
-        // B démarre pendant que A joue : la cible ne change pas d'elle-même.
+        // 3a. Arrêt : la cible reste, « arrêtée à 00:02.0 », barre figée et désactivée.
+        w.engine().stop(a);
+        w.engine().sync();
+        QTRY_VERIFY(w.engine().state(a) == CueRunState::Idle);
+        QTRY_COMPARE(times->text(), QStringLiteral("arrêtée à 00:02.0"));
+        QCOMPARE(caption->text(), QStringLiteral("Cible :"));
+        QCOMPARE(title->text(), label(a));
+        QVERIFY(!bar->isEnabled());
+        QCOMPARE(bar->value(), 444);
+        // Clic sur la ligne déjà sélectionnée (la sélection avait suivi la tête de lecture) :
+        // geste explicite sans changement de sélection ; retour à la sélection, neutre.
+        const CueId followed = w.currentCue();
+        QVERIFY(followed != a);
+        emit w.cueView()->pressed(w.viewIndex(followed));
+        QVERIFY(w.transportTarget().isNull());
+        QCOMPARE(caption->text(), QStringLiteral("Sélection :"));
+        QCOMPARE(title->text(), label(followed));
+        w.selectCue(c);
+        QCOMPARE(caption->text(), QStringLiteral("Sélection :"));
+        QCOMPARE(times->text(), QStringLiteral("00:00.0 · durée fichier introuvable"));
+
+        // 3b. Fin naturelle : « terminée », barre pleine.
+        w.selectCue(d);
+        w.engine().sync();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), d);
+        playedOf(d).positionUs = 1400000;
+        w.refreshPlayback();
+        QCOMPARE(times->text(), QStringLiteral("00:01.4 / −00:00.1"));
+        playedOf(d).state = PlaybackState::Ended;
+        QTRY_VERIFY(w.engine().state(d) == CueRunState::Idle);
+        QTRY_COMPARE(times->text(), QStringLiteral("terminée"));
+        QCOMPARE(bar->value(), 1000);
+
+        // 3c. Échec (sortie perdue) : « échec à 00:00.7 ».
+        w.engine().start(a);
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), a); // la cible (D) ne jouait plus : A la remplace
+        playedOf(a).positionUs = 700000;
+        playedOf(a).loopIndex = 0;
+        w.refreshPlayback();
+        playedOf(a).error = Error{ErrorCode::IoError, QStringLiteral("Sortie « Razer » perdue (débranchée ou retirée).")};
+        playedOf(a).state = PlaybackState::Error;
+        QTRY_VERIFY(w.engine().state(a) == CueRunState::Idle);
+        QTRY_COMPARE(times->text(), QStringLiteral("échec à 00:00.7"));
+
+        // Deux cues en même temps : la cible ne change pas d'elle-même ; choix explicite ; une
+        // cible qui joue n'est pas remplacée par la sélection d'une ligne qui ne joue pas.
+        w.engine().start(a);
+        w.engine().sync();
+        QTRY_COMPARE(w.transportTarget(), a);
         w.engine().start(b);
         w.engine().sync();
         QTRY_VERIFY(w.engine().state(b) == CueRunState::Running);
         w.refreshPlayback();
         QCOMPARE(w.transportTarget(), a);
         QCOMPARE(choice->count(), 2);
-        // Choix explicite dans le panneau : B devient la cible.
+        QVERIFY(choice->isEnabled());
         const int bIndex = choice->findData(b.toString());
         QVERIFY(bIndex >= 0);
         choice->setCurrentIndex(bIndex);
@@ -1157,23 +1227,12 @@ private slots:
         playedOf(b).loopIndex = 4;
         w.refreshPlayback();
         QCOMPARE(times->text(), QStringLiteral("00:00.3 / −00:01.2 · passage 5/∞"));
-        // Sélection explicite d'une ligne qui joue : elle devient la cible.
-        w.selectCue(a);
+        w.selectCue(c); // ne joue pas : la cible B, qui joue, reste
+        QCOMPARE(w.transportTarget(), b);
+        w.selectCue(a); // joue : devient la cible
         QCOMPARE(w.transportTarget(), a);
-        w.selectCue(b);
-        QCOMPARE(w.transportTarget(), b);
-
-        // B se termine : elle reste la cible, affichée « terminée » ; rien ne la remplace en silence.
-        playedOf(b).state = PlaybackState::Ended;
-        QTRY_VERIFY(w.engine().state(b) == CueRunState::Idle);
-        w.refreshPlayback();
-        QCOMPARE(w.transportTarget(), b);
-        QVERIFY(title->text().endsWith(QStringLiteral("(terminée)")));
-        QCOMPARE(choice->count(), 1); // seule A joue encore
-        // Un nouveau GO (D) : la cible ne jouait plus, D la remplace.
-        w.engine().start(d);
+        w.engine().stopAll();
         w.engine().sync();
-        QTRY_COMPARE(w.transportTarget(), d);
 
         // Sans service de sondage (tests, ou bibliothèque absente) : « inconnue », jamais inventée.
         MainWindow bare(nullptr, {}, audioServices(std::make_shared<test::FakeAudio>()));

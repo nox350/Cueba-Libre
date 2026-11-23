@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ControlPanel.h"
+#include "PlaybackText.h"
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
 #include "commands/ListCommands.h"
@@ -255,7 +256,9 @@ private:
     CueId m_target;
     std::unordered_map<CueId, PlaybackSnapshot> m_playing;
     std::vector<std::pair<QString, QString>> m_targetChoices;
-    std::optional<ControlPanel::TargetView> m_lastTargetView;
+    std::optional<PlaybackTimes> m_lastTargetTimes; // derniers temps de la cible en lecture
+    QString m_targetOutcome;                        // issue de la cible (arrêt, fin, échec) ; vide : aucune
+    void explicitlySelected(CueId cue);             // geste de l'opérateur sur une ligne
     std::unordered_set<QString> m_requestedFiles;
 
     // Conservés pendant la reconstruction de la liste.

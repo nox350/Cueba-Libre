@@ -282,10 +282,10 @@ Non vérifié sur matériel après ces corrections : l'affichage du message corr
 2. Lectures : 3, puis GO. Attendu : Durée « 3 × 00:38.2 » ; dans État, « En cours », le temps écoulé et le restant, « passage 1/3 », et une barre fine qui avance ; dans le panneau, « Cible : 1 Wozzie » en grand, les mêmes temps et une barre verte.
 3. Mettre en pause, puis reprendre. Attendu : les temps se figent en pause (barre orange), puis repartent du même endroit.
 4. Lectures : ∞ (nouvelle cue ou après arrêt), GO, attendre 40 s. Attendu : « passage 2/∞ », et le temps écoulé repart de 00:00.
-5. Deux cues en même temps : la cible ne change pas d'elle-même ; le choix dans la liste déroulante du panneau la change ; une cue terminée reste affichée « (terminée) ».
+5. Arrêt, fin et sélection : après un arrêt, la cible affiche « arrêtée à … » ; un clic sur une autre ligne (ou sur la ligne déjà sélectionnée) ramène « Sélection : » atténuée, avec la durée et 00:00.0. Deux cues en même temps : la cible ne change pas d'elle-même ; le choix dans la liste déroulante du panneau la change.
 6. Passer en Mode Spectacle. Attendu : « Veille bloquée » dans la barre d'état. Dans un terminal : `systemd-inhibit --list` montre une ligne « Cueba - Libre … sleep:idle … block ». Revenir en Édition : la ligne disparaît.
 
-Résultat : à exécuter par l'utilisateur.
+Résultat (en cours, 2026-11-23, Linux Mint 22, Razer réelle) : étape 1 réussie (nom « Wozzie », durée « 00:38.2 ») ; étape 2 réussie pour la liste et le son. Deux défauts du panneau ont été relevés et corrigés (état après un arrêt, ancienne cible restée affichée avant un GO), avec les tests `tst_mainwindow::durationProgressAndTransportTarget` (avant GO, en lecture, arrêt, fin naturelle, échec, clic sur la ligne déjà sélectionnée). Suite à partir de l'étape 3.
 
 ## Procédures de secours
 

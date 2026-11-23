@@ -174,6 +174,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
         m_engine->setProject(m_dispatcher->snapshot());
         requestProbes();
+        refreshPlayback(); // nom ou durée de la cible ou de la sélection
         updateTitle();
         updateActions();
         m_inspector->showCues(selectedCues(), currentCue());
@@ -207,14 +208,22 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
             m_collapsed.erase(cueAtView(i));
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
-        // Sélection explicite d'une ligne qui joue : elle devient la cible du transport.
-        if (!m_followingPlayhead && m_playing.count(currentCue()))
-            setTransportTarget(currentCue());
+        // Geste de l'opérateur (pas la sélection qui suit la tête de lecture) : règles de la cible.
+        if (!m_followingPlayhead)
+            explicitlySelected(currentCue());
+        else
+            refreshPlayback();
         if (!m_followingPlayhead)
             m_engine->setPlayhead(currentCue());
         updateActions();
         updateControlPanel();
         m_inspector->showCues(selectedCues(), currentCue());
+    });
+    // Clic sur la ligne déjà sélectionnée (la sélection a suivi la tête de lecture) : c'est aussi
+    // un geste explicite, sans changement de sélection.
+    connect(m_view, &QAbstractItemView::pressed, this, [this](const QModelIndex& index) {
+        if (const CueId cue = cueAtView(index); !cue.isNull() && cue == currentCue())
+            explicitlySelected(cue);
     });
     connect(m_view, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         QMenu* menu = createContextMenu();
@@ -826,6 +835,20 @@ void MainWindow::savePreferences()
 void MainWindow::onEngineEvent(const EngineEvent& event)
 {
     m_model->noteEvent(event);
+    if (!m_target.isNull() && event.cue == m_target) {
+        const QString at = m_lastTargetTimes ? formatClock(m_lastTargetTimes->elapsed) : QString();
+        switch (event.type) {
+        case EngineEvent::Type::Started: m_targetOutcome.clear(); break;
+        case EngineEvent::Type::Finished: m_targetOutcome = QStringLiteral("terminée"); break;
+        case EngineEvent::Type::Stopped:
+            m_targetOutcome = at.isEmpty() ? QStringLiteral("arrêtée") : QStringLiteral("arrêtée à %1").arg(at);
+            break;
+        case EngineEvent::Type::Error:
+            m_targetOutcome = at.isEmpty() ? QStringLiteral("échec") : QStringLiteral("échec à %1").arg(at);
+            break;
+        default: break;
+        }
+    }
     if (event.type == EngineEvent::Type::Started) {
         const Cue* cue = m_dispatcher->project().findCue(event.cue);
         if (const auto* a = cue ? cue->paramsAs<AudioParams>() : nullptr) {
@@ -842,6 +865,7 @@ void MainWindow::onEngineEvent(const EngineEvent& event)
         m_lastError = event.message;
         updateControlPanel();
     }
+    refreshPlayback();
 }
 
 void MainWindow::requestProbes()
@@ -859,26 +883,38 @@ void MainWindow::setTransportTarget(CueId cue)
     if (cue == m_target)
         return;
     m_target = cue;
-    m_lastTargetView.reset();
+    m_lastTargetTimes.reset();
+    m_targetOutcome.clear();
     m_model->setTarget(cue);
     if (const Cue* c = m_dispatcher->project().findCue(cue))
         qCInfo(lcUi).noquote() << "Cible du transport :" << cueLabel(*c);
     refreshPlayback();
 }
 
+void MainWindow::explicitlySelected(CueId cue)
+{
+    // Geste de l'opérateur sur une ligne : une ligne qui joue devient la cible ; une autre ligne
+    // efface une cible qui ne joue plus (le panneau revient à la sélection). Une cible qui joue
+    // n'est jamais remplacée par la sélection d'une ligne qui ne joue pas.
+    if (m_playing.count(cue))
+        setTransportTarget(cue);
+    else if (!m_target.isNull() && cue != m_target && !m_playing.count(m_target))
+        setTransportTarget({});
+    refreshPlayback();
+}
+
 void MainWindow::refreshPlayback()
 {
-    if (!m_playback)
-        return;
     // Instantané le plus pertinent de chaque cue : en lecture ou en pause, le plus récent.
     std::unordered_map<CueId, PlaybackSnapshot> playing;
-    for (PlaybackSnapshot& s : m_playback->active()) {
-        if (s.state != PlaybackState::Running && s.state != PlaybackState::Paused)
-            continue;
-        const auto it = playing.find(s.cue);
-        if (it == playing.end() || s.id > it->second.id)
-            playing[s.cue] = std::move(s);
-    }
+    if (m_playback)
+        for (PlaybackSnapshot& s : m_playback->active()) {
+            if (s.state != PlaybackState::Running && s.state != PlaybackState::Paused)
+                continue;
+            const auto it = playing.find(s.cue);
+            if (it == playing.end() || s.id > it->second.id)
+                playing[s.cue] = std::move(s);
+        }
     const Project& p = m_dispatcher->project();
     std::vector<std::pair<QString, QString>> choices;
     p.forEachCue([&](const Cue& c, int) {
@@ -893,27 +929,47 @@ void MainWindow::refreshPlayback()
     m_playing = std::move(playing);
 
     const Cue* target = p.findCue(m_target);
-    if (!target) {
-        m_controlPanel->setTarget(std::nullopt);
-    } else if (const auto snap = m_playing.find(m_target); snap != m_playing.end()) {
+    const bool targetActive = m_playing.count(m_target) || m_engine->status().active.count(m_target);
+    if (target && targetActive) {
+        // Cible en lecture (ou qui démarre : pas encore d'instantané, temps à zéro).
         ControlPanel::TargetView view;
         view.title = cueLabel(*target);
-        if (const auto* a = target->paramsAs<AudioParams>()) {
-            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(a->file)), snap->second);
+        view.times = formatClock(Duration(0));
+        if (const auto* a = target->paramsAs<AudioParams>(); a && m_playing.count(m_target)) {
+            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(a->file)), m_playing.at(m_target));
             view.times = t.text();
             view.fraction = t.fraction;
+            m_lastTargetTimes = t;
         }
         const auto state = m_engine->status().active.find(m_target);
         view.paused = state != m_engine->status().active.end() && state->second == CueRunState::Paused;
-        m_lastTargetView = view;
         m_controlPanel->setTarget(view);
-    } else {
-        // La cible ne joue plus : elle reste affichée (jamais remplacée en silence).
-        ControlPanel::TargetView view = m_lastTargetView.value_or(ControlPanel::TargetView{cueLabel(*target), {}, -1.0, false, true});
+    } else if (target) {
+        // La cible ne joue plus : elle reste affichée avec son issue, jusqu'au geste suivant.
+        ControlPanel::TargetView view;
         view.title = cueLabel(*target);
-        view.ended = true;
-        view.paused = false;
+        view.outcome = m_targetOutcome.isEmpty() ? QStringLiteral("ne joue plus") : m_targetOutcome;
+        if (m_lastTargetTimes) {
+            view.times = m_lastTargetTimes->text();
+            view.fraction = m_targetOutcome == QStringLiteral("terminée") ? 1.0 : m_lastTargetTimes->fraction;
+        }
         m_controlPanel->setTarget(view);
+    } else if (m_engine->status().active.empty() && m_playing.empty()) {
+        // Aucune cue ne joue : la sélection, atténuée, avec sa durée réelle.
+        const Cue* selected = p.findCue(currentCue());
+        if (!selected) {
+            m_controlPanel->setTarget(std::nullopt);
+        } else {
+            ControlPanel::TargetView view;
+            view.kind = ControlPanel::TargetView::Kind::Selection;
+            view.title = cueLabel(*selected);
+            const QString length = m_model->indexOf(selected->id(), CueTreeModel::Length).data().toString();
+            view.times = QStringLiteral("00:00.0 · durée %1").arg(length.isEmpty() ? QStringLiteral("—") : length);
+            view.fraction = 0.0;
+            m_controlPanel->setTarget(view);
+        }
+    } else {
+        m_controlPanel->setTarget(std::nullopt); // des cues jouent, aucune n'est choisie comme cible
     }
     if (m_playing.empty() && m_engine->status().active.empty())
         m_playbackTimer->stop();

@@ -87,7 +87,9 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
             emit targetChosen(id);
     });
     auto* targetRow = new QHBoxLayout;
-    targetRow->addWidget(new QLabel(QStringLiteral("Cible :"), this));
+    m_targetCaption = new QLabel(this);
+    m_targetCaption->setObjectName(QStringLiteral("transportCaptionLabel"));
+    targetRow->addWidget(m_targetCaption);
     targetRow->addWidget(m_targetTitle, 3);
     targetRow->addWidget(m_targetTimes, 3);
     targetRow->addWidget(m_targetChoice, 1);
@@ -106,20 +108,33 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
 
 void ControlPanel::setTarget(const std::optional<TargetView>& view)
 {
+    const bool selection = view && view->kind == TargetView::Kind::Selection;
+    const bool live = view && !selection && view->outcome.isEmpty();
+    m_targetCaption->setText(selection ? QStringLiteral("Sélection :") : QStringLiteral("Cible :"));
+    // Sélection (aucune cue ne joue) : atténuée, pour ne jamais la confondre avec une cible.
+    const QString muted = QStringLiteral("color: #%1;").arg(theme::kMuted, 6, 16, QLatin1Char('0'));
+    m_targetTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold;") + (live ? QString() : muted));
+    m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;") + (live ? QString() : muted));
     if (!view) {
         m_targetTitle->setText(QStringLiteral("aucune"));
+        m_targetTitle->setToolTip({});
         m_targetTimes->clear();
         m_targetBar->setValue(0);
         m_targetBar->setEnabled(false);
         return;
     }
-    m_targetTitle->setText(view->ended ? QStringLiteral("%1 (terminée)").arg(view->title) : view->title);
+    m_targetTitle->setText(view->title);
     m_targetTitle->setToolTip(view->title);
-    m_targetTimes->setText(view->paused ? QStringLiteral("En pause · %1").arg(view->times) : view->times);
-    m_targetBar->setEnabled(!view->ended);
+    QString times = view->outcome.isEmpty() ? view->times : view->outcome;
+    if (view->paused)
+        times = QStringLiteral("En pause · %1").arg(times);
+    m_targetTimes->setText(times);
+    m_targetTimes->setToolTip(view->times);
+    m_targetBar->setEnabled(live); // commandes de transport actives seulement sur une cible qui joue
     m_targetBar->setValue(view->fraction < 0 ? 0 : int(view->fraction * 1000));
     m_targetBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: #%1; }")
-                                   .arg(view->paused ? theme::kWaiting : theme::kRunning, 6, 16, QLatin1Char('0')));
+                                   .arg(view->paused || !live ? (live ? theme::kWaiting : theme::kMuted) : theme::kRunning, 6, 16,
+                                        QLatin1Char('0')));
 }
 
 void ControlPanel::setTargetChoices(const std::vector<std::pair<QString, QString>>& choices, const QString& current)
