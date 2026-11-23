@@ -1279,7 +1279,7 @@ private slots:
         w.engine().sync();
         QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
         const qint64 ms = t.elapsed();
-        QVERIFY2(!probe->cached(longMp3), "le sondage aurait dû être encore en cours");
+        QVERIFY2(!probe->cached(longMp3) || probe->cached(longMp3)->durationPending, "le sondage aurait dû être encore en cours");
         QVERIFY2(ms < 200, qPrintable(QString::number(ms)));
         qInfo("GO pendant le sondage d'une heure de MP3 : cue en cours après %lld ms", static_cast<long long>(ms));
         QTRY_VERIFY_WITH_TIMEOUT(w.cueModel()->indexOf(cue, CueTreeModel::Length).data().toString().startsWith(QStringLiteral("1:")),

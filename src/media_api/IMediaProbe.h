@@ -14,9 +14,15 @@ namespace cueba {
 
 struct MediaFileInfo {
     enum class Status { Ready, Missing, Unreadable };
+    // Genre reconnu par le contenu (jamais par l'extension) : une pochette d'album ne fait pas
+    // d'un fichier audio une vidéo.
+    enum class Kind { Unknown, Audio, Video, Image };
     QString path;
     Status status = Status::Unreadable;
-    std::optional<MediaTime> duration; // exacte (jamais estimée) ; vide si inconnue
+    Kind kind = Kind::Unknown;
+    bool hasCoverArt = false;
+    bool durationPending = false;      // en-tête lu, décompte exact en cours
+    std::optional<MediaTime> duration; // exacte (jamais estimée) ; vide si inconnue ou en cours
     bool durationFromHeader = false;   // lue dans l'en-tête (WAV, AIFF, FLAC) plutôt que décomptée
     int sampleRate = 0;
     int channels = 0;
@@ -34,6 +40,10 @@ public:
     virtual std::optional<MediaFileInfo> cached(const QString& path) const = 0;
     // Appelé depuis le fil de sondage à chaque résultat nouveau ou changé (nul : plus d'appel).
     virtual void setListener(std::function<void(const MediaFileInfo&)> listener) = 0;
+    // Examen d'un fichier (dépôt, « Choisir… ») : « done » est appelé dans le fil de sondage, une
+    // fois, dès que l'en-tête est lu (genre, flux), même si le fichier était déjà connu. La durée
+    // exacte suit par l'écouteur.
+    virtual void inspect(const QString& path, std::function<void(const MediaFileInfo&)> done) = 0;
 };
 
 } // namespace cueba

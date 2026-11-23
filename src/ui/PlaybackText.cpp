@@ -36,8 +36,8 @@ QString audioDurationText(const QString& file, const AudioParams& params, const 
 {
     if (file.isEmpty())
         return {};
-    if (!info)
-        return probing ? QStringLiteral("sondage…") : QStringLiteral("inconnue");
+    if (!info || info->durationPending)
+        return probing || info ? QStringLiteral("sondage…") : QStringLiteral("inconnue");
     switch (info->status) {
     case MediaFileInfo::Status::Missing: return QStringLiteral("fichier introuvable");
     case MediaFileInfo::Status::Unreadable: return QStringLiteral("illisible");

@@ -39,6 +39,21 @@ Result<std::int64_t> countFrames(const QString& path);
 //  - lu dans l'en-tête pour les formats où il y est exact (PCM en WAV / AIFF / W64, FLAC avec le
 //    nombre total d'échantillons de STREAMINFO), sans décoder ;
 //  - sinon par décodage complet (MP3, AAC, Opus, Vorbis…), où l'en-tête n'est qu'une estimation.
+// Flux présents dans un fichier, lus dans l'en-tête (sans décoder) : sert à reconnaître le genre
+// de média par son contenu, jamais par son extension.
+struct StreamsInfo {
+    QString format;           // démultiplexeur
+    bool hasAudio = false;
+    bool hasVideo = false;    // vrai flux vidéo (une pochette d'album n'en est pas un)
+    bool hasCoverArt = false; // image attachée (pochette) : ignorée
+    bool isImage = false;     // image fixe (png, jpeg…)
+};
+Result<StreamsInfo> probeStreams(const QString& path);
+
+// Nombre exact de trames lu dans l'en-tête, si le format l'y donne exactement (voir exactFrameCount) ;
+// vide sinon (il faut alors un décompte complet).
+Result<std::optional<std::int64_t>> headerFrameCount(const QString& path);
+
 struct FrameCount {
     std::int64_t frames = 0;
     int sampleRate = 0;

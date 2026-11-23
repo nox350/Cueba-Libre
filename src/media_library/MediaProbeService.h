@@ -28,6 +28,7 @@ public:
     void request(const QString& path) override;
     std::optional<MediaFileInfo> cached(const QString& path) const override;
     void setListener(std::function<void(const MediaFileInfo&)> listener) override;
+    void inspect(const QString& path, std::function<void(const MediaFileInfo&)> done) override;
 
     // Sondages faits par décodage ou lecture d'en-tête (tests : cache effectif).
     int probesDone() const;
@@ -38,12 +39,18 @@ private:
         qint64 size = -1;
         QDateTime modified;
     };
+    struct Job {
+        QString path;
+        std::function<void(const MediaFileInfo&)> done; // examen (inspect) ; vide : simple sondage
+    };
     void run();
+    void process(const Job& job);
+    void store(const Entry& entry);
     void notify(const MediaFileInfo& info);
 
     mutable std::mutex m_mutex;
     std::condition_variable m_wake;
-    std::deque<QString> m_queue;
+    std::deque<Job> m_queue;
     std::set<QString> m_queued;
     std::map<QString, Entry> m_cache;
     bool m_stop = false;

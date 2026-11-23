@@ -125,6 +125,55 @@ Result<std::int64_t> countFrames(const QString& path)
     return total;
 }
 
+Result<StreamsInfo> probeStreams(const QString& path)
+{
+    AVFormatContext* format = nullptr;
+    const QByteArray file = path.toUtf8();
+    if (int r = avformat_open_input(&format, file.constData(), nullptr, nullptr); r < 0)
+        return openError(path, ffmpegError(r));
+    StreamsInfo info;
+    if (int r = avformat_find_stream_info(format, nullptr); r < 0) {
+        avformat_close_input(&format);
+        return openError(path, ffmpegError(r));
+    }
+    info.format = QString::fromUtf8(format->iformat->name);
+    const bool imageDemuxer = info.format == u"image2" || info.format.endsWith(QStringLiteral("_pipe"));
+    for (unsigned i = 0; i < format->nb_streams; ++i) {
+        const AVStream* st = format->streams[i];
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+            info.hasAudio = true;
+        else if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+            if (st->disposition & AV_DISPOSITION_ATTACHED_PIC)
+                info.hasCoverArt = true;
+            else if (imageDemuxer)
+                info.isImage = true;
+            else
+                info.hasVideo = true;
+        }
+    }
+    avformat_close_input(&format);
+    return info;
+}
+
+Result<std::optional<std::int64_t>> headerFrameCount(const QString& path)
+{
+    Opened o;
+    if (auto r = openMedia(path, o); !r.ok())
+        return r.error();
+    const AVStream* s = o.format->streams[o.stream];
+    const int rate = o.codec->sample_rate;
+    const QByteArray demuxer(o.format->iformat->name);
+    const AVCodecID id = o.codec->codec_id;
+    const bool pcm = id >= AV_CODEC_ID_FIRST_AUDIO && id < AV_CODEC_ID_ADPCM_IMA_QT; // famille PCM de FFmpeg
+    const bool exactContainer = (pcm && (demuxer == "wav" || demuxer == "aiff" || demuxer == "w64"))
+                                || (id == AV_CODEC_ID_FLAC && demuxer == "flac");
+    // Le compte est en échantillons seulement si la base de temps du flux est 1 / fréquence.
+    if (exactContainer && s->duration != AV_NOPTS_VALUE && s->duration > 0 && s->time_base.num == 1
+        && s->time_base.den == rate && s->start_time <= 0)
+        return std::optional<std::int64_t>(s->duration);
+    return std::optional<std::int64_t>();
+}
+
 Result<FrameCount> exactFrameCount(const QString& path)
 {
     std::int64_t header = 0;
@@ -133,18 +182,12 @@ Result<FrameCount> exactFrameCount(const QString& path)
         Opened o;
         if (auto r = openMedia(path, o); !r.ok())
             return r.error();
-        const AVStream* s = o.format->streams[o.stream];
         rate = o.codec->sample_rate;
-        const QByteArray demuxer(o.format->iformat->name);
-        const AVCodecID id = o.codec->codec_id;
-        const bool pcm = id >= AV_CODEC_ID_FIRST_AUDIO && id < AV_CODEC_ID_ADPCM_IMA_QT; // famille PCM de FFmpeg
-        const bool exactContainer = (pcm && (demuxer == "wav" || demuxer == "aiff" || demuxer == "w64"))
-                                    || (id == AV_CODEC_ID_FLAC && demuxer == "flac");
-        // Le compte est en échantillons seulement si la base de temps du flux est 1 / fréquence.
-        if (exactContainer && s->duration != AV_NOPTS_VALUE && s->duration > 0 && s->time_base.num == 1
-            && s->time_base.den == rate && s->start_time <= 0)
-            header = s->duration;
     }
+    auto fromHeader = headerFrameCount(path);
+    if (!fromHeader.ok())
+        return fromHeader.error();
+    header = fromHeader.value().value_or(0);
     if (header > 0)
         return FrameCount{header, rate, true};
     auto counted = countFrames(path);

@@ -2,11 +2,14 @@
 #include "audio/SourceReader.h"
 #include "media_library/MediaProbeService.h"
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <atomic>
+#include <map>
 #include <mutex>
 
 using namespace cueba;
@@ -53,7 +56,8 @@ private slots:
         l.attach(s);
         for (const QString& p : {wav, mp3(), file("absent.wav"), text})
             s.request(p);
-        QTRY_VERIFY(s.cached(wav) && s.cached(mp3()) && s.cached(file("absent.wav")) && s.cached(text));
+        const auto done = [&](const QString& path) { return s.cached(path) && !s.cached(path)->durationPending; };
+        QTRY_VERIFY(done(wav) && done(mp3()) && done(file("absent.wav")) && done(text));
 
         const auto w = *s.cached(wav);
         QCOMPARE(w.status, MediaFileInfo::Status::Ready);
@@ -90,6 +94,61 @@ private slots:
         QTRY_COMPARE(s.cached(wav)->status, MediaFileInfo::Status::Missing);
     }
 
+    void kindRecognisedByContentNotExtension()
+    {
+        // Étape 7 (décision C) : genre reconnu par le contenu. MP4 audio seul : audio ; MP4 avec
+        // vraie vidéo (avec ou sans son) : vidéo ; MP3 avec pochette : audio (pochette ignorée) ;
+        // texte nommé « .mp3 » : illisible ; dossier : refusé ; examen toujours répondu.
+        const QString audioMp4 = file("audio seul.mp4");
+        QVERIFY(writeTones({audioMp4, "mp4", "aac", 48000, 2, 48000, {440.0, 660.0}, 0.3}).isEmpty());
+        const QString videoMp4 = file("film.mp4");
+        QVERIFY2(writeVideo(videoMp4, "mp4", true).isEmpty(), qPrintable(writeVideo(videoMp4, "mp4", true)));
+        const QString silentVideo = file("film muet.mp4");
+        QVERIFY(writeVideo(silentVideo, "mp4", false).isEmpty());
+        const QString cover = file("avec pochette.mp3");
+        QVERIFY2(writeMp3WithCover(mp3(), cover).isEmpty(), qPrintable(writeMp3WithCover(mp3(), cover)));
+        const QString fake = file("faux son.mp3");
+        {
+            QFile f(fake);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("Ceci est un texte, pas un MP3.\n");
+        }
+        const QString folder = file("un dossier.wav");
+        QVERIFY(QDir().mkpath(folder));
+        // Contrôle direct des flux (FFmpeg) : la pochette est bien une image attachée.
+        const auto streams = audio::probeStreams(cover);
+        QVERIFY(streams.ok());
+        QVERIFY(streams.value().hasAudio && streams.value().hasCoverArt && !streams.value().hasVideo);
+        // Et le son se décode comme l'original (la pochette ne gêne pas la lecture).
+        QCOMPARE(audio::countFrames(cover).value(), audio::countFrames(mp3()).value());
+
+        media::MediaProbeService s;
+        std::mutex m;
+        std::map<QString, MediaFileInfo> got;
+        for (const QString& p : {audioMp4, videoMp4, silentVideo, cover, fake, folder, file("absent.flac")})
+            s.inspect(p, [&](const MediaFileInfo& i) {
+                std::lock_guard lock(m);
+                got[i.path] = i;
+            });
+        QTRY_VERIFY_WITH_TIMEOUT(([&] { std::lock_guard lock(m); return got.size() == 7; }()), 10000);
+        std::lock_guard lock(m);
+        QCOMPARE(got[audioMp4].kind, MediaFileInfo::Kind::Audio);
+        QCOMPARE(got[audioMp4].status, MediaFileInfo::Status::Ready);
+        QCOMPARE(got[videoMp4].kind, MediaFileInfo::Kind::Video);
+        QCOMPARE(got[silentVideo].kind, MediaFileInfo::Kind::Video);
+        QCOMPARE(got[cover].kind, MediaFileInfo::Kind::Audio);
+        QVERIFY(got[cover].hasCoverArt);
+        QCOMPARE(got[fake].status, MediaFileInfo::Status::Unreadable);
+        QCOMPARE(got[fake].error, QStringLiteral("« faux son.mp3 » n'est pas un fichier audio ou vidéo lisible (contenu non reconnu)."));
+        QCOMPARE(got[folder].status, MediaFileInfo::Status::Unreadable);
+        QVERIFY(got[folder].error.contains(QStringLiteral("est un dossier")));
+        QCOMPARE(got[file("absent.flac")].status, MediaFileInfo::Status::Missing);
+        // Fichier déjà connu et inchangé : l'examen répond quand même.
+        std::atomic<bool> again{false};
+        s.inspect(audioMp4, [&](const MediaFileInfo& i) { again = i.kind == MediaFileInfo::Kind::Audio; });
+        QTRY_VERIFY(again);
+    }
+
     void oneHourFilesNeverBlockTheCaller()
     {
         // Une heure en WAV (durée lue dans l'en-tête) et une heure de MP3 (décompte complet).
@@ -117,8 +176,10 @@ private slots:
         s.request(wav);
         const qint64 requestNs = t.nsecsElapsed();
         QVERIFY2(requestNs < 5'000'000, qPrintable(QString::number(requestNs))); // rend la main aussitôt
-        QVERIFY(!s.cached(longMp3)); // le décompte est encore en cours : rien d'inventé entre-temps
-        QTRY_VERIFY_WITH_TIMEOUT(s.cached(longMp3) && s.cached(wav), 120000);
+        // Le décompte est encore en cours : au plus l'en-tête est connu, sans durée inventée.
+        if (const auto early = s.cached(longMp3))
+            QVERIFY(early->durationPending && !early->duration);
+        QTRY_VERIFY_WITH_TIMEOUT(s.cached(longMp3) && !s.cached(longMp3)->durationPending && s.cached(wav), 120000);
         const qint64 ms = t.elapsed();
 
         const auto w = *s.cached(wav);
@@ -142,15 +203,24 @@ private slots:
         // n'appelle plus l'écouteur.
         const QString longMp3 = file("heure.mp3"); // créé par le test précédent
         QVERIFY(QFile::exists(longMp3));
-        bool called = false;
+        // L'en-tête est annoncé tout de suite (étape 7) ; ce qui compte : après setListener(nul),
+        // plus aucun appel, même quand le décompte en cours se termine.
+        std::atomic<bool> cleared{false}, calledAfterClear{false};
+        bool inspected = false;
         {
             media::MediaProbeService s;
-            s.setListener([&](const MediaFileInfo&) { called = true; });
+            s.setListener([&](const MediaFileInfo&) {
+                if (cleared)
+                    calledAfterClear = true;
+            });
             s.request(longMp3);
+            s.inspect(longMp3, [&](const MediaFileInfo&) { inspected = true; }); // en attente : abandonné
             QTest::qWait(20);
             s.setListener(nullptr);
+            cleared = true;
         }
-        QVERIFY(!called);
+        QVERIFY(!calledAfterClear);
+        Q_UNUSED(inspected); // selon le moment, l'examen a pu répondre ou être abandonné : jamais après destruction
     }
 };
 

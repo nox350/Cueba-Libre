@@ -9,6 +9,12 @@
   - un format plus récent est refusé sans modifier le fichier ;
   - les fragments du presse-papiers passent aussi au format 2 ;
   - jeu de test : un vrai projet au format 1, produit par la version d'avant l'étape 7 (`tests/data/projet-format1`).
+- Bibliothèque multimédia (étape 7.2) :
+  - le genre du média est reconnu **par le contenu** (`probeStreams`) : audio ; vraie vidéo ; image ; pochette d'album (image attachée, ignorée : le fichier reste audio) ;
+  - les messages d'un fichier illisible, d'un dossier ou d'un fichier introuvable donnent le nom du fichier ;
+  - les résultats arrivent en deux temps : l'en-tête d'abord (genre, flux, durée si l'en-tête la donne exactement), puis la durée exacte après un décompte complet ;
+  - nouvelle méthode `inspect` : elle répond toujours, même pour un fichier déjà connu ;
+  - colonne Durée : « sondage… » pendant le décompte.
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.
