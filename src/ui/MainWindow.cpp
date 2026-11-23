@@ -859,9 +859,9 @@ void MainWindow::onEngineEvent(const EngineEvent& event)
     }
     if (event.type == EngineEvent::Type::Started) {
         const Cue* cue = m_dispatcher->project().findCue(event.cue);
-        if (const auto* a = cue ? cue->paramsAs<AudioParams>() : nullptr) {
-            if (m_probe && !a->file.isEmpty())
-                m_probe->request(a->file); // fichier remplacé sur le disque : relu (sinon rien)
+        if (cue && cue->paramsAs<AudioParams>()) {
+            if (m_probe && !mediaPath(*cue).isEmpty())
+                m_probe->request(mediaPath(*cue)); // fichier remplacé sur le disque : relu (sinon rien)
             // GO : la cue lancée devient la cible seulement si la cible actuelle ne joue plus.
             if (m_playback && (m_target.isNull() || !m_engine->status().active.count(m_target)))
                 setTransportTarget(event.cue);
@@ -881,8 +881,8 @@ void MainWindow::requestProbes()
     if (!m_probe)
         return;
     m_dispatcher->project().forEachCue([this](const Cue& c, int) {
-        if (const auto* a = c.paramsAs<AudioParams>(); a && !a->file.isEmpty() && m_requestedFiles.insert(a->file).second)
-            m_probe->request(a->file);
+        if (c.paramsAs<AudioParams>() && !mediaPath(c).isEmpty() && m_requestedFiles.insert(mediaPath(c)).second)
+            m_probe->request(mediaPath(c));
     });
 }
 
@@ -944,7 +944,7 @@ void MainWindow::refreshPlayback()
         view.title = cueLabel(*target);
         view.times = formatClock(Duration(0));
         if (const auto* a = target->paramsAs<AudioParams>(); a && m_playing.count(m_target)) {
-            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(a->file)), m_playing.at(m_target));
+            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(mediaPath(*target))), m_playing.at(m_target));
             view.times = t.text();
             view.fraction = t.fraction;
             m_lastTargetTimes = t;
@@ -1162,12 +1162,14 @@ void MainWindow::newProject()
 
 Result<void> MainWindow::openFile(const QString& path)
 {
-    auto loaded = loadProjectFile(path, m_types);
+    int version = 0;
+    auto loaded = loadProjectFile(path, m_types, &version);
     if (!loaded.ok())
         return loaded.error();
     if (auto r = m_dispatcher->replaceProject(std::move(loaded).value()); !r.ok())
         return r;
     m_filePath = path;
+    m_fileFormatVersion = version;
     m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_collapsed.clear();
     m_lastError.clear();
@@ -1177,7 +1179,12 @@ Result<void> MainWindow::openFile(const QString& path)
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet ouvert :" << path;
     const auto issues = validateProject(m_dispatcher->project());
-    if (!issues.empty())
+    if (version < kProjectFormatVersion)
+        showStatus(QStringLiteral("Projet au format %1 ouvert : il sera enregistré au format %2, et une copie de "
+                                  "l'original sera gardée à côté (« .v%1.bak »).")
+                       .arg(version)
+                       .arg(kProjectFormatVersion));
+    else if (!issues.empty())
         showStatus(QStringLiteral("Projet ouvert : %1 problème(s) détecté(s), voir la colonne État.").arg(issues.size()));
     else
         showStatus(QStringLiteral("Projet ouvert."));
@@ -1186,14 +1193,29 @@ Result<void> MainWindow::openFile(const QString& path)
 
 Result<void> MainWindow::saveToFile(const QString& path)
 {
+    // Premier enregistrement, au même endroit, d'un projet lu dans un ancien format : l'original
+    // est d'abord copié (jamais écrasé sans copie).
+    QString backup;
+    if (QFileInfo(path) == QFileInfo(m_filePath)) {
+        auto b = backupBeforeMigratedSave(path, m_fileFormatVersion);
+        if (!b.ok())
+            return b.error();
+        backup = b.value();
+    }
     if (auto r = saveProjectFile(m_dispatcher->project(), path); !r.ok())
         return r;
+    m_fileFormatVersion = kProjectFormatVersion;
+    if (!backup.isEmpty())
+        qCInfo(lcProject).noquote() << "Copie de l'original avant migration :" << backup;
     m_filePath = path;
     m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_dispatcher->markSaved();
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet enregistré :" << path;
-    showStatus(QStringLiteral("Projet enregistré."));
+    showStatus(backup.isEmpty() ? QStringLiteral("Projet enregistré.")
+                                : QStringLiteral("Projet enregistré au format %1 ; l'original est gardé dans « %2 ».")
+                                      .arg(kProjectFormatVersion)
+                                      .arg(QFileInfo(backup).fileName()));
     return {};
 }
 

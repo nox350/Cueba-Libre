@@ -23,7 +23,8 @@ std::optional<Duration> passLength(const AudioParams& params, const std::optiona
 
 // Colonne « Durée » d'une cue Audio : « 01:23.4 », « 3 × 01:23.4 », « ∞ (passe de 01:23.4) »,
 // « sondage… », « fichier introuvable », « illisible », « inconnue ».
-QString audioDurationText(const AudioParams& params, const std::optional<MediaFileInfo>& info, bool probing);
+QString audioDurationText(const QString& file, const AudioParams& params, const std::optional<MediaFileInfo>& info,
+                          bool probing);
 
 struct PlaybackTimes {
     Duration elapsed{0};                 // depuis le début (boucle infinie : dans la passe en cours)

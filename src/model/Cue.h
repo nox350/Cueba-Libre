@@ -80,5 +80,8 @@ private:
 
 // Libellé lisible d'une cue pour les messages : « 1.2 Nom », « Nom », « 1.2 » ou « (sans nom) ».
 QString cueLabel(const Cue& cue);
+// Chemin absolu du média de la cue (vide : aucun). Dans le fichier du projet, il est écrit relatif
+// au dossier du projet quand le média s'y trouve (voir ProjectFormat).
+inline QString mediaPath(const Cue& cue) { return cue.media ? cue.media->path : QString(); }
 
 } // namespace cueba

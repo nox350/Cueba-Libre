@@ -105,7 +105,7 @@ class TstProject : public QObject {
         // Cue Audio (phase 3) : tous ses paramètres.
         Cue audio = makeCue(*types, cuetype::Audio, "12", "Forêt");
         auto* ap = audio.paramsAs<AudioParams>();
-        ap->file = mediaPath;
+        audio.media = MediaRef{mediaPath, std::nullopt, std::nullopt};
         ap->in = Duration(250000);
         ap->out = Duration(1750000);
         ap->levelDb = -6.5;
@@ -172,10 +172,155 @@ private slots:
         }
     }
 
+    void format1ProjectOpensSavesAndReopensWithoutLoss()
+    {
+        // Étape 7 (décision E) : un vrai projet au format 1, produit par la version d'avant
+        // l'étape 7 (tests/data/projet-format1, voir son README) : ouverture, reprise du fichier
+        // de la cue Audio dans sa référence de média, enregistrement au format 2, réouverture.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Le Songe.cueba"));
+        QVERIFY(QFile::copy(QStringLiteral(CUEBA_TEST_DATA_DIR "/projet-format1/Le Songe.cueba"), path));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        const QJsonObject v1 = QJsonDocument::fromJson(raw.readAll()).object();
+        raw.close();
+        QCOMPARE(v1.value(u"formatVersion").toInt(), 1);
+        QString legacyFile;
+        for (const QJsonValue& c : v1.value(u"cues").toArray())
+            if (c.toObject().value(u"type").toString() == cuetype::Audio)
+                legacyFile = c.toObject().value(u"params").toObject().value(u"file").toString();
+        QCOMPARE(legacyFile, QStringLiteral("/tmp/cueba-fixture/projet-format1/medias/Forêt d'été 01.wav"));
+
+        auto loaded = loadProjectFile(path, types);
+        QVERIFY2(loaded.ok(), loaded.ok() ? "" : qPrintable(loaded.error().message));
+        const Project& first = loaded.value();
+        QCOMPARE(first.cueCount(), size_t(7));
+        const Cue* audio = nullptr;
+        const Cue* memo = nullptr;
+        first.forEachCue([&](const Cue& c, int) {
+            if (c.type() == cuetype::Audio)
+                audio = &c;
+            if (c.number.text() == QStringLiteral("A.3"))
+                memo = &c;
+        });
+        QVERIFY(audio && memo);
+        QCOMPARE(mediaPath(*audio), legacyFile); // repris de « file », sans perte
+        const auto* ap = audio->paramsAs<AudioParams>();
+        QCOMPARE(ap->in, Duration(250000));
+        QCOMPARE(ap->out, std::optional<Duration>(Duration(1750000)));
+        QCOMPARE(ap->levelDb, -6.5);
+        QCOMPARE(ap->loop.count, 3);
+        QCOMPARE(ap->output, QStringLiteral("Retours"));
+        // Média relatif du format 1 (cue Mémo) : résolu par rapport au nouveau dossier.
+        QCOMPARE(mediaPath(*memo), QDir(dir.path()).filePath(QStringLiteral("medias/Forêt d'été 01.wav")));
+
+        QVERIFY(saveProjectFile(first, path).ok());
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        const QJsonObject v2 = QJsonDocument::fromJson(raw.readAll()).object();
+        raw.close();
+        QCOMPARE(v2.value(u"formatVersion").toInt(), 2);
+        for (const QJsonValue& c : v2.value(u"cues").toArray())
+            if (c.toObject().value(u"type").toString() == cuetype::Audio) {
+                QVERIFY(!c.toObject().value(u"params").toObject().contains(u"file"));
+                QCOMPARE(c.toObject().value(u"media").toObject().value(u"path").toString(), legacyFile);
+                QVERIFY(c.toObject().value(u"media").toObject().value(u"absolute").toBool()); // hors du dossier
+            }
+        auto again = loadProjectFile(path, types);
+        QVERIFY(again.ok());
+        QVERIFY(again.value() == first);
+    }
+
+    void audioMediaRelativeToProjectFolder()
+    {
+        // Décision A : relatif seulement pour un média rangé dans le dossier du projet (sous-dossiers
+        // compris), absolu sinon ; projet copié avec son dossier : médias retrouvés ; noms accentués
+        // et avec espaces ; un projet jamais enregistré puis « Enregistrer sous » deux fois : aucune
+        // cue ne perd son fichier.
+        QTemporaryDir root;
+        const QString show = root.filePath(QStringLiteral("Mon Spectacle"));
+        const QString other = root.filePath(QStringLiteral("Ailleurs"));
+        QVERIFY(QDir().mkpath(show + QStringLiteral("/médias/scène 1")) && QDir().mkpath(other));
+        const QString inside = show + QStringLiteral("/médias/scène 1/Forêt d'été 01.wav");
+        const QString outside = root.filePath(QStringLiteral("Bibliothèque/pluie.wav"));
+
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("Sans titre"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
+        Cue a = makeCue(*types, cuetype::Audio, "1", "Forêt");
+        a.media = MediaRef{inside, std::nullopt, std::nullopt};
+        Cue c = makeCue(*types, cuetype::Audio, "2", "Pluie");
+        c.media = MediaRef{outside, std::nullopt, std::nullopt};
+        const CueId aId = addCue(b, std::move(a), ContainerRef::list(list));
+        const CueId cId = addCue(b, std::move(c), ContainerRef::list(list));
+        const Project untitled = std::move(b).build();
+        // Jamais enregistré : en mémoire, les chemins sont absolus.
+        QCOMPARE(mediaPath(*untitled.findCue(aId)), inside);
+
+        const auto mediaJson = [](const QString& file, int index) {
+            QFile f(file);
+            if (!f.open(QIODevice::ReadOnly))
+                qFatal("lecture");
+            return QJsonDocument::fromJson(f.readAll()).object().value(u"cues").toArray()[index].toObject().value(u"media").toObject();
+        };
+        // Enregistrer sous, dans le dossier du spectacle : relatif pour le média rangé dedans.
+        const QString inShow = show + QStringLiteral("/Mon Spectacle.cueba");
+        QVERIFY(saveProjectFile(untitled, inShow).ok());
+        QCOMPARE(mediaJson(inShow, 0).value(u"path").toString(), QStringLiteral("médias/scène 1/Forêt d'été 01.wav"));
+        QVERIFY(!mediaJson(inShow, 0).contains(u"absolute"));
+        QCOMPARE(mediaJson(inShow, 1).value(u"path").toString(), outside);
+        QVERIFY(mediaJson(inShow, 1).value(u"absolute").toBool());
+        // Enregistrer sous, ailleurs : tout redevient absolu ; rien n'est perdu.
+        const QString inOther = other + QStringLiteral("/Copie.cueba");
+        QVERIFY(saveProjectFile(untitled, inOther).ok());
+        QCOMPARE(mediaJson(inOther, 0).value(u"path").toString(), inside);
+        QVERIFY(mediaJson(inOther, 0).value(u"absolute").toBool());
+        for (const QString& file : {inShow, inOther}) {
+            auto r = loadProjectFile(file, types);
+            QVERIFY(r.ok());
+            QCOMPARE(mediaPath(*r.value().findCue(aId)), inside);
+            QCOMPARE(mediaPath(*r.value().findCue(cId)), outside);
+        }
+
+        // Dossier du spectacle copié ailleurs (avec ses médias) : le média rangé dedans suit la copie.
+        const QString moved = root.filePath(QStringLiteral("Tournée/Mon Spectacle"));
+        QVERIFY(QDir().mkpath(moved));
+        QVERIFY(QFile::copy(inShow, moved + QStringLiteral("/Mon Spectacle.cueba")));
+        auto r = loadProjectFile(moved + QStringLiteral("/Mon Spectacle.cueba"), types);
+        QVERIFY(r.ok());
+        QCOMPARE(mediaPath(*r.value().findCue(aId)), moved + QStringLiteral("/médias/scène 1/Forêt d'été 01.wav"));
+        QCOMPARE(mediaPath(*r.value().findCue(cId)), outside); // absolu : inchangé
+    }
+
+    void newerFormatRefusedWithoutTouchingTheFile()
+    {
+        // Une version plus ancienne refuse un projet d'un format plus récent, sans le modifier :
+        // simulé ici par un format au-delà de celui de cette version.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("futur.cueba"));
+        QJsonObject root = minimalProject();
+        root.insert(QStringLiteral("formatVersion"), kProjectFormatVersion + 1);
+        const QByteArray bytes = QJsonDocument(root).toJson();
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(bytes);
+        }
+        const QDateTime before = QFileInfo(path).lastModified();
+        auto r = loadProjectFile(path, types);
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().code, ErrorCode::UnsupportedVersion);
+        QVERIFY(r.error().message.contains(QStringLiteral("mettez à jour")));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), bytes);
+        QCOMPARE(QFileInfo(path).lastModified(), before);
+    }
+
     void futureVersionRefused()
     {
         QJsonObject root = minimalProject();
-        root.insert(QStringLiteral("formatVersion"), 2);
+        root.insert(QStringLiteral("formatVersion"), kProjectFormatVersion + 1);
         auto r = deserializeProject(QJsonDocument(root).toJson(), types, {});
         QVERIFY(!r.ok());
         QCOMPARE(r.error().code, ErrorCode::UnsupportedVersion);

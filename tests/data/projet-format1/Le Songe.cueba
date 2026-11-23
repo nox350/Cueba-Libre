@@ -1,0 +1,182 @@
+{
+    "application": {
+        "name": "Cueba - Libre"
+    },
+    "cueLists": [
+        {
+            "children": [
+                "e32f12c0-c456-478d-b28b-7ae07d0a7275",
+                "478081b6-5fac-4613-a001-962544a065ee"
+            ],
+            "id": "f2f7a5b7-2238-45d7-a96b-6ec43b323408",
+            "name": "Liste principale"
+        },
+        {
+            "children": [
+                "732002af-fc69-44d1-9039-d3a53e53c8bf",
+                "d6b875d7-9f06-4bee-938a-7c7506b59fd2",
+                "ef085d9c-764c-4261-9ca0-f8bf67aae879"
+            ],
+            "id": "fbf01ee9-b956-4bf5-b2d9-ba9ca85e96f6",
+            "name": "Bis"
+        }
+    ],
+    "cues": [
+        {
+            "children": [
+                "a5b32ccb-ff21-40c9-a681-e726255fd35e",
+                "29d98a66-a821-4f90-ac6a-320ba280c4bb"
+            ],
+            "color": "purple",
+            "continueMode": "none",
+            "description": "",
+            "enabled": true,
+            "id": "e32f12c0-c456-478d-b28b-7ae07d0a7275",
+            "name": "Ouverture",
+            "notes": "",
+            "number": "1",
+            "params": {
+                "loop": {
+                    "count": 3
+                },
+                "mode": "parallel"
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+            ],
+            "type": "group"
+        },
+        {
+            "color": "none",
+            "continueMode": "autoContinue",
+            "description": "Description accentuée : éàç",
+            "enabled": true,
+            "id": "a5b32ccb-ff21-40c9-a681-e726255fd35e",
+            "name": "Pause « longue »",
+            "notes": "Attendre le noir salle\nligne 2",
+            "number": "1.1a",
+            "params": {
+                "duration": 2500000
+            },
+            "postWait": 3000000,
+            "preWait": 125000,
+            "targets": [
+            ],
+            "type": "wait"
+        },
+        {
+            "color": "none",
+            "continueMode": "none",
+            "description": "",
+            "enabled": false,
+            "id": "29d98a66-a821-4f90-ac6a-320ba280c4bb",
+            "media": {
+                "modified": "2026-11-02T10:00:00.125Z",
+                "path": "medias/Forêt d'été 01.wav",
+                "size": 52428800
+            },
+            "name": "",
+            "notes": "",
+            "number": "A.3",
+            "params": {
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+            ],
+            "type": "memo"
+        },
+        {
+            "color": "none",
+            "continueMode": "none",
+            "description": "",
+            "enabled": true,
+            "id": "478081b6-5fac-4613-a001-962544a065ee",
+            "name": "Coupe",
+            "notes": "",
+            "number": "2",
+            "params": {
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+                "a5b32ccb-ff21-40c9-a681-e726255fd35e",
+                "8ec357ad-ff9a-4c4f-b28b-8b9aec29ad45"
+            ],
+            "type": "stop"
+        },
+        {
+            "color": "none",
+            "continueMode": "autoFollow",
+            "description": "",
+            "enabled": true,
+            "id": "732002af-fc69-44d1-9039-d3a53e53c8bf",
+            "name": "Relance",
+            "notes": "",
+            "number": "10",
+            "params": {
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+                "e32f12c0-c456-478d-b28b-7ae07d0a7275"
+            ],
+            "type": "start"
+        },
+        {
+            "children": [
+            ],
+            "color": "none",
+            "continueMode": "none",
+            "description": "",
+            "enabled": true,
+            "id": "d6b875d7-9f06-4bee-938a-7c7506b59fd2",
+            "name": "",
+            "notes": "",
+            "number": "11",
+            "params": {
+                "loop": {
+                    "count": 1
+                },
+                "mode": "sequential"
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+            ],
+            "type": "group"
+        },
+        {
+            "color": "none",
+            "continueMode": "none",
+            "description": "",
+            "enabled": true,
+            "id": "ef085d9c-764c-4261-9ca0-f8bf67aae879",
+            "name": "Forêt",
+            "notes": "",
+            "number": "12",
+            "params": {
+                "balance": -0.25,
+                "fadeIn": 100000,
+                "fadeOut": 2000000,
+                "fadeShape": "sCurve",
+                "file": "/tmp/cueba-fixture/projet-format1/medias/Forêt d'été 01.wav",
+                "in": 250000,
+                "level": -6.5,
+                "loops": 3,
+                "out": 1750000,
+                "output": "Retours"
+            },
+            "postWait": 0,
+            "preWait": 0,
+            "targets": [
+            ],
+            "type": "audio"
+        }
+    ],
+    "format": "cueba-libre-project",
+    "formatVersion": 1,
+    "name": "Le Songe — création",
+    "projectId": "6ffa6c7b-5eb4-4318-9bd8-1fd674a39dad"
+}

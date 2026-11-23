@@ -244,7 +244,7 @@ public:
         m_cue = cue.id();
         const auto* a = cue.paramsAs<AudioParams>();
         if (!m_file->hasFocus() || !m_file->isModified())
-            m_file->setText(a->file);
+            m_file->setText(mediaPath(cue));
         m_currentLevel = a->levelDb;
         if (!m_level->hasFocus())
             m_level->setValue(a->levelDb);

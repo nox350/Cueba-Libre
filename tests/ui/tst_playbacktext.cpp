@@ -41,30 +41,30 @@ private slots:
     void durationColumn()
     {
         AudioParams p;
-        p.file = QStringLiteral("/m/a.wav");
-        QCOMPARE(audioDurationText(p, std::nullopt, true), QStringLiteral("sondage…"));
-        QCOMPARE(audioDurationText(p, std::nullopt, false), QStringLiteral("inconnue"));
+        QString file = QStringLiteral("/m/a.wav");
+        QCOMPARE(audioDurationText(file, p, std::nullopt, true), QStringLiteral("sondage…"));
+        QCOMPARE(audioDurationText(file, p, std::nullopt, false), QStringLiteral("inconnue"));
         MediaFileInfo missing;
         missing.status = MediaFileInfo::Status::Missing;
-        QCOMPARE(audioDurationText(p, missing, true), QStringLiteral("fichier introuvable"));
+        QCOMPARE(audioDurationText(file, p, missing, true), QStringLiteral("fichier introuvable"));
         MediaFileInfo bad;
         bad.status = MediaFileInfo::Status::Unreadable;
-        QCOMPARE(audioDurationText(p, bad, true), QStringLiteral("illisible"));
-        QCOMPARE(audioDurationText(p, ready(90s), true), QStringLiteral("01:30.0"));
+        QCOMPARE(audioDurationText(file, p, bad, true), QStringLiteral("illisible"));
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QStringLiteral("01:30.0"));
         // Zone [10 s, 40 s[ : 30 s par passe ; fin au-delà du fichier : bornée par sa durée.
         p.in = 10s;
         p.out = 40s;
-        QCOMPARE(audioDurationText(p, ready(90s), true), QStringLiteral("00:30.0"));
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QStringLiteral("00:30.0"));
         p.out = 200s;
-        QCOMPARE(audioDurationText(p, ready(90s), true), QStringLiteral("01:20.0"));
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QStringLiteral("01:20.0"));
         p.out.reset();
         p.in = 0us;
         p.loop.count = 3;
-        QCOMPARE(audioDurationText(p, ready(90s), true), QStringLiteral("3 × 01:30.0"));
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QStringLiteral("3 × 01:30.0"));
         p.loop.count = 0;
-        QCOMPARE(audioDurationText(p, ready(90s), true), QStringLiteral("∞ (passe de 01:30.0)"));
-        p.file.clear();
-        QCOMPARE(audioDurationText(p, ready(90s), true), QString());
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QStringLiteral("∞ (passe de 01:30.0)"));
+        file.clear();
+        QCOMPARE(audioDurationText(file, p, ready(90s), true), QString());
     }
 
     void elapsedRemainingAndPass()

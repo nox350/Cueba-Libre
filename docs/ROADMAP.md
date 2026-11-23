@@ -134,8 +134,18 @@ Plan validé le 2026-11-22 (avec vos ajustements). Étapes :
 3. Décodage et sondage.
 4. Périphériques et moteur.
 5. Type de cue Audio et moteur de cues, avec un chemin minimal pour entendre un son : menu « Nouvelle cue Audio », champ fichier dans l'inspecteur, stéréo sur un seul périphérique (**point d'arrêt**).
-6. Routage, matériel et interface.
-7. Dépôt de fichiers audio, qui ferme GD3 et K15.
+6. Routage, matériel et interface, découpée en 6a, 6b et 6c. **Ordre validé le 2026-11-23 : 6a, puis 7, puis 6c, puis 6b, puis 8.**
+   - **6a** (faite) : saisie en cours, nom automatique, journal, veille, durée réelle et progression, Début / Fin, vumètres.
+   - **6c** (après l'étape 7) : sorties logiques du projet, patch machine, fenêtre Périphériques, matrice de routage par cue, verrou en Spectacle (N10), deux cartes et 8 canaux (N8).
+   - **6b** (après la 6c ; **gardée, voulue par l'utilisateur**) :
+     - repositionnement dans une cue en cours ou en pause : clic sur la barre du panneau, saisie d'un temps mm:ss.t ; précis, sans clic, silence de 30 ms au plus ;
+     - « Lancer à… » une position, sans jamais modifier le Début enregistré ;
+     - relance d'une cue en échec à la position de l'échec ;
+     - commandes sur la cible du transport ;
+     - position journalisée toutes les 5 s ;
+     - actif en Spectacle ;
+     - tests en pause, dans une boucle infinie, au-delà de la fin, pendant un fondu, après le rebranchement, sur MP3, WAV et FLAC.
+7. Dépôt de fichiers audio, qui ferme GD3 et K15 ; chemins relatifs au projet (format 2) ; fichiers manquants et reliaison ; type détecté par le contenu ; « Choisir… » limité aux formats lisibles. **En cours.**
 8. Fin de phase.
 
 Décisions :

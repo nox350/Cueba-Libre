@@ -31,9 +31,10 @@ std::optional<Duration> passLength(const AudioParams& params, const std::optiona
     return std::max(end - params.in, Duration(0));
 }
 
-QString audioDurationText(const AudioParams& params, const std::optional<MediaFileInfo>& info, bool probing)
+QString audioDurationText(const QString& file, const AudioParams& params, const std::optional<MediaFileInfo>& info,
+                          bool probing)
 {
-    if (params.file.isEmpty())
+    if (file.isEmpty())
         return {};
     if (!info)
         return probing ? QStringLiteral("sondage…") : QStringLiteral("inconnue");

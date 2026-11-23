@@ -157,7 +157,7 @@ public:
     Result<std::unique_ptr<CueParams>> readParams(const QJsonObject& json) const override
     {
         auto p = std::make_unique<AudioParams>();
-        p->file = json.value(u"file").toString();
+        // « file » (format 1) est repris par ProjectFormat dans la référence de média de la cue.
         const auto micros = [&](const char* key, Duration& target) -> bool {
             const QString k = QString::fromLatin1(key);
             if (!json.contains(k))
@@ -199,8 +199,7 @@ public:
     QJsonObject writeParams(const CueParams& params) const override
     {
         const auto& p = static_cast<const AudioParams&>(params);
-        QJsonObject o{{QStringLiteral("file"), p.file},
-                      {QStringLiteral("in"), static_cast<double>(p.in.count())},
+        QJsonObject o{{QStringLiteral("in"), static_cast<double>(p.in.count())},
                       {QStringLiteral("level"), p.levelDb},
                       {QStringLiteral("balance"), p.balance},
                       {QStringLiteral("loops"), p.loop.count},
@@ -221,7 +220,7 @@ public:
         const auto issue = [&](const QString& message) {
             out.push_back({cue.id(), IssueKind::InvalidParams, IssueSeverity::Error, message});
         };
-        if (p->file.trimmed().isEmpty())
+        if (mediaPath(cue).trimmed().isEmpty())
             issue(QStringLiteral("La cue « %1 » n'a pas de fichier audio.").arg(cueLabel(cue)));
         if (p->out && *p->out <= p->in)
             issue(QStringLiteral("La cue « %1 » a une fin de zone avant son début.").arg(cueLabel(cue)));

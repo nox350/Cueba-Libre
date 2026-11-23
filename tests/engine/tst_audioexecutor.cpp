@@ -34,7 +34,7 @@ struct Rig {
     {
         Cue c = makeCue(*types, cuetype::Audio, number);
         auto* p = c.paramsAs<AudioParams>();
-        p->file = QStringLiteral("/media/ambiance.wav");
+        c.media = MediaRef{QStringLiteral("/media/ambiance.wav"), std::nullopt, std::nullopt};
         p->levelDb = -3.0;
         p->fadeOut = Duration(1500000);
         p->fadeShape = AudioFadeShape::Linear;
@@ -166,7 +166,7 @@ private slots:
         QVERIFY(none.message(EngineEvent::Type::Error, b).startsWith(QStringLiteral("Moteur audio indisponible")));
         // Fichier vide : refusé par la validation, avant toute lecture.
         Rig v;
-        const CueId c = v.audioCue("1", [](Cue& cue) { cue.paramsAs<AudioParams>()->file.clear(); });
+        const CueId c = v.audioCue("1", [](Cue& cue) { cue.media.reset(); });
         v.build();
         v.engine->start(c);
         QVERIFY(v.message(EngineEvent::Type::Error, c).contains(QStringLiteral("pas de fichier audio")));

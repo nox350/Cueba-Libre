@@ -1,6 +1,14 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Modifié (étape 7)
+- **Format de projet 2** :
+  - le fichier d'une cue Audio est sa référence de média, écrite relative au dossier du projet si le média s'y trouve (sous-dossiers compris), absolue sinon ;
+  - les projets au format 1 s'ouvrent : leur fichier est repris sans perte ;
+  - au premier enregistrement au même endroit, l'original est gardé en `.v1.bak` ;
+  - un format plus récent est refusé sans modifier le fichier ;
+  - les fragments du presse-papiers passent aussi au format 2 ;
+  - jeu de test : un vrai projet au format 1, produit par la version d'avant l'étape 7 (`tests/data/projet-format1`).
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.

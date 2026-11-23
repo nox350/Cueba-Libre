@@ -293,7 +293,7 @@ private slots:
         QVERIFY(refused("pas du json"));
         QVERIFY(refused(serializeProject(p, {}))); // un projet n'est pas un fragment
         QJsonObject future = root;
-        future.insert(QStringLiteral("formatVersion"), 2);
+        future.insert(QStringLiteral("formatVersion"), kFragmentFormatVersion + 1);
         QCOMPARE(deserializeCueFragment(QJsonDocument(future).toJson(), *f.types, {}).error().code,
                  ErrorCode::UnsupportedVersion);
         QJsonObject orphan = root;

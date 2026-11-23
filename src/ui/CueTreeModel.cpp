@@ -151,7 +151,7 @@ void CueTreeModel::setMediaInfo(const MediaFileInfo& info)
     m_media[info.path] = info;
     // Seules les cellules concernées changent (Durée ; État pour le restant).
     for (const auto& [id, node] : m_byCue)
-        if (const auto* a = node->cue->paramsAs<AudioParams>(); a && a->file == info.path) {
+        if (node->cue->paramsAs<AudioParams>() && mediaPath(*node->cue) == info.path) {
             refreshCell(id, Length, {Qt::DisplayRole, Qt::ToolTipRole});
             refreshCell(id, State, {TimesRole, ProgressRole});
         }
@@ -284,8 +284,8 @@ QString CueTreeModel::actionText(const Cue& cue) const
         return formatDuration(w->duration);
     if (const auto* g = cue.paramsAs<GroupParams>())
         return groupModeText(g->mode);
-    if (const auto* a = cue.paramsAs<AudioParams>())
-        return a->file.isEmpty() ? QStringLiteral("(aucun fichier)") : QFileInfo(a->file).fileName();
+    if (cue.paramsAs<AudioParams>())
+        return mediaPath(cue).isEmpty() ? QStringLiteral("(aucun fichier)") : QFileInfo(mediaPath(cue)).fileName();
     const ICueType* type = m_project->types().find(cue.type());
     if (type && type->usesTargets()) {
         QStringList names;
@@ -356,7 +356,7 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             if (role == Qt::EditRole)
                 return {};
             if (const auto* a = cue.paramsAs<AudioParams>())
-                return audioDurationText(*a, mediaInfo(a->file), m_probing);
+                return audioDurationText(mediaPath(cue), *a, mediaInfo(mediaPath(cue)), m_probing);
             if (const auto* w = cue.paramsAs<WaitParams>())
                 return formatClock(w->duration);
             return {};
@@ -389,7 +389,7 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
         const auto snap = m_playback.find(cue.id());
         if (!a || snap == m_playback.end())
             return {};
-        const PlaybackTimes t = playbackTimes(*a, passLength(*a, mediaInfo(a->file)), snap->second);
+        const PlaybackTimes t = playbackTimes(*a, passLength(*a, mediaInfo(mediaPath(cue))), snap->second);
         if (role == TimesRole)
             return t.text();
         return t.fraction < 0 ? QVariant() : QVariant(t.fraction);
@@ -405,7 +405,7 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
     }
     if (role == Qt::ToolTipRole && index.column() == Length) {
         const auto* a = cue.paramsAs<AudioParams>();
-        const auto info = a ? mediaInfo(a->file) : std::nullopt;
+        const auto info = a ? mediaInfo(mediaPath(cue)) : std::nullopt;
         if (!info)
             return {};
         if (info->status != MediaFileInfo::Status::Ready)

@@ -320,9 +320,12 @@ CommandResult audioFile(const Project& p, CueId id, const QString& path)
         auto params = paramsOf<AudioParams>(c, QStringLiteral("Audio"));
         if (!params)
             return params.error();
-        if (c.name.isEmpty() || c.name == nameFromMediaFile(params.value()->file))
+        if (c.name.isEmpty() || c.name == nameFromMediaFile(mediaPath(c)))
             c.name = nameFromMediaFile(path);
-        params.value()->file = path;
+        if (path.isEmpty())
+            c.media.reset();
+        else
+            c.media = MediaRef{path, std::nullopt, std::nullopt};
         return {};
     });
 }

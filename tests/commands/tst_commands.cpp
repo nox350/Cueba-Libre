@@ -130,7 +130,7 @@ private slots:
         const CueId a = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
         CommandDispatcher d(std::move(b).build());
         const auto cue = [&] { return d.project().findCue(a); };
-        const auto file = [&] { return cue()->paramsAs<AudioParams>()->file; };
+        const auto file = [&] { return mediaPath(*cue()); };
 
         QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/Wozzie.mp3")), QStringLiteral("Wozzie"));
         QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/piste.01.flac")), QStringLiteral("piste.01")); // dernière extension seulement

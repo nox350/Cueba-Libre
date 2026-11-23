@@ -78,7 +78,7 @@ private slots:
         QCOMPARE(audio->category(), CueCategory::Media);
         Cue c = makeCue(*types, cuetype::Audio, "1", "Ambiance");
         const auto* p = c.paramsAs<AudioParams>();
-        QVERIFY(p->file.isEmpty() && p->levelDb == 0.0 && p->loop.count == 1 && !p->out);
+        QVERIFY(!c.media && p->levelDb == 0.0 && p->loop.count == 1 && !p->out);
         QCOMPARE(p->output, QStringLiteral("Principale"));
         QCOMPARE(p->fadeShape, AudioFadeShape::EqualPower);
 
@@ -87,13 +87,13 @@ private slots:
         QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
         const CueId empty = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
         Cue bad = makeCue(*types, cuetype::Audio, "2");
-        bad.paramsAs<AudioParams>()->file = QStringLiteral("/n/importe/ou.wav"); // absent : pas une erreur de validation
+        bad.media = MediaRef{QStringLiteral("/n/importe/ou.wav"), std::nullopt, std::nullopt}; // absent : pas une erreur de validation
         bad.paramsAs<AudioParams>()->in = Duration(2000000);
         bad.paramsAs<AudioParams>()->out = Duration(1000000);
         bad.paramsAs<AudioParams>()->balance = 1.5;
         const CueId badId = addCue(b, std::move(bad), ContainerRef::list(list));
         Cue ok = makeCue(*types, cuetype::Audio, "3");
-        ok.paramsAs<AudioParams>()->file = QStringLiteral("/n/importe/ou.wav");
+        ok.media = MediaRef{QStringLiteral("/n/importe/ou.wav"), std::nullopt, std::nullopt};
         const CueId okId = addCue(b, std::move(ok), ContainerRef::list(list));
         const Project project = std::move(b).build();
         const auto messages = [&](CueId id) {

@@ -55,7 +55,7 @@ enum class AudioFadeShape { Linear, EqualPower, SCurve };
 
 // Cue Audio (phase 3). Durées et positions en microsecondes ; niveau en dB.
 struct AudioParams final : CueParamsBase<AudioParams> {
-    QString file;                    // chemin absolu (chemins relatifs au projet : étape 7)
+    // Le fichier lu est la référence de média de la cue (Cue::media, mediaPath()) depuis le format 2.
     Duration in{0};                  // début de la zone lue
     std::optional<Duration> out;     // fin de la zone (exclue) ; vide : fin réelle du fichier
     double levelDb = 0.0;

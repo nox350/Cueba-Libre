@@ -806,13 +806,13 @@ private slots:
         file->setText(QStringLiteral("/media/ambiance.wav"));
         file->setModified(true);
         emit file->editingFinished();
-        QCOMPARE(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file, QStringLiteral("/media/ambiance.wav"));
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cue)), QStringLiteral("/media/ambiance.wav"));
         QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Action).data().toString(), QStringLiteral("ambiance.wav"));
         // Demande B : le nom suit le fichier (une seule étape d'annulation avec le choix).
         QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::Name).data().toString(), QStringLiteral("ambiance"));
         QCOMPARE(w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorName"))->text(), QStringLiteral("ambiance"));
         QVERIFY(w.dispatcher().undo().ok());
-        QVERIFY(w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>()->file.isEmpty());
+        QVERIFY(mediaPath(*w.dispatcher().project().findCue(cue)).isEmpty());
         QVERIFY(w.dispatcher().project().findCue(cue)->name.isEmpty());
         QVERIFY(w.dispatcher().redo().ok());
 
@@ -858,8 +858,7 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&w));
         action(w, "actionNew_audio")->trigger();
         const CueId cue = w.currentCue();
-        QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), cue, QStringLiteral("Fichier"),
-                                                   [](AudioParams& a) { a.file = QStringLiteral("/media/boucle.wav"); })
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, QStringLiteral("/media/boucle.wav"))
                                            .value())
                     .ok());
         auto* loops = w.inspector()->findChild<QSpinBox*>(QStringLiteral("inspectorAudioLoops"));
@@ -895,8 +894,7 @@ private slots:
         action(w, "actionNew_audio")->trigger();
         const CueId b = w.currentCue();
         for (CueId id : {a, b})
-            QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), id, QStringLiteral("f"),
-                                                       [](AudioParams& p) { p.file = QStringLiteral("/media/x.wav"); })
+            QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), id, QStringLiteral("/media/x.wav"))
                                                .value())
                         .ok());
         auto* loops = w.inspector()->findChild<QSpinBox*>(QStringLiteral("inspectorAudioLoops"));
@@ -1453,6 +1451,59 @@ private slots:
         QVERIFY(!right->reading()->clipped);
     }
 
+    void untitledProjectSavedAsTwiceKeepsItsFiles()
+    {
+        // Étape 7 (décision A) : projet « Sans titre », puis Enregistrer sous dans le dossier du
+        // spectacle, puis ailleurs : les cues gardent leur fichier ; chaque fichier se rouvre.
+        QTemporaryDir root;
+        const QString show = root.filePath(QStringLiteral("Mon Spectacle"));
+        QVERIFY(QDir().mkpath(show + QStringLiteral("/médias")));
+        const QString media = show + QStringLiteral("/médias/Forêt d'été 01.wav");
+        MainWindow w;
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, media).value()).ok());
+        QVERIFY(w.saveToFile(show + QStringLiteral("/Mon Spectacle.cueba")).ok());
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cue)), media);
+        QVERIFY(w.saveToFile(root.filePath(QStringLiteral("Copie ailleurs.cueba"))).ok());
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cue)), media);
+        for (const QString& file : {show + QStringLiteral("/Mon Spectacle.cueba"), root.filePath(QStringLiteral("Copie ailleurs.cueba"))}) {
+            MainWindow again;
+            QVERIFY(again.openFile(file).ok());
+            QCOMPARE(mediaPath(*again.dispatcher().project().findCue(cue)), media);
+        }
+    }
+
+    void format1ProjectKeepsACopyBeforeItsFirstSave()
+    {
+        // Étape 7 (décision E) : un projet au format 1 ouvert puis enregistré au même endroit : la
+        // copie « .v1.bak » de l'original est faite d'abord, jamais écrasée ensuite.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Le Songe.cueba"));
+        QVERIFY(QFile::copy(QStringLiteral(CUEBA_TEST_DATA_DIR "/projet-format1/Le Songe.cueba"), path));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        QFile original(path);
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        const QByteArray v1 = original.readAll();
+        original.close();
+        MainWindow w;
+        QVERIFY(w.openFile(path).ok());
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("format 1")));
+        QVERIFY(w.saveToFile(path).ok());
+        const QString backup = path + QStringLiteral(".v1.bak");
+        QFile b(backup);
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), v1);
+        b.close();
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Le Songe.cueba.v1.bak")));
+        QVERIFY(w.saveToFile(path).ok()); // deuxième enregistrement : plus de copie, la première reste
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), v1);
+        MainWindow again;
+        QVERIFY(again.openFile(path).ok());
+        QCOMPARE(again.dispatcher().project().cueCount(), size_t(7));
+    }
+
     void lastErrorStaysOnOneLine()
     {
         // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
@@ -1482,8 +1533,7 @@ private slots:
         MainWindow w; // aucun moteur audio (tests, ou PipeWire absent)
         action(w, "actionNew_audio")->trigger();
         const CueId cue = w.currentCue();
-        QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), cue, QStringLiteral("f"),
-                                                   [](AudioParams& a) { a.file = QStringLiteral("/media/x.wav"); })
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, QStringLiteral("/media/x.wav"))
                                            .value())
                     .ok());
         w.selectCue(cue);

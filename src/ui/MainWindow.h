@@ -9,6 +9,7 @@
 #include "media_api/IAudioEngine.h"
 #include "media_api/IMediaProbe.h"
 #include "platform/SleepInhibitor.h"
+#include "project/ProjectFormat.h"
 #include "settings/Preferences.h"
 #include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
@@ -236,6 +237,7 @@ private:
     bool m_followingPlayhead = false; // sélection déplacée par le moteur : ne pas renvoyer la tête de lecture
     QTreeView* m_view = nullptr;
     QString m_filePath;
+    int m_fileFormatVersion = kProjectFormatVersion; // format du fichier ouvert (ancien : copie avant d'enregistrer)
     std::shared_ptr<IAudioEngine> m_audio;
     std::unique_ptr<PreferencesStore> m_prefsStore;
     Preferences m_prefs;

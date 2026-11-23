@@ -144,7 +144,7 @@ private slots:
         const CueListId list = CueListId::generate();
         QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
         Cue a = test::makeCue(*types, cuetype::Audio, "1");
-        a.paramsAs<AudioParams>()->file = tone;
+        a.media = MediaRef{tone, std::nullopt, std::nullopt};
         a.continueMode = ContinueMode::AutoFollow;
         const CueId audioCue = test::addCue(b, std::move(a), ContainerRef::list(list));
         const CueId memo = test::addCue(b, test::makeCue(*types, cuetype::Memo, "2"), ContainerRef::list(list));

@@ -2,6 +2,7 @@
 
 #include "core/AtomicFile.h"
 #include "core/JsonUtil.h"
+#include "model/BuiltinCueTypes.h"
 #include "model/ModelMutator.h"
 
 #include <QDir>
@@ -162,7 +163,7 @@ Result<MediaRef> mediaFromJson(const QJsonValue& v, const QString& projectDir, c
     return media;
 }
 
-Result<Cue> cueFromJson(const QJsonObject& o, const CueTypeRegistry& types, const QString& projectDir)
+Result<Cue> cueFromJson(const QJsonObject& o, const CueTypeRegistry& types, const QString& projectDir, qint64 formatVersion)
 {
     const CueId id = CueId::fromString(o.value(kId).toString());
     const QString ref = o.value(kId).toString();
@@ -234,6 +235,13 @@ Result<Cue> cueFromJson(const QJsonObject& o, const CueTypeRegistry& types, cons
         if (!media)
             return media.error();
         cue.media = media.value();
+    }
+    // Format 1 : le fichier d'une cue Audio était dans ses paramètres (« file », chemin absolu).
+    // Il est repris dans la référence de média (écrite relative au projet au prochain enregistrement).
+    if (formatVersion < 2 && typeId == cuetype::Audio && !cue.media) {
+        const QString legacy = o.value(kParams).toObject().value(u"file").toString();
+        if (!legacy.isEmpty())
+            cue.media = MediaRef{QDir::cleanPath(legacy), std::nullopt, std::nullopt};
     }
     return cue;
 }
@@ -337,7 +345,7 @@ Result<Project> deserializeProject(const QByteArray& data, std::shared_ptr<const
                 return parseError(QStringLiteral("Le projet fait référence à une cue absente (%1).").arg(id.toString()));
             if (!placed.insert(id).second)
                 return parseError(QStringLiteral("La cue %1 apparaît à deux endroits du projet.").arg(id.toString()));
-            auto cue = cueFromJson(it->second, *types, projectDir);
+            auto cue = cueFromJson(it->second, *types, projectDir, *version);
             if (!cue)
                 return cue.error();
             if (auto r = builder.addCue(std::move(cue).value(), parent); !r)
@@ -411,7 +419,7 @@ Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueType
             const auto it = cueJson.find(id);
             if (it == cueJson.end() || !placed.insert(id).second)
                 return invalid;
-            auto cue = cueFromJson(it->second, types, projectDir);
+            auto cue = cueFromJson(it->second, types, projectDir, *version);
             if (!cue)
                 return cue.error();
             auto children = idsFromJson(it->second.value(kChildren), QStringLiteral("children"));
@@ -434,7 +442,20 @@ Result<void> saveProjectFile(const Project& project, const QString& filePath)
     return writeFileAtomically(filePath, serializeProject(project, dir));
 }
 
-Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const CueTypeRegistry> types)
+Result<QString> backupBeforeMigratedSave(const QString& filePath, int oldFormatVersion)
+{
+    if (oldFormatVersion >= kProjectFormatVersion || !QFileInfo::exists(filePath))
+        return QString();
+    const QString backup = QStringLiteral("%1.v%2.bak").arg(filePath).arg(oldFormatVersion);
+    if (QFileInfo::exists(backup))
+        return backup; // la copie de l'original existe déjà : jamais écrasée
+    if (!QFile::copy(filePath, backup))
+        return Error{ErrorCode::IoError,
+                     QStringLiteral("Copie de sauvegarde « %1 » impossible : le projet n'a pas été enregistré.").arg(backup)};
+    return backup;
+}
+
+Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const CueTypeRegistry> types, int* formatVersion)
 {
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly))
@@ -442,6 +463,10 @@ Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const C
     const QByteArray data = file.readAll();
     if (file.error() != QFileDevice::NoError)
         return Error{ErrorCode::IoError, QStringLiteral("Lecture de « %1 » impossible : %2").arg(filePath, file.errorString())};
+    if (formatVersion) {
+        const auto v = jsonInteger(QJsonDocument::fromJson(data).object().value(u"formatVersion"));
+        *formatVersion = v ? static_cast<int>(*v) : 0;
+    }
     return deserializeProject(data, std::move(types), QFileInfo(filePath).absolutePath());
 }
 

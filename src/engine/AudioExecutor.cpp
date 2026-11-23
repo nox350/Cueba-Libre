@@ -55,7 +55,7 @@ public:
         }
         // Réglages réellement joués, pour relire le journal après coup (P3-1).
         qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : lecture de « %2 », lectures %3, niveau %4 dB, sortie « %5 »")
-                                          .arg(cueLabel(m_c.cue()), params->file,
+                                          .arg(cueLabel(m_c.cue()), mediaPath(m_c.cue()),
                                                params->loop.count == 0 ? QStringLiteral("∞") : QString::number(params->loop.count),
                                                QString::number(params->levelDb, 'f', 1),
                                                params->output.isEmpty() ? QStringLiteral("(première du patch)") : params->output);
@@ -107,7 +107,7 @@ AudioSourceSpec audioSpecFor(const Cue& cue, const AudioParams& p)
 {
     AudioSourceSpec s;
     s.cue = cue.id();
-    s.media.absolutePath = p.file;
+    s.media.absolutePath = mediaPath(cue);
     s.in = MediaTime(p.in.count());
     if (p.out)
         s.out = MediaTime(p.out->count());
@@ -129,7 +129,7 @@ std::unique_ptr<ICueRun> AudioExecutor::createRun(RunContext& context) const
 void AudioExecutor::prepare(const Cue& cue, const Project&) const
 {
     const auto* params = cue.paramsAs<AudioParams>();
-    if (!m_audio || !params || params->file.isEmpty())
+    if (!m_audio || !params || mediaPath(cue).isEmpty())
         return;
     for (const Prepared& p : m_prepared)
         if (p.cue == cue.id() && p.params == *params && p.instance->snapshot().state == PlaybackState::Ready)

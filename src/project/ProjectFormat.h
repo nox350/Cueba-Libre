@@ -13,7 +13,9 @@
 namespace cueba {
 
 // Format de projet JSON v1 (voir docs/ARCHITECTURE.md §5).
-inline constexpr int kProjectFormatVersion = 1;
+// 2 (phase 3, étape 7) : le fichier d'une cue Audio est sa référence de média (chemin relatif au
+// dossier du projet quand le média s'y trouve) ; le format 1 est lu et repris.
+inline constexpr int kProjectFormatVersion = 2;
 inline constexpr char16_t kProjectFormatName[] = u"cueba-libre-project";
 inline constexpr char16_t kProjectFileExtension[] = u"cueba";
 
@@ -28,7 +30,7 @@ Result<Project> deserializeProject(const QByteArray& data, std::shared_ptr<const
                                    const QString& projectDir);
 
 // Fragment de cues (copier-coller, glisser-déposer) : même écriture des cues que le projet.
-inline constexpr int kFragmentFormatVersion = 1;
+inline constexpr int kFragmentFormatVersion = 2; // 2 : comme le projet (étape 7)
 inline constexpr char16_t kFragmentFormatName[] = u"cueba-libre-cues";
 inline constexpr char kFragmentMimeType[] = "application/x-cueba-libre-cues+json";
 QByteArray serializeCueFragment(const CueFragment& fragment, const CueTypeRegistry& types, const QString& projectDir);
@@ -37,6 +39,13 @@ Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueType
                                            const QString& projectDir);
 
 Result<void> saveProjectFile(const Project& project, const QString& filePath);
-Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const CueTypeRegistry> types);
+// formatVersion (facultatif) : reçoit la version du fichier lu (une version ancienne est reprise
+// en mémoire ; voir backupBeforeMigratedSave).
+Result<Project> loadProjectFile(const QString& filePath, std::shared_ptr<const CueTypeRegistry> types,
+                                int* formatVersion = nullptr);
+// Avant le premier enregistrement d'un projet lu dans un format plus ancien, au même endroit :
+// copie de l'original en « <fichier>.v<N>.bak », jamais écrasée si elle existe déjà. Renvoie le
+// chemin de la copie (vide si aucune n'était nécessaire).
+Result<QString> backupBeforeMigratedSave(const QString& filePath, int oldFormatVersion);
 
 } // namespace cueba
