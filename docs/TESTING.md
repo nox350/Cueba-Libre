@@ -252,10 +252,10 @@ Outils : `audio-probe` (miniaudio 0.11.26), `audio-probe-rtaudio` (RtAudio 6.0.1
 À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape : **volume du système vers 20 %**, et **casque retiré des oreilles** (posé à côté).
 1. Lancer l'application :
    ```
-   cd "/home/nox/Documents/Coding/Cueba Libre" && ./build/src/app/cueba-libre
+   cd "<dossier du dépôt>" && ./build/src/app/cueba-libre
    ```
    Puis Édition › Préférences… › onglet **Audio** › « Razer BlackShark V2 X USB Stéréo analogique » › Valider.
-2. Cue › Nouvelle cue Audio. Dans l'inspecteur : Fichier › Choisir… › `/home/nox/Documents/Coding/Wozzie.mp3` ; Lectures : ∞ (0). Sélectionner la cue, GO (Espace). On doit entendre la musique dans le casque posé, en boucle.
+2. Cue › Nouvelle cue Audio. Dans l'inspecteur : Fichier › Choisir… › `~/Documents/Coding/Wozzie.mp3` ; Lectures : ∞ (0). Sélectionner la cue, GO (Espace). On doit entendre la musique dans le casque posé, en boucle.
 3. Débrancher le câble USB de la Razer. Attendu :
    - la cue passe en « Échec », avec l'infobulle « Sortie … perdue » ;
    - l'application ne plante pas ;
@@ -289,7 +289,7 @@ Revérification après ces corrections (2026-11-23, Linux Mint 22, Razer réelle
 
 ### P3-2 — Durée, progression, cible et veille (phase 3, étape 6a, avant les vumètres)
 À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape : **volume du système vers 20 %**, et **casque retiré des oreilles**. Sortie : la Razer, choisie dans Préférences › Audio.
-1. Nouvelle cue Audio, fichier `/home/nox/Documents/Coding/Wozzie.mp3`. Attendu : le nom devient « Wozzie » ; la colonne Durée passe de « sondage… » à « 00:38.2 ».
+1. Nouvelle cue Audio, fichier `~/Documents/Coding/Wozzie.mp3`. Attendu : le nom devient « Wozzie » ; la colonne Durée passe de « sondage… » à « 00:38.2 ».
 2. Lectures : 3, puis GO. Attendu : Durée « 3 × 00:38.2 » ; dans État, « En cours », le temps écoulé et le restant, « passage 1/3 », et une barre fine qui avance ; dans le panneau, « Cible : 1 Wozzie » en grand, les mêmes temps et une barre verte.
 3. Mettre en pause, puis reprendre. Attendu : les temps se figent en pause (barre orange), puis repartent du même endroit.
 4. Lectures : ∞ (nouvelle cue ou après arrêt), GO, attendre 40 s. Attendu : « passage 2/∞ », et le temps écoulé repart de 00:00.
@@ -304,7 +304,7 @@ Résultat (2026-11-23, Linux Mint 22, Razer réelle, exécuté par l'utilisateur
 | 3 | Temps figés en pause, reprise au même endroit, aucun clic ; barre orange en pause, verte en lecture |
 | 4 | Zone Début 00:10.0 / Fin 00:15.0 en boucle infinie : Durée « ∞ (passe de 00:05.0) » ; le même passage de 5 s se répète sans clic à la jonction ; « passage 2/∞ », « 3/∞ », « 4/∞ » ; barre verte |
 | 5 | Arrêt : « arrêtée à … » et barre grise ; retour à « Sélection : » atténuée ; deux cues : la cible reste la première ; changement de cible par la liste déroulante |
-| 6 | « Veille bloquée » affichée, puis retirée ; `systemd-inhibit --list` en Spectacle : « Cueba - Libre 1000 nox 195147 cueba-libre sleep:idle Mode Spectacle block » ; rien après le retour en Édition |
+| 6 | « Veille bloquée » affichée, puis retirée ; `systemd-inhibit --list` en Spectacle : « Cueba - Libre 1000 <utilisateur> <pid> cueba-libre sleep:idle Mode Spectacle block » ; rien après le retour en Édition |
 
 Remarque de l'utilisateur, conforme au fonctionnement prévu : après un GO, la sélection suit la tête de lecture, et « Mettre en pause la sélection » demande donc de resélectionner la cue qui joue. Les commandes qui viseront la cible du transport arrivent en 6b.
 

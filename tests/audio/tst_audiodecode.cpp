@@ -355,7 +355,7 @@ private slots:
     void userFileIfPresent()
     {
         // Fichier réel de l'utilisateur, hors dépôt : seulement s'il existe sur cette machine.
-        const QString wozzie = QStringLiteral("/home/nox/Documents/Coding/Wozzie.mp3");
+        const QString wozzie = QDir::homePath() + QStringLiteral("/Documents/Coding/Wozzie.mp3");
         if (!QFile::exists(wozzie))
             QSKIP("Wozzie.mp3 absent de cette machine");
         const auto info = probe(wozzie);
