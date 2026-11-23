@@ -29,10 +29,10 @@ std::vector<const ICueType*> CueTypeRegistry::types() const
     return out;
 }
 
-const ICueType* CueTypeRegistry::typeForFile(const QString& path) const
+const ICueType* CueTypeRegistry::typeForMedia(MediaKind kind) const
 {
     for (const auto& t : m_types)
-        if (t->acceptsMediaFile(path))
+        if (t->acceptsMedia(kind))
             return t.get();
     return nullptr;
 }

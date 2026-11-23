@@ -27,6 +27,10 @@
 #include <QTreeView>
 #include <QUrl>
 
+#include <QCollator>
+#include <QDir>
+#include <QSet>
+#include <mutex>
 #include <unordered_set>
 
 namespace cueba::ui {
@@ -255,19 +259,165 @@ Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, 
                 index = loc->index;
         return applyListEdit(edit::paste(p, fragment.value(), parent, index));
     }
-    if (data->hasUrls()) {
-        QStringList files;
-        for (const QUrl& url : data->urls()) {
-            if (!url.isLocalFile())
-                return Error{ErrorCode::InvalidArgument,
-                             QStringLiteral("Seuls les fichiers locaux peuvent être déposés : « %1 ».").arg(url.toString())};
-            files << url.toLocalFile();
-        }
-        // Le choix de disposition (cues indépendantes, groupe séquentiel ou parallèle) sera
-        // proposé avec le dépôt de fichiers audio (phase 3, étape 7).
-        return applyListEdit(edit::createFromFiles(p, files, FileDropLayout::Independent, parent, before));
-    }
+    if (data->hasUrls())
+        return dropFiles(data->urls(), parent, before);
     return Error{ErrorCode::InvalidArgument, QStringLiteral("Ce contenu ne peut pas être déposé dans la liste des cues.")};
+}
+
+// ---- Dépôt de fichiers (étape 7) ----
+
+void MainWindow::ProbeRelay::post(int drop, const MediaFileInfo& info)
+{
+    // Appelé dans le fil de sondage : renvoie la réponse vers le thread de la fenêtre.
+    std::lock_guard lock(mutex);
+    if (target)
+        QMetaObject::invokeMethod(target, [w = target, drop, info] { w->onDropInspected(drop, info); }, Qt::QueuedConnection);
+}
+
+namespace {
+// Raison du refus d'un fichier examiné ; vide : il devient une cue Audio.
+QString refusalFor(const MediaFileInfo& info)
+{
+    const QString name = QFileInfo(info.path).fileName();
+    if (info.status == MediaFileInfo::Status::Ready) {
+        switch (info.kind) {
+        case MediaFileInfo::Kind::Audio: return {};
+        case MediaFileInfo::Kind::Video:
+            return QStringLiteral("« %1 » contient de la vidéo : les cues Vidéo arrivent en phase 4.").arg(name);
+        case MediaFileInfo::Kind::Image:
+            return QStringLiteral("« %1 » est une image : les cues Image arrivent en phase 4.").arg(name);
+        case MediaFileInfo::Kind::Unknown: break;
+        }
+    }
+    return info.error.isEmpty() ? QStringLiteral("« %1 » n'est pas lisible.").arg(name) : info.error;
+}
+} // namespace
+
+Result<void> MainWindow::dropFiles(const QList<QUrl>& urls, const ContainerRef& parent, CueId before)
+{
+    if (m_dispatcher->mode() != AppMode::Edit)
+        return Error{ErrorCode::LockedInShowMode, QStringLiteral("Dépôt refusé : le Mode Spectacle verrouille la liste.")};
+    PendingDrop drop{parent, before, {}, {}, {}};
+    for (const QUrl& url : urls) {
+        if (url.isLocalFile())
+            drop.paths << QDir::cleanPath(url.toLocalFile());
+        else
+            drop.refused << QStringLiteral("« %1 » vient d'une page web : enregistrez-le d'abord sur le disque, puis "
+                                           "déposez le fichier enregistré.")
+                                .arg(url.fileName().isEmpty() ? url.toString() : url.fileName());
+    }
+    if (drop.paths.isEmpty())
+        return Error{ErrorCode::InvalidArgument, drop.refused.join(QLatin1Char(' '))};
+    if (!m_probe)
+        return Error{ErrorCode::InvalidState, QStringLiteral("Examen des fichiers indisponible : dépôt impossible.")};
+    const int id = ++m_nextDrop;
+    const QStringList paths = drop.paths;
+    m_pendingDrops.emplace(id, std::move(drop));
+    showStatus(paths.size() == 1 ? QStringLiteral("Analyse du fichier…") : QStringLiteral("Analyse de %1 fichiers…").arg(paths.size()));
+    for (const QString& path : paths)
+        m_probe->inspect(path, [relay = m_probeRelay, id](const MediaFileInfo& info) { relay->post(id, info); });
+    return {};
+}
+
+void MainWindow::onDropInspected(int drop, const MediaFileInfo& info)
+{
+    const auto it = m_pendingDrops.find(drop);
+    if (it == m_pendingDrops.end())
+        return;
+    it->second.results[info.path] = info;
+    if (it->second.results.size() >= static_cast<size_t>(QSet<QString>(it->second.paths.begin(), it->second.paths.end()).size()))
+        finishDrop(drop);
+}
+
+void MainWindow::finishDrop(int id)
+{
+    PendingDrop drop = std::move(m_pendingDrops.at(id));
+    m_pendingDrops.erase(id);
+    std::vector<edit::DroppedFile> accepted;
+    QStringList refused = drop.refused, names;
+    for (const auto& [path, info] : drop.results) {
+        if (const QString why = refusalFor(info); !why.isEmpty())
+            refused << why;
+        else {
+            accepted.push_back({path, MediaKind::Audio});
+            names << QFileInfo(path).fileName();
+        }
+    }
+    if (accepted.empty()) {
+        showError(refused.join(QLatin1Char(' ')));
+        return;
+    }
+    if (m_dispatcher->mode() != AppMode::Edit) { // Spectacle entre-temps
+        showError(QStringLiteral("Dépôt refusé : le Mode Spectacle verrouille la liste."));
+        return;
+    }
+    FileDropLayout layout = FileDropLayout::Independent;
+    ContainerRef parent = drop.parent;
+    CueId before = drop.before;
+    if (accepted.size() > 1) {
+        // Quatrième choix : seulement si un seul groupe est sélectionné.
+        const Project& p = m_dispatcher->project();
+        const std::vector<CueId> selection = selectedCues();
+        const Cue* group = selection.size() == 1 ? p.findCue(selection.front()) : nullptr;
+        if (group && !group->paramsAs<GroupParams>())
+            group = nullptr;
+        // Même ordre que les cues créées : tri naturel (« 2 » avant « 10 »).
+        QCollator collator;
+        collator.setNumericMode(true);
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(names.begin(), names.end(), [&](const QString& a, const QString& b) { return collator.compare(a, b) < 0; });
+        const FileDropRequest request{names, refused, group ? cueLabel(*group) : QString()};
+        std::optional<FileDropChoice> choice;
+        if (m_dropChooser) {
+            choice = m_dropChooser(request);
+        } else {
+            FileDropDialog dialog(request, this);
+            if (dialog.exec() == QDialog::Accepted)
+                choice = dialog.choice();
+        }
+        if (!choice) {
+            showStatus(QStringLiteral("Dépôt annulé : aucune cue créée."));
+            return;
+        }
+        switch (*choice) {
+        case FileDropChoice::Independent: break;
+        case FileDropChoice::SequentialGroup: layout = FileDropLayout::SequentialGroup; break;
+        case FileDropChoice::ParallelGroup: layout = FileDropLayout::ParallelGroup; break;
+        case FileDropChoice::IntoSelectedGroup:
+            if (!group) {
+                showError(QStringLiteral("Aucun groupe sélectionné : rien n'a été créé."));
+                return;
+            }
+            parent = ContainerRef::group(group->id());
+            before = {};
+            break;
+        }
+    }
+    auto created = edit::createFromFiles(m_dispatcher->project(), accepted, layout, parent, before);
+    if (!created.ok()) {
+        showError(created.error().message);
+        return;
+    }
+    const std::vector<CueId> select = created.value().select;
+    if (auto r = applyListEdit(std::move(created)); !r.ok()) {
+        showError(r.error().message);
+        return;
+    }
+    // Groupe réduit où l'on a déposé, ou groupe créé : déplié, pour voir les nouvelles cues.
+    std::vector<CueId> toExpand = select;
+    if (!parent.isList())
+        toExpand.push_back(parent.groupId());
+    for (const CueId& g : toExpand)
+        if (const Cue* c = m_dispatcher->project().findCue(g); c && c->paramsAs<GroupParams>()) {
+            m_collapsed.erase(g);
+            m_view->expand(viewIndex(g));
+        }
+    const QString done = accepted.size() == 1 ? QStringLiteral("1 cue Audio créée.")
+                                              : QStringLiteral("%1 cues Audio créées.").arg(accepted.size());
+    if (refused.isEmpty())
+        showStatus(done);
+    else
+        showError(done + QStringLiteral(" Refusés : ") + refused.join(QLatin1Char(' ')));
 }
 
 Result<void> MainWindow::duplicateSelection() { return applyListEdit(edit::duplicate(m_dispatcher->project(), selectedCues())); }

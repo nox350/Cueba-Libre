@@ -53,8 +53,8 @@ std::vector<CueId> rootChildren(const CommandDispatcher& d) { return d.project()
 
 QByteArray json(const Project& p) { return serializeProject(p, {}); }
 
-// Type de test qui « lit » les fichiers .essai : défini ici seulement, jamais enregistré
-// dans l'application (aucun type intégré n'accepte encore de fichier déposé : étape 7 de la phase 3).
+// Type de test qui lit les images : défini ici seulement, jamais enregistré dans l'application
+// (vérifie que le dépôt passe par le genre du média et non par un type particulier).
 struct TestFileParams final : CueParamsBase<TestFileParams> {
     QString path;
     friend bool operator==(const TestFileParams&, const TestFileParams&) = default;
@@ -75,7 +75,7 @@ public:
     {
         return {{QStringLiteral("path"), static_cast<const TestFileParams&>(p).path}};
     }
-    bool acceptsMediaFile(const QString& path) const override { return path.endsWith(QStringLiteral(".essai")); }
+    bool acceptsMedia(MediaKind kind) const override { return kind == MediaKind::Image; }
     Result<void> assignMediaFile(Cue& cue, const QString& path) const override
     {
         cue.paramsAs<TestFileParams>()->path = path;
@@ -306,32 +306,44 @@ private slots:
         QVERIFY(refused(QJsonDocument(missing).toJson()));
     }
 
-    void createFromFilesRefusedWithoutMediaTypes()
+    void createFromFilesRefusedForUnreadKinds()
     {
-        // Registre réel : aucun type ne lit de fichier ; refus explicite, rien n'est créé.
+        // Registre réel : la vidéo et l'image ne sont lues par aucun type (phase 4) ; refus
+        // explicite avec le nom du fichier, rien n'est créé.
         Fixture f;
         CommandDispatcher d(f.build());
-        auto r = edit::createFromFiles(d.project(), {QStringLiteral("/tmp/musique.wav"), QStringLiteral("/tmp/film.mp4")},
+        auto r = edit::createFromFiles(d.project(),
+                                       {{QStringLiteral("/tmp/musique.wav"), MediaKind::Audio},
+                                        {QStringLiteral("/tmp/film.mp4"), MediaKind::Video}},
                                        FileDropLayout::Independent, ContainerRef::list(f.list), f.m2);
         QVERIFY(!r.ok());
-        QVERIFY(r.error().message.contains(QStringLiteral("musique.wav, film.mp4")));
-        // Le type Audio existe : le message ne l'annonce plus comme futur, il dit quoi faire.
-        QVERIFY(!r.error().message.contains(QStringLiteral("phase 3")));
-        QVERIFY(r.error().message.contains(QStringLiteral("Cue › Nouvelle cue Audio")));
+        QVERIFY(r.error().message.contains(QStringLiteral("film.mp4")));
+        QVERIFY(!r.error().message.contains(QStringLiteral("musique.wav")));
+        QVERIFY(r.error().message.contains(QStringLiteral("rien n'a été créé")));
         QVERIFY(!edit::createFromFiles(d.project(), {}, FileDropLayout::Independent, ContainerRef::list(f.list), {}).ok());
+        // Emplacement disparu (groupe supprimé entre l'analyse et la création) : refus clair.
+        auto gone = edit::createFromFiles(d.project(), {{QStringLiteral("/tmp/a.wav"), MediaKind::Audio}},
+                                          FileDropLayout::Independent, ContainerRef::group(CueId::generate()), {});
+        QVERIFY(!gone.ok());
+        QVERIFY(gone.error().message.contains(QStringLiteral("n'existe plus")));
     }
 
     void createFromFilesLayouts()
     {
-        // Trois dispositions, avec le type de test ; une seule étape d'annulation chacune.
+        // Trois dispositions (le quatrième choix, « dans le groupe sélectionné », est une
+        // disposition indépendante dont l'emplacement est ce groupe) ; une seule étape
+        // d'annulation chacune ; type de test qui lit les images.
         Fixture f;
         QVERIFY(f.types->add(std::make_unique<TestFileType>()).ok());
         CommandDispatcher d(f.build());
         const auto L = ContainerRef::list(f.list);
-        const QStringList files = {QStringLiteral("/son/a.essai"), QStringLiteral("/son/b.essai")};
+        const std::vector<edit::DroppedFile> files = {{QStringLiteral("/son/a.png"), MediaKind::Image},
+                                                {QStringLiteral("/son/b.png"), MediaKind::Image}};
 
         // Un fichier refusé : rien n'est créé.
-        QVERIFY(!edit::createFromFiles(d.project(), {files[0], QStringLiteral("/son/c.wav")}, FileDropLayout::Independent, L, {}).ok());
+        QVERIFY(!edit::createFromFiles(d.project(), {files[0], {QStringLiteral("/son/c.mp4"), MediaKind::Video}},
+                                       FileDropLayout::Independent, L, {})
+                     .ok());
 
         checkRoundTrip(d, must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, L, f.m2)));
         checkRoundTrip(d, must(edit::createFromFiles(d.project(), files, FileDropLayout::SequentialGroup, L, {})));
@@ -348,7 +360,7 @@ private slots:
         QCOMPARE(roots[3], f.m2);
         const Cue* a = d.project().findCue(e.select[0]);
         QCOMPARE(a->name, QStringLiteral("a"));
-        QCOMPARE(a->paramsAs<TestFileParams>()->path, files[0]);
+        QCOMPARE(a->paramsAs<TestFileParams>()->path, files[0].path);
         QCOMPARE(a->number.text(), QStringLiteral("6"));
         QCOMPARE(d.project().findCue(e.select[1])->number.text(), QStringLiteral("7"));
         QVERIFY(d.undo().ok());
@@ -362,12 +374,49 @@ private slots:
         QCOMPARE(d.project().findCue(f.g1)->children()[1], g->id());
         QVERIFY(d.undo().ok());
 
+        // Quatrième choix : à la fin d'un groupe existant (le groupe 1).
+        e = must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, ContainerRef::group(f.g1), {}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        QCOMPARE(d.project().findCue(f.g1)->children().size(), size_t(4));
+        QCOMPARE(d.project().findCue(f.g1)->children()[3], e.select[1]);
+        QVERIFY(d.undo().ok());
+
         // Mode Spectacle : la commande est refusée.
         d.setMode(AppMode::Show);
         const QByteArray before = json(d.project());
         auto refused = d.execute(must(edit::createFromFiles(d.project(), files, FileDropLayout::Independent, L, {})).command);
         QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
         QCOMPARE(json(d.project()), before);
+    }
+
+    void createAudioCuesFromFiles()
+    {
+        // Le vrai type Audio : média de la cue, nom tiré du fichier (accents, espaces, apostrophe),
+        // tri naturel par nom (2 avant 10), une seule annulation pour tout le dépôt.
+        Fixture f;
+        CommandDispatcher d(f.build());
+        const std::vector<edit::DroppedFile> files = {{QStringLiteral("/sons/10 Final.wav"), MediaKind::Audio},
+                                                {QStringLiteral("/sons/Forêt d'été 2.flac"), MediaKind::Audio},
+                                                {QStringLiteral("/sons/2 Ouverture.mp3"), MediaKind::Audio}};
+        ListEdit e = must(edit::createFromFiles(d.project(), files, FileDropLayout::SequentialGroup,
+                                                ContainerRef::list(f.list), {}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const Cue* g = d.project().findCue(e.select.front());
+        QCOMPARE(g->paramsAs<GroupParams>()->mode, GroupMode::Sequential);
+        QStringList names, paths;
+        for (const CueId& id : g->children()) {
+            const Cue* c = d.project().findCue(id);
+            QCOMPARE(c->type(), cuetype::Audio);
+            names << c->name;
+            paths << mediaPath(*c);
+        }
+        QCOMPARE(names, (QStringList{QStringLiteral("2 Ouverture"), QStringLiteral("10 Final"), QStringLiteral("Forêt d'été 2")}));
+        QCOMPARE(paths[2], QStringLiteral("/sons/Forêt d'été 2.flac"));
+        QCOMPARE(d.undoText(), QStringLiteral("Déposer 3 fichiers"));
+        const CueId groupId = g->id(); // g n'est plus valable après l'annulation
+        QVERIFY(d.undo().ok()); // une seule annulation : tout disparaît
+        QVERIFY(!d.project().findCue(groupId));
+        QVERIFY(!d.canUndo());
     }
 
     void moveNotesParallelContext()

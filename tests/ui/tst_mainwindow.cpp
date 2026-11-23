@@ -1,4 +1,5 @@
 #include "ControlPanel.h"
+#include "TestAudioFiles.h"
 #include "CueTreeModel.h"
 #include "Inspector.h"
 #include "LevelMeter.h"
@@ -1504,6 +1505,134 @@ private slots:
         QCOMPARE(again.dispatcher().project().cueCount(), size_t(7));
     }
 
+    void fileDropFromTheFileManager()
+    {
+        // Étape 7 : dépôt réel de fichiers, contenu examiné en arrière-plan par la vraie
+        // bibliothèque multimédia ; un fichier : sans boîte ; plusieurs : boîte des 4 choix (ici
+        // remplacée par une fonction de test) ; refus nommés ; une seule annulation ; groupe réduit.
+        QTemporaryDir dir;
+        const auto wav = [&](const QString& name) {
+            const QString path = dir.filePath(name);
+            if (!writeSilentWav(path, 4800))
+                qFatal("wav");
+            return QUrl::fromLocalFile(path);
+        };
+        const QUrl foret = wav(QStringLiteral("Forêt d'été 01.wav"));
+        const QUrl final10 = wav(QStringLiteral("10 Final.wav"));
+        const QUrl ouverture2 = wav(QStringLiteral("2 Ouverture.wav"));
+        const QString film = dir.filePath(QStringLiteral("film.mp4"));
+        QVERIFY(test::writeVideo(film, "mp4", true).isEmpty());
+        const QString fake = dir.filePath(QStringLiteral("faux son.mp3"));
+        {
+            QFile f(fake);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("texte");
+        }
+        const QUrl web(QStringLiteral("https://exemple.org/pluie.wav"));
+
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        int asked = 0;
+        FileDropRequest lastRequest;
+        std::optional<FileDropChoice> answer;
+        w.setDropChooser([&](const FileDropRequest& r) {
+            ++asked;
+            lastRequest = r;
+            return answer;
+        });
+        const CueListId list = w.dispatcher().project().cueLists().front().id;
+        const auto drop = [&](const QList<QUrl>& urls, const ContainerRef& parent) -> Result<void> {
+            QMimeData mime;
+            mime.setUrls(urls);
+            auto r = w.dropCues(&mime, Qt::CopyAction, parent, {});
+            if (!QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000))
+                qFatal("analyse du dépôt trop longue");
+            return r;
+        };
+
+        // 1. Un seul fichier (accents, apostrophe, espaces) : cue créée sans boîte, nom et média.
+        QVERIFY(drop({foret}, ContainerRef::list(list)).ok());
+        QCOMPARE(asked, 0);
+        QCOMPARE(w.dispatcher().project().cueCount(), size_t(1));
+        const Cue* c = w.dispatcher().project().findCue(w.currentCue());
+        QVERIFY(c && c->type() == cuetype::Audio);
+        QCOMPARE(c->name, QStringLiteral("Forêt d'été 01"));
+        QCOMPARE(mediaPath(*c), foret.toLocalFile());
+        QCOMPARE(w.dispatcher().undoText(), QStringLiteral("Déposer un fichier"));
+
+        // 2. Plusieurs fichiers, dont des refusés : boîte avec 3 acceptés et 3 refus nommés ;
+        //    groupe séquentiel, ordre naturel, une seule annulation.
+        answer = FileDropChoice::SequentialGroup;
+        QVERIFY(drop({final10, QUrl::fromLocalFile(film), ouverture2, QUrl::fromLocalFile(fake), web, foret},
+                     ContainerRef::list(list))
+                    .ok());
+        QCOMPARE(asked, 1);
+        QCOMPARE(lastRequest.accepted, (QStringList{QStringLiteral("2 Ouverture.wav"), QStringLiteral("10 Final.wav"),
+                                                     QStringLiteral("Forêt d'été 01.wav")})); // ordre de création
+        QCOMPARE(lastRequest.refused.size(), 3);
+        const QString refusals = lastRequest.refused.join(QLatin1Char('\n'));
+        QVERIFY(refusals.contains(QStringLiteral("« film.mp4 » contient de la vidéo")));
+        QVERIFY(refusals.contains(QStringLiteral("« faux son.mp3 » n'est pas un fichier audio ou vidéo lisible")));
+        QVERIFY(refusals.contains(QStringLiteral("« pluie.wav » vient d'une page web : enregistrez-le d'abord")));
+        QVERIFY(lastRequest.selectedGroup.isEmpty()); // aucun groupe sélectionné : 4e choix indisponible
+        const Cue* group = w.dispatcher().project().findCue(w.currentCue());
+        QVERIFY(group && group->paramsAs<GroupParams>());
+        QCOMPARE(group->paramsAs<GroupParams>()->mode, GroupMode::Sequential);
+        QStringList names;
+        for (const CueId& id : group->children())
+            names << w.dispatcher().project().findCue(id)->name;
+        QCOMPARE(names, (QStringList{QStringLiteral("2 Ouverture"), QStringLiteral("10 Final"), QStringLiteral("Forêt d'été 01")}));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("3 cues Audio créées. Refusés")));
+        const CueId seq = group->id();
+        QVERIFY(w.dispatcher().undo().ok()); // une seule annulation : le groupe et ses 3 cues
+        QCOMPARE(w.dispatcher().project().cueCount(), size_t(1));
+        QVERIFY(w.dispatcher().redo().ok());
+
+        // 3. Boîte annulée : rien n'est créé.
+        answer.reset();
+        const size_t count = w.dispatcher().project().cueCount();
+        QVERIFY(drop({final10, ouverture2}, ContainerRef::list(list)).ok());
+        QCOMPARE(w.dispatcher().project().cueCount(), count);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Dépôt annulé")));
+
+        // 4. Quatrième choix : le groupe sélectionné, réduit ; les cues vont à sa fin, il se déplie.
+        w.selectCue(seq);
+        w.cueView()->collapse(w.viewIndex(seq));
+        answer = FileDropChoice::IntoSelectedGroup;
+        QVERIFY(drop({final10, ouverture2}, ContainerRef::list(list)).ok());
+        QCOMPARE(lastRequest.selectedGroup, cueLabel(*w.dispatcher().project().findCue(seq)));
+        QCOMPARE(w.dispatcher().project().findCue(seq)->children().size(), size_t(5));
+        QVERIFY(w.cueView()->isExpanded(w.viewIndex(seq)));
+        QCOMPARE(w.selectedCues().size(), size_t(2));
+
+        // 5. Un fichier déposé sur un groupe réduit : à sa fin, groupe déplié.
+        w.cueView()->collapse(w.viewIndex(seq));
+        QVERIFY(drop({foret}, ContainerRef::group(seq)).ok());
+        QCOMPARE(w.dispatcher().project().findCue(seq)->children().size(), size_t(6));
+        QVERIFY(w.cueView()->isExpanded(w.viewIndex(seq)));
+
+        // 6. Tous refusés : message avec les noms, rien n'est créé.
+        const size_t before = w.dispatcher().project().cueCount();
+        QVERIFY(drop({QUrl::fromLocalFile(film), QUrl::fromLocalFile(fake)}, ContainerRef::list(list)).ok());
+        QCOMPARE(w.dispatcher().project().cueCount(), before);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("film.mp4")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("faux son.mp3")));
+
+        // 7. Mode Spectacle : refus immédiat ; et passage en Spectacle pendant l'analyse : refus.
+        w.enterShowMode();
+        QMimeData mime;
+        mime.setUrls({foret});
+        QCOMPARE(w.dropCues(&mime, Qt::CopyAction, ContainerRef::list(list), {}).error().code, ErrorCode::LockedInShowMode);
+        QVERIFY(w.leaveShowMode().ok());
+        QVERIFY(w.dropCues(&mime, Qt::CopyAction, ContainerRef::list(list), {}).ok());
+        w.enterShowMode(); // avant la fin de l'analyse
+        QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingDrop(), 10000);
+        QCOMPARE(w.dispatcher().project().cueCount(), before);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Mode Spectacle")));
+        QVERIFY(w.leaveShowMode().ok());
+    }
+
     void lastErrorStaysOnOneLine()
     {
         // P3-1 : un message long dans « Dernière erreur » ne déborde jamais sur les boutons. Une
@@ -2218,14 +2347,15 @@ private slots:
         QMimeData files;
         files.setUrls({QUrl::fromLocalFile(QStringLiteral("/tmp/musique.wav"))});
         QVERIFY(m->canDropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
+        // Fenêtre sans bibliothèque multimédia : refus, rien n'est créé (le dépôt réel est testé
+        // dans fileDropFromTheFileManager, avec la bibliothèque).
         QVERIFY(!m->dropMimeData(&files, Qt::CopyAction, 0, 0, listRow(w)));
-        QVERIFY(!w.statusBar()->currentMessage().contains(QStringLiteral("phase 3")));
-        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Cue › Nouvelle cue Audio")));
-        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("musique.wav")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Examen des fichiers indisponible")));
         QMimeData remote;
         remote.setUrls({QUrl(QStringLiteral("https://exemple.org/son.wav"))});
-        QVERIFY(w.dropCues(&remote, Qt::CopyAction, ContainerRef::group(outer), {})
-                    .error().message.contains(QStringLiteral("fichiers locaux")));
+        const auto web = w.dropCues(&remote, Qt::CopyAction, ContainerRef::group(outer), {});
+        QVERIFY(web.error().message.contains(QStringLiteral("« son.wav » vient d'une page web")));
+        QVERIFY(web.error().message.contains(QStringLiteral("enregistrez-le d'abord sur le disque")));
         QMimeData text;
         text.setText(QStringLiteral("bonjour"));
         QVERIFY(!m->canDropMimeData(&text, Qt::CopyAction, 0, 0, listRow(w)));

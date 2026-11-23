@@ -2,6 +2,9 @@
 
 #include "model/BuiltinCueTypes.h"
 
+#include "commands/CueCommands.h"
+
+#include <QCollator>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -553,14 +556,23 @@ ListEditResult outOfGroup(const Project& p, const std::vector<CueId>& ids)
     return move(p, roots.value(), groupLoc.parent, next < siblings.size() ? siblings[next] : CueId());
 }
 
-ListEditResult createFromFiles(const Project& p, const QStringList& files, FileDropLayout layout,
+ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files, FileDropLayout layout,
                                const ContainerRef& parent, CueId before)
 {
-    if (files.isEmpty())
+    if (files.empty())
         return Error{ErrorCode::InvalidArgument, QStringLiteral("Aucun fichier déposé.")};
     const auto* children = p.childrenOf(parent);
     if (!children || !p.canContainChildren(parent))
-        return Error{ErrorCode::InvalidArgument, QStringLiteral("Impossible de placer des cues à cet endroit.")};
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("L'emplacement du dépôt n'existe plus (groupe supprimé ou déplacé) : rien n'a été créé.")};
+    // Tri naturel par nom de fichier, puis par chemin (deux fichiers de même nom).
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(files.begin(), files.end(), [&](const DroppedFile& a, const DroppedFile& b) {
+        const int byName = collator.compare(QFileInfo(a.path).fileName(), QFileInfo(b.path).fileName());
+        return byName != 0 ? byName < 0 : a.path < b.path;
+    });
     int index = -1;
     if (!before.isNull()) {
         const auto it = std::find(children->begin(), children->end(), before);
@@ -570,30 +582,28 @@ ListEditResult createFromFiles(const Project& p, const QStringList& files, FileD
     }
     QStringList refused;
     std::vector<const ICueType*> types;
-    for (const QString& file : files) {
-        const ICueType* type = p.types().typeForFile(file);
+    for (const DroppedFile& file : files) {
+        const ICueType* type = p.types().typeForMedia(file.kind);
         if (!type)
-            refused << QFileInfo(file).fileName();
+            refused << QFileInfo(file.path).fileName();
         types.push_back(type);
     }
     if (!refused.isEmpty())
         return Error{ErrorCode::InvalidArgument,
-                     QStringLiteral("Aucun type de cue ne lit ce fichier par dépôt : %1 ; rien n'a été créé. Le dépôt "
-                                    "de fichiers audio n'est pas encore disponible : en attendant, Cue › Nouvelle cue "
-                                    "Audio, puis Fichier › Choisir… dans l'inspecteur.")
+                     QStringLiteral("Aucun type de cue ne lit ce genre de fichier : %1 ; rien n'a été créé.")
                          .arg(refused.join(QStringLiteral(", ")))};
 
     NumberAllocator numbers(p);
     CueFragment fragment;
     std::vector<CueId> created;
-    for (qsizetype i = 0; i < files.size(); ++i) {
-        auto cue = p.types().createCue(types[static_cast<size_t>(i)]->id());
+    for (size_t i = 0; i < files.size(); ++i) {
+        auto cue = p.types().createCue(types[i]->id());
         if (!cue)
             return cue.error();
         Cue c = std::move(cue).value();
-        if (auto r = types[static_cast<size_t>(i)]->assignMediaFile(c, files[i]); !r)
+        if (auto r = types[i]->assignMediaFile(c, files[i].path); !r)
             return r.error();
-        c.name = QFileInfo(files[i]).completeBaseName();
+        c.name = edit::nameFromMediaFile(files[i].path);
         c.number = numbers.next();
         created.push_back(c.id());
         fragment.nodes.push_back({std::move(c), {}});

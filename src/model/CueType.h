@@ -17,6 +17,9 @@ enum class CueCategory { Media, Control, Group, External };
 
 // Descripteur d'un type de cue. Ajouter un type = enregistrer un descripteur ici et un
 // exécuteur dans le moteur ; aucune modification du cœur n'est nécessaire.
+// Genre d'un média, reconnu par son contenu (voir MediaFileInfo::Kind dans media_api).
+enum class MediaKind { Audio, Video, Image };
+
 class ICueType {
 public:
     virtual ~ICueType() = default;
@@ -31,11 +34,10 @@ public:
     virtual QJsonObject writeParams(const CueParams& params) const = 0;
     // Contrôles propres au type, ajoutés à la validation générique.
     virtual void validate(const Cue&, const Project&, std::vector<ValidationIssue>&) const {}
-    // Création depuis un fichier déposé (types média, phase 3). Aucun type intégré ne
-    // l'accepte aujourd'hui. La signature pourra évoluer en phase 3 pour sonder le contenu du
-    // fichier et pas seulement son nom (un .mp4 peut ne contenir que de l'audio).
-    virtual bool acceptsMediaFile(const QString& /*path*/) const { return false; }
-    // Associe le fichier à une cue neuve de ce type (appelée seulement si acceptsMediaFile).
+    // Création depuis un fichier déposé ou choisi : le genre du média est reconnu par son contenu
+    // (bibliothèque multimédia), jamais par son extension ; le type dit s'il le lit.
+    virtual bool acceptsMedia(MediaKind /*kind*/) const { return false; }
+    // Associe le fichier à une cue neuve de ce type (appelée seulement si acceptsMedia).
     virtual Result<void> assignMediaFile(Cue& /*cue*/, const QString& path) const
     {
         return Error{ErrorCode::InvalidArgument,
@@ -48,8 +50,8 @@ public:
     Result<void> add(std::unique_ptr<ICueType> type);
     const ICueType* find(const CueTypeId& id) const;
     std::vector<const ICueType*> types() const;
-    // Premier type enregistré qui accepte ce fichier, ou nul.
-    const ICueType* typeForFile(const QString& path) const;
+    // Premier type enregistré qui lit ce genre de média, ou nul.
+    const ICueType* typeForMedia(MediaKind kind) const;
 
     // Crée une cue neuve (UUID généré, paramètres par défaut) d'un type enregistré.
     Result<Cue> createCue(const CueTypeId& id) const;

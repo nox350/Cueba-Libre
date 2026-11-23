@@ -154,6 +154,12 @@ public:
     CueCategory category() const override { return CueCategory::Media; }
     QString displayName() const override { return QStringLiteral("Audio"); }
     std::unique_ptr<CueParams> createParams() const override { return std::make_unique<AudioParams>(); }
+    bool acceptsMedia(MediaKind kind) const override { return kind == MediaKind::Audio; }
+    Result<void> assignMediaFile(Cue& cue, const QString& path) const override
+    {
+        cue.media = MediaRef{path, std::nullopt, std::nullopt};
+        return {};
+    }
     Result<std::unique_ptr<CueParams>> readParams(const QJsonObject& json) const override
     {
         auto p = std::make_unique<AudioParams>();

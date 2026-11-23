@@ -117,10 +117,16 @@ ListEditResult moveDown(const Project& p, const std::vector<CueId>& ids, const C
 // (juste après lui). Mêmes remarques que move (enchaînement et groupe parallèle).
 ListEditResult intoPreviousGroup(const Project& p, const std::vector<CueId>& ids, const CueVisibility& visible = {});
 ListEditResult outOfGroup(const Project& p, const std::vector<CueId>& ids);
-// Une cue par fichier, du type qui l'accepte (ICueType::acceptsMediaFile), juste avant
-// « before » (à la fin si nul), éventuellement dans un nouveau groupe. Une seule étape
-// d'annulation. Refusé, sans rien créer, si un fichier n'est accepté par aucun type.
-ListEditResult createFromFiles(const Project& p, const QStringList& files, FileDropLayout layout,
+// Une cue par fichier, du type qui lit son genre de média (reconnu par le contenu, voir
+// ICueType::acceptsMedia), juste avant « before » (à la fin si nul), éventuellement dans un
+// nouveau groupe. Ordre : tri naturel par nom de fichier (« 2 » avant « 10 »). Nom de la cue :
+// nom du fichier sans sa dernière extension. Une seule étape d'annulation. Refusé, sans rien
+// créer, si un fichier n'est lu par aucun type ou si l'emplacement n'existe plus.
+struct DroppedFile {
+    QString path;
+    MediaKind kind = MediaKind::Audio;
+};
+ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files, FileDropLayout layout,
                                const ContainerRef& parent, CueId before);
 ListEditResult renumber(const Project& p, const std::vector<CueId>& ids, qint64 start, qint64 increment);
 ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color);

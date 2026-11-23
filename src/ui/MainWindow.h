@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ControlPanel.h"
+#include "FileDropDialog.h"
 #include "PlaybackText.h"
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
@@ -18,6 +19,7 @@
 #include <QMainWindow>
 
 #include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -35,6 +37,7 @@ class QTimer;
 class QTreeView;
 
 class QMimeData;
+class QUrl;
 
 namespace cueba::ui {
 
@@ -101,6 +104,13 @@ public:
     // (Ctrl, ou paquet d'une autre instance), ou fichiers. Une étape d'annulation ; refusé en
     // Mode Spectacle. before : cue devant laquelle déposer (nulle : fin du conteneur).
     Result<void> dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before);
+    // Dépôt de fichiers (étape 7) : examen du contenu en arrière-plan, puis création (boîte des 4
+    // choix pour plusieurs fichiers). Rend la main aussitôt ; refus immédiat s'il n'y a rien à examiner.
+    Result<void> dropFiles(const QList<QUrl>& urls, const ContainerRef& parent, CueId before);
+    bool hasPendingDrop() const { return !m_pendingDrops.empty(); }
+    // Tests : remplace la boîte de choix (vide : dépôt annulé).
+    using DropChooser = std::function<std::optional<FileDropChoice>(const FileDropRequest&)>;
+    void setDropChooser(DropChooser chooser) { m_dropChooser = std::move(chooser); }
     // Monter / descendre d'un cran, entrer dans le groupe précédent, sortir du groupe : la
     // sélection, dans son conteneur ; avec un filtre, la voisine prise en compte est visible.
     Result<void> moveSelection(bool up);
@@ -266,6 +276,27 @@ private:
     QString m_targetOutcome;                        // issue de la cible (arrêt, fin, échec) ; vide : aucune
     void explicitlySelected(CueId cue);             // geste de l'opérateur sur une ligne
     std::unordered_set<QString> m_requestedFiles;
+    // Dépôts de fichiers en cours d'examen (contenu lu en arrière-plan).
+    struct PendingDrop {
+        ContainerRef parent;
+        CueId before;
+        QStringList paths;
+        QStringList refused; // refus déjà connus (adresses web)
+        std::map<QString, MediaFileInfo> results;
+    };
+    void onDropInspected(int drop, const MediaFileInfo& info);
+    void finishDrop(int drop);
+    std::map<int, PendingDrop> m_pendingDrops;
+    int m_nextDrop = 0;
+    DropChooser m_dropChooser;
+    // Relais des réponses de la bibliothèque multimédia (fil de sondage) vers la fenêtre ; détaché
+    // à la destruction : aucune réponse tardive ne vise une fenêtre détruite.
+    struct ProbeRelay {
+        std::mutex mutex;
+        MainWindow* target = nullptr;
+        void post(int drop, const MediaFileInfo& info); // fil de sondage → thread de la fenêtre
+    };
+    std::shared_ptr<ProbeRelay> m_probeRelay;
     // Vumètres (étape 6a) : logique d'affichage par canal de sortie et par cue.
     bool refreshMeters(); // vrai si un vumètre bouge encore (retombée, crête maintenue)
     std::shared_ptr<IAudioMeters> m_meters;

@@ -15,6 +15,15 @@
   - les résultats arrivent en deux temps : l'en-tête d'abord (genre, flux, durée si l'en-tête la donne exactement), puis la durée exacte après un décompte complet ;
   - nouvelle méthode `inspect` : elle répond toujours, même pour un fichier déjà connu ;
   - colonne Durée : « sondage… » pendant le décompte.
+- Dépôt de fichiers audio depuis le gestionnaire de fichiers (étape 7.3, GD3) :
+  - le contenu est examiné en arrière-plan (« Analyse de N fichiers… ») ;
+  - un fichier : la cue est créée là où on l'a déposé ;
+  - plusieurs fichiers : boîte des 4 choix (cues indépendantes, groupe séquentiel, groupe parallèle, à la fin du groupe sélectionné), avec la liste des refus ;
+  - une seule annulation ; nom pris du fichier ; tri naturel par nom ; noms accentués et avec espaces ;
+  - dépôt sur un groupe réduit : le groupe se déplie ;
+  - refus nommés : vidéo et image (phase 4), contenu illisible, dossier, fichier introuvable, et fichier venu d'une page web (« enregistrez-le d'abord sur le disque ») ;
+  - refusé en Mode Spectacle, y compris si l'on y passe pendant l'analyse ;
+  - modèle : `ICueType::acceptsMedia(MediaKind)` remplace `acceptsMediaFile(chemin)`.
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.

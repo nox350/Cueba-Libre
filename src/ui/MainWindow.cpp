@@ -247,6 +247,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
             && (!m_playbackTimer->isActive() || m_playbackTimer->interval() != 33))
             m_playbackTimer->start(33);
     });
+    m_probeRelay = std::make_shared<ProbeRelay>();
+    m_probeRelay->target = this;
     m_playbackTimer = new QTimer(this);
     m_playbackTimer->setInterval(33);
     connect(m_playbackTimer, &QTimer::timeout, this, &MainWindow::refreshPlayback);
@@ -325,6 +327,10 @@ MainWindow::~MainWindow()
 {
     if (m_probe)
         m_probe->setListener(nullptr); // attend un éventuel appel en cours ; plus aucun ensuite
+    {
+        std::lock_guard lock(m_probeRelay->mutex); // idem pour les examens (dépôts) en cours
+        m_probeRelay->target = nullptr;
+    }
     m_playbackTimer->stop();
     qApp->removeEventFilter(this);
     m_view->setModel(nullptr);
