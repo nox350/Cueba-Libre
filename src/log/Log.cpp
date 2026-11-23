@@ -18,6 +18,7 @@ Q_LOGGING_CATEGORY(lcUi, "cueba.ui")
 Q_LOGGING_CATEGORY(lcCommands, "cueba.commands")
 Q_LOGGING_CATEGORY(lcProject, "cueba.project")
 Q_LOGGING_CATEGORY(lcEngine, "cueba.engine")
+Q_LOGGING_CATEGORY(lcAudio, "cueba.audio")
 
 namespace log {
 

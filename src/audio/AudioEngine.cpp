@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 
 #include "SourceReader.h"
+#include "log/Log.h"
 #include "rt/Mixer.h"
 
 #include <QDebug>
@@ -284,8 +285,8 @@ struct AudioEngine::Impl {
                                          ? QStringLiteral("Sortie « %1 » perdue (débranchée ou retirée).").arg(o.description)
                                          : o.status.error);
             // Détail technique (identifiant du nœud, texte du système) : journal seulement.
-            qWarning().noquote() << "Sortie audio perdue :" << o.id
-                                 << (o.status.detail.isEmpty() ? QString() : QStringLiteral("— ") + o.status.detail);
+            qCWarning(lcAudio).noquote() << QStringLiteral("Sortie « %1 » perdue (%2)").arg(o.description, o.id)
+                                         << (o.status.detail.isEmpty() ? QString() : QStringLiteral("— ") + o.status.detail);
         };
         {
             std::lock_guard lock(devicesMutex);
@@ -307,7 +308,12 @@ struct AudioEngine::Impl {
                     if (o.handle >= 0)
                         backend->closeOutput(o.handle);
                     o.handle = -1;
-                    (void)openOutputLocked(o);
+                    if (auto r = openOutputLocked(o); r.ok())
+                        qCInfo(lcAudio).noquote() << QStringLiteral("Sortie « %1 » revenue : rouverte (mixeur neuf, aucune "
+                                                                    "cue ne reprend d'elle-même)").arg(o.description);
+                    else
+                        qCWarning(lcAudio).noquote()
+                            << QStringLiteral("Sortie « %1 » revenue, réouverture impossible : %2").arg(o.description, r.error().message);
                 }
             }
         }

@@ -2,6 +2,7 @@
 #include "engine/CueEngine.h"
 #include "model/BuiltinCueTypes.h"
 #include "support/FakeAudioEngine.h"
+#include "support/LogCapture.h"
 #include "support/ManualClock.h"
 #include "support/ModelHelpers.h"
 
@@ -76,7 +77,12 @@ private slots:
         const CueId next = r.memo("2");
         r.build();
         r.clock.advance(2s);
+        test::LogCapture log;
         r.engine->start(a);
+        // Réglages réellement joués, dans le journal (P3-1 : « Lectures » impossible à retrouver).
+        QVERIFY2(log.contains(QStringLiteral("cueba.engine"),
+                              QStringLiteral("Cue « 1 » : lecture de « /media/ambiance.wav », lectures 1, niveau -3.0 dB, sortie « Retours »")),
+                 qPrintable(log.lines().join(QLatin1Char('\n'))));
         QCOMPARE(r.audio->played.size(), size_t(1));
         const auto& p = *r.audio->played[0];
         QCOMPARE(p.startedAt, r.clock.now());

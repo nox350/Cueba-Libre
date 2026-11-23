@@ -1,5 +1,6 @@
 #include "TestAudioFiles.h"
 #include "audio/AudioEngine.h"
+#include "support/LogCapture.h"
 #include "support/ManualClock.h"
 
 #include <QTemporaryDir>
@@ -305,6 +306,7 @@ private slots:
         auto p = std::move(r.engine->createInstance(spec)).value();
         QVERIFY(p->start(r.clock.now()).ok());
         QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
+        test::LogCapture log;
         auto waiting = std::move(r.engine->createInstance(spec)).value(); // préparée, pas démarrée
         QVERIFY(waiting->load().ok());
         const int opens = r.backend->opens.load();
@@ -315,12 +317,16 @@ private slots:
         const auto refused = waiting->start(r.clock.now());
         QVERIFY(!refused.ok());
         QCOMPARE(refused.error().message, QStringLiteral("Sortie « Nom lisible de carte-a » perdue (débranchée ou retirée)."));
+        // Journal : catégorie cueba.audio, nom lisible et identifiant (constat de la nuit du 22 au 23).
+        QVERIFY2(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Sortie « Nom lisible de carte-a » perdue (carte-a)")),
+                 qPrintable(log.lines().join(QLatin1Char('\n'))));
         // Message en français avec le nom lisible de la sortie, jamais l'identifiant technique.
         QCOMPARE(p->snapshot().error->message, QStringLiteral("Sortie « Nom lisible de carte-a » perdue (débranchée ou retirée)."));
         QVERIFY(!r.engine->createInstance(r.spec(m_tone)).ok()); // sortie perdue : refus clair
         // Retour : flux rouvert avec un mixeur neuf, silencieux ; l'ancienne cue reste arrêtée.
         r.backend->comeBack(QStringLiteral("carte-a"));
         QTRY_COMPARE(r.backend->opens.load(), opens + 1);
+        QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Sortie « Nom lisible de carte-a » revenue : rouverte")));
         std::vector<float> out;
         r.renderUntil("carte-a", [] { return false; }, 20, &out);
         QVERIFY(std::all_of(out.begin(), out.end(), [](float x) { return x == 0.0f; }));

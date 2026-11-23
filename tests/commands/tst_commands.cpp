@@ -1,6 +1,7 @@
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
 #include "support/LargeProject.h"
+#include "support/LogCapture.h"
 #include "support/ModelHelpers.h"
 
 #include <QElapsedTimer>
@@ -87,15 +88,20 @@ private slots:
         QCOMPARE(edit::nameFromMediaFile(QStringLiteral("/m/sans-extension")), QStringLiteral("sans-extension"));
         QCOMPARE(edit::nameFromMediaFile(QString()), QString());
 
-        // Premier choix : nom vide → nom du fichier ; une seule étape d'annulation.
+        // Premier choix : nom vide → nom du fichier ; une seule étape d'annulation. Chaque
+        // modification, annulation et rétablissement est journalisé avec son intitulé.
+        test::LogCapture log;
         QVERIFY(d.execute(must(edit::audioFile(d.project(), a, QStringLiteral("/m/Wozzie.mp3")))).ok());
+        QVERIFY(log.contains(QStringLiteral("cueba.commands"), QStringLiteral("Modification : Choisir le fichier audio")));
         QCOMPARE(cue()->name, QStringLiteral("Wozzie"));
         QCOMPARE(file(), QStringLiteral("/m/Wozzie.mp3"));
         QVERIFY(d.undo().ok());
         QVERIFY(cue()->name.isEmpty());
         QVERIFY(file().isEmpty());
         QVERIFY(!d.canUndo());
+        QVERIFY(log.contains(QStringLiteral("cueba.commands"), QStringLiteral("Annulé : Choisir le fichier audio")));
         QVERIFY(d.redo().ok());
+        QVERIFY(log.contains(QStringLiteral("cueba.commands"), QStringLiteral("Rétabli : Choisir le fichier audio")));
         QCOMPARE(cue()->name, QStringLiteral("Wozzie"));
 
         // Changement de fichier : le nom (resté automatique) suit.

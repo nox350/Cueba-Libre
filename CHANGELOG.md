@@ -17,6 +17,11 @@
   - à l'entrée en Mode Spectacle ;
   - à la fermeture, avant la question sur les modifications non enregistrées.
 - Nom automatique d'une cue Audio : au choix du fichier, le nom devient le nom du fichier sans sa dernière extension. Il suit les changements de fichier tant qu'il n'a pas été modifié à la main (nom vide, ou égal au nom tiré de l'ancien fichier). La règle ne demande aucun changement du format de projet. Une seule étape d'annulation (`edit::audioFile`), refusée en Spectacle dans la logique.
+- Journal :
+  - chaque modification, annulation et rétablissement est noté avec l'intitulé de la commande (`cueba.commands`) ;
+  - au démarrage d'une cue Audio, les réglages réellement joués sont notés (fichier, lectures, niveau, sortie) ;
+  - la perte d'une sortie est notée sous `cueba.audio` (elle l'était sous « default »), avec le nom lisible et l'identifiant ;
+  - le retour d'une sortie est désormais noté (« revenue : rouverte »), ou son échec avec la cause.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

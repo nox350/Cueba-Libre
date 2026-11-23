@@ -19,4 +19,4 @@ add_library(cueba_audio STATIC
 target_include_directories(cueba_audio SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
 target_compile_options(cueba_audio PRIVATE ${PIPEWIRE_CFLAGS_OTHER})
 target_link_libraries(cueba_audio PUBLIC cueba_core cueba_media_api cueba_audio_rt cueba_ffmpeg
-                                  PRIVATE ${PIPEWIRE_LIBRARIES} Qt6::DBus)
+                                  PRIVATE ${PIPEWIRE_LIBRARIES} Qt6::DBus cueba_log)

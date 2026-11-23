@@ -63,6 +63,9 @@ Result<void> CommandDispatcher::execute(std::unique_ptr<ICommand> command)
     if (m_savedIndex && *m_savedIndex > m_index)
         m_savedIndex.reset(); // l'état enregistré n'est plus atteignable
 
+    // Trace de chaque modification (intitulé de la commande) : permet de relire après coup ce
+    // que contenait le projet (P3-1 : valeur de « Lectures » impossible à retrouver).
+    qCInfo(lcCommands).noquote() << "Modification :" << command->text();
     if (m_index > 0 && m_stack.back()->mergeWith(*command)) {
         if (m_savedIndex == m_index)
             m_savedIndex.reset();
@@ -89,6 +92,7 @@ Result<void> CommandDispatcher::undo()
     ModelMutator mutator(*m_project);
     if (auto r = m_stack[m_index - 1]->revert(mutator); !r)
         return r;
+    qCInfo(lcCommands).noquote() << "Annulé :" << m_stack[m_index - 1]->text();
     --m_index;
     changed();
     return {};
@@ -103,6 +107,7 @@ Result<void> CommandDispatcher::redo()
     ModelMutator mutator(*m_project);
     if (auto r = m_stack[m_index]->apply(mutator); !r)
         return r;
+    qCInfo(lcCommands).noquote() << "Rétabli :" << m_stack[m_index]->text();
     ++m_index;
     changed();
     return {};
