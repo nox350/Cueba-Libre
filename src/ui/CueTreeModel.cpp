@@ -153,7 +153,7 @@ void CueTreeModel::setMediaInfo(const MediaFileInfo& info)
     for (const auto& [id, node] : m_byCue)
         if (node->cue->paramsAs<AudioParams>() && mediaPath(*node->cue) == info.path) {
             refreshCell(id, Length, {Qt::DisplayRole, Qt::ToolTipRole});
-            refreshCell(id, State, {TimesRole, ProgressRole});
+            refreshCell(id, State, {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole, TimesRole, ProgressRole});
         }
 }
 
@@ -299,6 +299,23 @@ QString CueTreeModel::actionText(const Cue& cue) const
     return {};
 }
 
+QString CueTreeModel::mediaProblem(const Cue& cue) const
+{
+    // Fichier d'une cue Audio vu par la bibliothèque multimédia (le modèle ne touche pas au disque).
+    if (!cue.paramsAs<AudioParams>() || mediaPath(cue).isEmpty())
+        return {};
+    const auto info = mediaInfo(mediaPath(cue));
+    if (!info)
+        return {};
+    if (info->status == MediaFileInfo::Status::Missing)
+        return QStringLiteral("Fichier introuvable");
+    if (info->status == MediaFileInfo::Status::Unreadable)
+        return QStringLiteral("Fichier illisible");
+    if (info->kind != MediaFileInfo::Kind::Audio && info->kind != MediaFileInfo::Kind::Unknown)
+        return QStringLiteral("Pas un fichier audio");
+    return {};
+}
+
 QString CueTreeModel::stateText(const Cue& cue) const
 {
     const auto it = m_status.active.find(cue.id());
@@ -316,6 +333,8 @@ QString CueTreeModel::stateText(const Cue& cue) const
         default: return QStringLiteral("Échec");
         }
     }
+    if (const QString problem = mediaProblem(cue); !problem.isEmpty())
+        return problem;
     if (!cue.enabled)
         return QStringLiteral("Désactivée");
     if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end())
@@ -430,6 +449,15 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
         if (const auto outcome = m_outcomes.find(cue.id());
             outcome != m_outcomes.end() && outcome->second.type == EngineEvent::Type::Error)
             lines << QStringLiteral("Échec : %1").arg(outcome->second.message);
+        if (!mediaProblem(cue).isEmpty()) {
+            const auto info = mediaInfo(mediaPath(cue));
+            lines << (info->status == MediaFileInfo::Status::Missing
+                          ? QStringLiteral("Fichier introuvable : « %1 ». Cue › Rechercher les fichiers manquants…, ou "
+                                           "« Relier… » dans l'inspecteur.")
+                                .arg(info->path)
+                          : info->error.isEmpty() ? QStringLiteral("« %1 » n'est pas un fichier audio.").arg(info->path)
+                                                  : info->error);
+        }
         const auto issues = m_issues.find(cue.id());
         if (issues == m_issues.end())
             return lines.isEmpty() ? QVariant() : QVariant(lines.join(QLatin1Char('\n')));
@@ -442,6 +470,8 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             if (const auto o = m_outcomes.find(cue.id()); o != m_outcomes.end() && !m_status.active.count(cue.id()))
                 return QBrush(QColor(o->second.type == EngineEvent::Type::Error ? theme::kFailure : theme::kMuted));
         }
+        if (index.column() == State && !mediaProblem(cue).isEmpty() && !m_status.active.count(cue.id()))
+            return QBrush(QColor(theme::kFailure));
         if (!cue.enabled)
             return QBrush(QColor(theme::kMuted));
         if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end() && hasErrors(issues->second))

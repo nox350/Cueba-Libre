@@ -111,6 +111,19 @@ public:
     // Tests : remplace la boîte de choix (vide : dépôt annulé).
     using DropChooser = std::function<std::optional<FileDropChoice>(const FileDropRequest&)>;
     void setDropChooser(DropChooser chooser) { m_dropChooser = std::move(chooser); }
+
+    // Fichier d'une cue : boîte de choix (formats lisibles), contenu vérifié, puis commande.
+    // Aussi « Relier… » pour un fichier introuvable.
+    void chooseMediaFile(CueId cue);
+    // Rechercher les fichiers manquants dans un dossier (par nom), puis tout relier en une fois.
+    void findMissingFiles(const QString& folder);
+    int missingFileCount() const;
+    // Tests : remplacent les boîtes (chemin vide : annulé).
+    using FileChooser = std::function<QString(const QString& startDir, const QString& filter)>;
+    using RelinkConfirm = std::function<bool(const QStringList& found, const QStringList& notFound, const QStringList& ambiguous)>;
+    void setFileChooser(FileChooser chooser) { m_fileChooser = std::move(chooser); }
+    void setRelinkConfirm(RelinkConfirm confirm) { m_relinkConfirm = std::move(confirm); }
+    bool hasPendingMediaWork() const { return m_pendingMediaWork > 0; }
     // Monter / descendre d'un cran, entrer dans le groupe précédent, sortir du groupe : la
     // sélection, dans son conteneur ; avec un filtre, la voisine prise en compte est visible.
     Result<void> moveSelection(bool up);
@@ -289,12 +302,20 @@ private:
     std::map<int, PendingDrop> m_pendingDrops;
     int m_nextDrop = 0;
     DropChooser m_dropChooser;
+    FileChooser m_fileChooser;
+    RelinkConfirm m_relinkConfirm;
+    int m_pendingMediaWork = 0; // examens de « Choisir… » et recherches en cours
+    int m_lastMissingCount = 0;
+    QAction* m_findMissing = nullptr;
+    void actFindMissing();
+    void onMediaInfo(const MediaFileInfo& info);
+    QString projectFolder() const;
     // Relais des réponses de la bibliothèque multimédia (fil de sondage) vers la fenêtre ; détaché
     // à la destruction : aucune réponse tardive ne vise une fenêtre détruite.
     struct ProbeRelay {
         std::mutex mutex;
         MainWindow* target = nullptr;
-        void post(int drop, const MediaFileInfo& info); // fil de sondage → thread de la fenêtre
+        void post(std::function<void(MainWindow&)> work); // fil de sondage → thread de la fenêtre
     };
     std::shared_ptr<ProbeRelay> m_probeRelay;
     // Vumètres (étape 6a) : logique d'affichage par canal de sortie et par cue.

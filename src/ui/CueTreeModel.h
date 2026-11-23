@@ -99,6 +99,7 @@ private:
     Node* nodeAt(const QModelIndex& index) const;
     QString actionText(const Cue& cue) const;
     QString stateText(const Cue& cue) const;
+    QString mediaProblem(const Cue& cue) const; // « Fichier introuvable »… ; vide : aucun problème connu
     void refreshCell(CueId cue, int column, const QList<int>& roles);
     Result<std::unique_ptr<ICommand>> editCommand(const Cue& cue, int column, const QVariant& value) const;
 

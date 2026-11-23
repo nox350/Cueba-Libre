@@ -2,7 +2,10 @@
 
 #include "audio/SourceReader.h"
 
+#include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
+#include <QSet>
 
 #ifdef __linux__
 #include <sys/resource.h>
@@ -32,7 +35,7 @@ void MediaProbeService::request(const QString& path)
         std::lock_guard lock(m_mutex);
         if (!m_queued.insert(path).second)
             return; // déjà en attente
-        m_queue.push_back({path, {}});
+        m_queue.push_back({path, {}, {}});
     }
     m_wake.notify_one();
 }
@@ -41,7 +44,31 @@ void MediaProbeService::inspect(const QString& path, std::function<void(const Me
 {
     {
         std::lock_guard lock(m_mutex);
-        m_queue.push_back({path, std::move(done)});
+        m_queue.push_back({path, std::move(done), {}});
+    }
+    m_wake.notify_one();
+}
+
+void MediaProbeService::findFiles(const QString& folder, const QStringList& names,
+                                  std::function<void(std::map<QString, QStringList>)> done)
+{
+    Job job;
+    job.task = [folder, names, done = std::move(done)] {
+        std::map<QString, QStringList> found;
+        const QSet<QString> wanted(names.begin(), names.end());
+        QDirIterator it(folder, QDir::Files | QDir::NoDotAndDotDot | QDir::Readable, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            if (const QString name = it.fileName(); wanted.contains(name))
+                found[name] << QDir::cleanPath(path);
+        }
+        for (auto& [name, paths] : found)
+            paths.sort(); // ordre stable
+        done(std::move(found));
+    };
+    {
+        std::lock_guard lock(m_mutex);
+        m_queue.push_back(std::move(job));
     }
     m_wake.notify_one();
 }
@@ -87,10 +114,13 @@ void MediaProbeService::run()
                 return; // les examens en attente sont abandonnés : personne ne les attend plus
             job = std::move(m_queue.front());
             m_queue.pop_front();
-            if (!job.done)
+            if (!job.done && !job.task)
                 m_queued.erase(job.path);
         }
-        process(job);
+        if (job.task)
+            job.task();
+        else
+            process(job);
     }
 }
 

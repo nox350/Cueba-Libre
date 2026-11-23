@@ -2,6 +2,7 @@
 
 #include "CueIcons.h"
 #include "PlaybackText.h"
+#include "Theme.h"
 #include "TimeText.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
@@ -137,6 +138,12 @@ public:
         m_file->setPlaceholderText(QStringLiteral("Chemin du fichier audio"));
         auto* choose = new QPushButton(QStringLiteral("Choisir…"), this);
         choose->setObjectName(QStringLiteral("inspectorAudioChoose"));
+        m_choose = choose;
+        m_problem = new QLabel(this);
+        m_problem->setObjectName(QStringLiteral("inspectorAudioProblem"));
+        m_problem->setWordWrap(true);
+        m_problem->setStyleSheet(QStringLiteral("color: #%1;").arg(theme::kFailure, 6, 16, QLatin1Char('0')));
+        m_problem->hide();
         auto* fileRow = new QHBoxLayout;
         fileRow->addWidget(m_file, 1);
         fileRow->addWidget(choose);
@@ -167,6 +174,7 @@ public:
         m_output = new QLabel(this);
         m_output->setObjectName(QStringLiteral("inspectorAudioOutput"));
         form->addRow(QStringLiteral("Fichier :"), fileRow);
+        form->addRow(m_problem);
         form->addRow(QStringLiteral("Début :"), m_in);
         form->addRow(QStringLiteral("Fin :"), m_out);
         form->addRow(QStringLiteral("Niveau :"), m_level);
@@ -181,12 +189,10 @@ public:
             m_file->setModified(false);
             setFile(m_file->text().trimmed());
         });
+        // La fenêtre ouvre la boîte (formats lisibles) et vérifie le contenu avant d'enregistrer.
         connect(choose, &QPushButton::clicked, this, [this] {
-            if (!m_project)
-                return;
-            const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Fichier audio"), m_file->text());
-            if (!path.isEmpty())
-                setFile(path);
+            if (m_project)
+                emit mediaFileRequested(m_cue);
         });
         connect(m_level, &QDoubleSpinBox::editingFinished, this, [this] {
             if (m_loading || !m_project || m_level->value() == m_currentLevel)
@@ -263,12 +269,31 @@ public:
         m_loading = false;
     }
 
+    void setMediaInfo(const std::optional<MediaFileInfo>& info) override
+    {
+        QString problem;
+        if (info && info->status == MediaFileInfo::Status::Missing)
+            problem = QStringLiteral("Fichier introuvable : « %1 ». « Relier… » pour choisir le bon fichier, ou "
+                                     "Cue › Rechercher les fichiers manquants….")
+                          .arg(info->path);
+        else if (info && info->status == MediaFileInfo::Status::Unreadable)
+            problem = info->error;
+        else if (info && info->kind != MediaFileInfo::Kind::Audio && info->kind != MediaFileInfo::Kind::Unknown)
+            problem = QStringLiteral("Ce fichier n'est pas un fichier audio : choisissez-en un autre.");
+        m_problem->setText(problem);
+        m_problem->setVisible(!problem.isEmpty());
+        m_choose->setText(info && info->status == MediaFileInfo::Status::Missing ? QStringLiteral("Relier…")
+                                                                                   : QStringLiteral("Choisir…"));
+    }
+
 private:
     void setFile(const QString& path)
     {
         m_submit(edit::audioFile(*m_project, m_cue, path)); // le nom suit, s'il n'a pas été modifié à la main
     }
     QLineEdit* m_file;
+    QPushButton* m_choose;
+    QLabel* m_problem;
     QDoubleSpinBox* m_level;
     QSpinBox* m_loops;
     QLineEdit* m_in;
@@ -636,11 +661,16 @@ void Inspector::refresh()
         delete m_section;
         m_section = m_sections->create(cue->type(), [this](edit::CommandResult c) { submit(std::move(c)); }, m_content);
         m_sectionType = cue->type();
-        if (m_section)
+        if (m_section) {
             m_sectionHost->addWidget(m_section);
+            connect(m_section, &InspectorSection::mediaFileRequested, this, &Inspector::mediaFileRequested);
+        }
     }
-    if (m_section)
+    if (m_section) {
         m_section->load(p, *cue);
+        const QString file = mediaPath(*cue);
+        m_section->setMediaInfo(file.isEmpty() || !m_mediaInfo ? std::nullopt : m_mediaInfo(file));
+    }
     // Type inconnu : rien n'est modifiable, pour ne pas réécrire une cue que ce logiciel ne comprend pas.
     m_content->setEnabled(!m_readOnly && type != nullptr);
     m_loading = false;

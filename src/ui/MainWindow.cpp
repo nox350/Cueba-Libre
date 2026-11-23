@@ -161,6 +161,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     inspectorDock->setWidget(m_inspector);
     addDockWidget(Qt::RightDockWidgetArea, inspectorDock);
     connect(m_inspector, &Inspector::editFailed, this, &MainWindow::showError);
+    connect(m_inspector, &Inspector::mediaFileRequested, this, &MainWindow::chooseMediaFile);
+    m_inspector->setMediaInfoProvider([this](const QString& path) { return m_model->mediaInfo(path); });
 
     QMenu* view = menuBar()->addMenu(QStringLiteral("&Affichage"));
     QAction* toggleControls = controlDock->toggleViewAction();
@@ -258,11 +260,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     if (m_probe) {
         // Résultats livrés dans le fil de sondage : renvoyés vers l'interface (abandonnés si la
         // fenêtre a disparu entre-temps).
-        m_probe->setListener([this](const MediaFileInfo& info) {
-            QMetaObject::invokeMethod(this, [this, info] {
-                m_model->setMediaInfo(info);
-                refreshPlayback();
-            }, Qt::QueuedConnection);
+        m_probe->setListener([relay = m_probeRelay](const MediaFileInfo& info) {
+            relay->post([info](MainWindow& w) { w.onMediaInfo(info); });
         });
     }
     connect(m_engine, &EngineHost::operationFailed, this, &MainWindow::showError);
@@ -430,6 +429,8 @@ void MainWindow::buildMenus()
     cueMenu->addSeparator();
     m_toggleEnabled = addAction(cueMenu, QStringLiteral("actionToggleEnabled"), QStringLiteral("Désactiver la cue"),
                                 {}, &MainWindow::actToggleEnabled);
+    m_findMissing = addAction(cueMenu, QStringLiteral("actionFindMissing"), QStringLiteral("Rechercher les fichiers manquants…"),
+                              {}, &MainWindow::actFindMissing);
     m_indent = addAction(cueMenu, QStringLiteral("actionIndent"), QStringLiteral("Mettre dans le groupe précédent"),
                          QStringLiteral("enterGroup"), &MainWindow::actIndent);
     m_moveUp = addAction(cueMenu, QStringLiteral("actionMoveUp"), QStringLiteral("Monter"), QStringLiteral("moveUp"),
@@ -632,6 +633,7 @@ void MainWindow::updateActions()
     for (const CueId& id : selection)
         allEnabled = allEnabled && p.findCue(id)->enabled;
     m_toggleEnabled->setEnabled(editing && !selection.empty());
+    m_findMissing->setEnabled(editing && m_probe != nullptr);
     m_toggleEnabled->setText(allEnabled ? QStringLiteral("Désactiver la sélection") : QStringLiteral("Activer la sélection"));
     m_cut->setEnabled(editing && !selection.empty());
     m_copy->setEnabled(!selection.empty());
@@ -880,6 +882,19 @@ void MainWindow::onEngineEvent(const EngineEvent& event)
         updateControlPanel();
     }
     refreshPlayback();
+}
+
+void MainWindow::onMediaInfo(const MediaFileInfo& info)
+{
+    m_model->setMediaInfo(info);
+    m_inspector->showCues(selectedCues(), currentCue()); // « Fichier introuvable », « Relier… »
+    refreshPlayback();
+    // Fichiers introuvables (projet déplacé sans ses médias…) : signalés, avec le moyen de relier.
+    const int missing = missingFileCount();
+    if (missing > 0 && missing != m_lastMissingCount)
+        showStatus(missing == 1 ? QStringLiteral("1 fichier introuvable : Cue › Rechercher les fichiers manquants…")
+                                : QStringLiteral("%1 fichiers introuvables : Cue › Rechercher les fichiers manquants…").arg(missing));
+    m_lastMissingCount = missing;
 }
 
 void MainWindow::requestProbes()

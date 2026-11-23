@@ -149,6 +149,33 @@ private slots:
         QTRY_VERIFY(again);
     }
 
+    void findFilesByNameInSubfolders()
+    {
+        // Reliaison (étape 7.4) : recherche par nom dans un dossier et ses sous-dossiers ; un nom
+        // trouvé plusieurs fois rend tous ses chemins ; dans le fil de sondage.
+        const QString base = file("recherche");
+        QVERIFY(QDir().mkpath(base + QStringLiteral("/a/b")) && QDir().mkpath(base + QStringLiteral("/c")));
+        for (const QString& f : {base + QStringLiteral("/a/pluie.wav"), base + QStringLiteral("/a/b/forêt d'été.wav"),
+                                 base + QStringLiteral("/c/pluie.wav"), base + QStringLiteral("/c/autre.wav")}) {
+            QFile x(f);
+            QVERIFY(x.open(QIODevice::WriteOnly));
+        }
+        media::MediaProbeService s;
+        std::atomic<bool> done{false};
+        std::map<QString, QStringList> found;
+        s.findFiles(base, {QStringLiteral("pluie.wav"), QStringLiteral("forêt d'été.wav"), QStringLiteral("absent.wav")},
+                    [&](std::map<QString, QStringList> r) {
+                        found = std::move(r);
+                        done = true;
+                    });
+        QTRY_VERIFY(done);
+        QCOMPARE(found[QStringLiteral("pluie.wav")],
+                 (QStringList{base + QStringLiteral("/a/pluie.wav"), base + QStringLiteral("/c/pluie.wav")}));
+        QCOMPARE(found[QStringLiteral("forêt d'été.wav")], QStringList{base + QStringLiteral("/a/b/forêt d'été.wav")});
+        QVERIFY(!found.count(QStringLiteral("absent.wav")));
+        QVERIFY(!found.count(QStringLiteral("autre.wav")));
+    }
+
     void oneHourFilesNeverBlockTheCaller()
     {
         // Une heure en WAV (durée lue dans l'en-tête) et une heure de MP3 (décompte complet).

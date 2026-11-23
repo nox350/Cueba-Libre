@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <vector>
 
 namespace cueba {
@@ -128,6 +129,9 @@ struct DroppedFile {
 };
 ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files, FileDropLayout layout,
                                const ContainerRef& parent, CueId before);
+// Relie des cues à de nouveaux fichiers (fichiers manquants retrouvés) : une seule étape
+// d'annulation ; le nom des cues ne change pas.
+ListEditResult relinkMedia(const Project& p, const std::map<CueId, QString>& paths);
 ListEditResult renumber(const Project& p, const std::vector<CueId>& ids, qint64 start, qint64 increment);
 ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color);
 ListEditResult enabledMany(const Project& p, const std::vector<CueId>& ids, bool enabled);

@@ -24,6 +24,12 @@
   - refus nommés : vidéo et image (phase 4), contenu illisible, dossier, fichier introuvable, et fichier venu d'une page web (« enregistrez-le d'abord sur le disque ») ;
   - refusé en Mode Spectacle, y compris si l'on y passe pendant l'analyse ;
   - modèle : `ICueType::acceptsMedia(MediaKind)` remplace `acceptsMediaFile(chemin)`.
+- Fichiers introuvables (étape 7.4) :
+  - colonne État : « Fichier introuvable », « Fichier illisible » ou « Pas un fichier audio », en rouge, avec le chemin attendu dans l'infobulle ;
+  - à l'ouverture : « N fichiers introuvables : Cue › Rechercher les fichiers manquants… » ;
+  - inspecteur : message rouge, et bouton « Relier… », qui ouvre dans le dossier du projet si celui du fichier n'existe plus ;
+  - « Choisir… » et « Relier… » vérifient le contenu avant d'enregistrer ; un fichier qui n'est pas du son est refusé, avec son nom, et la cue ne change pas ;
+  - Cue › Rechercher les fichiers manquants… : recherche par nom dans un dossier et ses sous-dossiers, en arrière-plan ; tout ce qui est trouvé une seule fois est relié en **une** annulation ; un nom trouvé plusieurs fois reste à relier à la main ; indisponible en Spectacle.
 ### Ajouté
 - Étape 0 : FFmpeg **9.0.2** compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh`, hors du dépôt : signature GPG et SHA-256 vérifiés, configuration et dépendances contrôlées. CMake exige `CUEBA_FFMPEG_ROOT` et ne consulte que ce préfixe. Cible `cueba_ffmpeg`, contrôle de licence au démarrage (refus de démarrer avec `CUEBA_DISTRIBUTION`), test `tst_ffmpeg_license`.
 - miniaudio 0.11.26 intégrée au dépôt (`third_party/miniaudio/`), pour le prototype de l'étape 1.

@@ -29,6 +29,8 @@ public:
     std::optional<MediaFileInfo> cached(const QString& path) const override;
     void setListener(std::function<void(const MediaFileInfo&)> listener) override;
     void inspect(const QString& path, std::function<void(const MediaFileInfo&)> done) override;
+    void findFiles(const QString& folder, const QStringList& names,
+                   std::function<void(std::map<QString, QStringList>)> done) override;
 
     // Sondages faits par décodage ou lecture d'en-tête (tests : cache effectif).
     int probesDone() const;
@@ -42,6 +44,7 @@ private:
     struct Job {
         QString path;
         std::function<void(const MediaFileInfo&)> done; // examen (inspect) ; vide : simple sondage
+        std::function<void()> task;                      // autre travail (recherche de fichiers)
     };
     void run();
     void process(const Job& job);

@@ -28,6 +28,7 @@
 #include <QUrl>
 
 #include <QCollator>
+#include <QFileDialog>
 #include <QDir>
 #include <QSet>
 #include <mutex>
@@ -266,12 +267,12 @@ Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, 
 
 // ---- Dépôt de fichiers (étape 7) ----
 
-void MainWindow::ProbeRelay::post(int drop, const MediaFileInfo& info)
+void MainWindow::ProbeRelay::post(std::function<void(MainWindow&)> work)
 {
-    // Appelé dans le fil de sondage : renvoie la réponse vers le thread de la fenêtre.
+    // Appelé dans le fil de sondage : renvoie le travail vers le thread de la fenêtre.
     std::lock_guard lock(mutex);
     if (target)
-        QMetaObject::invokeMethod(target, [w = target, drop, info] { w->onDropInspected(drop, info); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(target, [w = target, work = std::move(work)] { work(*w); }, Qt::QueuedConnection);
 }
 
 namespace {
@@ -315,7 +316,9 @@ Result<void> MainWindow::dropFiles(const QList<QUrl>& urls, const ContainerRef& 
     m_pendingDrops.emplace(id, std::move(drop));
     showStatus(paths.size() == 1 ? QStringLiteral("Analyse du fichier…") : QStringLiteral("Analyse de %1 fichiers…").arg(paths.size()));
     for (const QString& path : paths)
-        m_probe->inspect(path, [relay = m_probeRelay, id](const MediaFileInfo& info) { relay->post(id, info); });
+        m_probe->inspect(path, [relay = m_probeRelay, id](const MediaFileInfo& info) {
+            relay->post([id, info](MainWindow& w) { w.onDropInspected(id, info); });
+        });
     return {};
 }
 
@@ -418,6 +421,152 @@ void MainWindow::finishDrop(int id)
         showStatus(done);
     else
         showError(done + QStringLiteral(" Refusés : ") + refused.join(QLatin1Char(' ')));
+}
+
+// ---- Fichier d'une cue, fichiers manquants (étape 7.4) ----
+
+QString MainWindow::projectFolder() const
+{
+    return m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
+}
+
+void MainWindow::chooseMediaFile(CueId cueId)
+{
+    const Cue* cue = m_dispatcher->project().findCue(cueId);
+    if (!cue || m_dispatcher->mode() != AppMode::Edit)
+        return;
+    // Dossier de départ : celui du fichier actuel s'il existe encore, sinon celui du projet.
+    const QString current = mediaPath(*cue);
+    QString start = current.isEmpty() ? projectFolder() : QFileInfo(current).absolutePath();
+    if (start.isEmpty() || !QFileInfo(start).isDir())
+        start = projectFolder().isEmpty() ? QDir::homePath() : projectFolder();
+    const QString filter = QStringLiteral("Tous les fichiers (*)");
+    const QString path = m_fileChooser ? m_fileChooser(start, filter)
+                                       : QFileDialog::getOpenFileName(this, QStringLiteral("Fichier audio"), start, filter);
+    if (path.isEmpty())
+        return;
+    if (!m_probe) { // sans bibliothèque multimédia (tests) : le contenu n'est pas vérifié ici
+        if (auto r = m_dispatcher->execute(edit::audioFile(m_dispatcher->project(), cueId, path).value()); !r.ok())
+            showError(r.error().message);
+        return;
+    }
+    ++m_pendingMediaWork;
+    showStatus(QStringLiteral("Analyse du fichier…"));
+    m_probe->inspect(path, [relay = m_probeRelay, cueId](const MediaFileInfo& info) {
+        relay->post([cueId, info](MainWindow& w) {
+            --w.m_pendingMediaWork;
+            if (const QString why = refusalFor(info); !why.isEmpty()) {
+                w.showError(why + QStringLiteral(" Le fichier de la cue n'a pas changé."));
+                return;
+            }
+            if (!w.m_dispatcher->project().findCue(cueId) || w.m_dispatcher->mode() != AppMode::Edit) {
+                w.showError(QStringLiteral("La cue n'est plus modifiable : le fichier n'a pas changé."));
+                return;
+            }
+            if (auto r = w.m_dispatcher->execute(edit::audioFile(w.m_dispatcher->project(), cueId, info.path).value()); !r.ok())
+                w.showError(r.error().message);
+            else
+                w.showStatus(QStringLiteral("Fichier de la cue : « %1 ».").arg(QFileInfo(info.path).fileName()));
+        });
+    });
+}
+
+int MainWindow::missingFileCount() const
+{
+    int count = 0;
+    m_dispatcher->project().forEachCue([&](const Cue& c, int) {
+        if (const auto info = m_model->mediaInfo(mediaPath(c)); c.paramsAs<AudioParams>() && info
+                                                                 && info->status == MediaFileInfo::Status::Missing)
+            ++count;
+    });
+    return count;
+}
+
+void MainWindow::actFindMissing()
+{
+    if (missingFileCount() == 0) {
+        showStatus(QStringLiteral("Aucun fichier manquant."));
+        return;
+    }
+    const QString start = projectFolder().isEmpty() ? QDir::homePath() : projectFolder();
+    const QString folder = QFileDialog::getExistingDirectory(this, QStringLiteral("Rechercher les fichiers manquants dans…"), start);
+    if (!folder.isEmpty())
+        findMissingFiles(folder);
+}
+
+void MainWindow::findMissingFiles(const QString& folder)
+{
+    if (!m_probe || m_dispatcher->mode() != AppMode::Edit)
+        return;
+    // Cues dont le fichier est introuvable, et les noms à chercher.
+    std::map<CueId, QString> missing;
+    QStringList names;
+    m_dispatcher->project().forEachCue([&](const Cue& c, int) {
+        if (const auto info = m_model->mediaInfo(mediaPath(c)); c.paramsAs<AudioParams>() && info
+                                                                 && info->status == MediaFileInfo::Status::Missing) {
+            missing[c.id()] = mediaPath(c);
+            names << QFileInfo(mediaPath(c)).fileName();
+        }
+    });
+    if (missing.empty()) {
+        showStatus(QStringLiteral("Aucun fichier manquant."));
+        return;
+    }
+    ++m_pendingMediaWork;
+    showStatus(QStringLiteral("Recherche de %1 fichier(s) dans « %2 »…").arg(missing.size()).arg(folder));
+    m_probe->findFiles(folder, names, [relay = m_probeRelay, missing](std::map<QString, QStringList> found) {
+        relay->post([missing, found = std::move(found)](MainWindow& w) {
+            --w.m_pendingMediaWork;
+            std::map<CueId, QString> relink;
+            QStringList ok, notFound, ambiguous;
+            for (const auto& [id, path] : missing) {
+                const Cue* c = w.m_dispatcher->project().findCue(id);
+                if (!c)
+                    continue;
+                const QString name = QFileInfo(path).fileName();
+                const auto it = found.find(name);
+                if (it == found.end() || it->second.isEmpty())
+                    notFound << QStringLiteral("%1 : « %2 »").arg(cueLabel(*c), name);
+                else if (it->second.size() > 1) // jamais de choix à la place de l'opérateur
+                    ambiguous << QStringLiteral("%1 : « %2 » trouvé %3 fois (à relier à la main)").arg(cueLabel(*c), name).arg(it->second.size());
+                else {
+                    relink[id] = it->second.front();
+                    ok << QStringLiteral("%1 : %2").arg(cueLabel(*c), it->second.front());
+                }
+            }
+            bool confirmed = !relink.empty();
+            if (confirmed) {
+                if (w.m_relinkConfirm) {
+                    confirmed = w.m_relinkConfirm(ok, notFound, ambiguous);
+                } else {
+                    QMessageBox box(QMessageBox::Question, QStringLiteral("Relier les fichiers manquants"),
+                                    QStringLiteral("%1 fichier(s) trouvé(s), %2 introuvable(s), %3 en plusieurs exemplaires.")
+                                        .arg(ok.size())
+                                        .arg(notFound.size())
+                                        .arg(ambiguous.size()),
+                                    QMessageBox::Cancel, &w);
+                    box.setDetailedText(QStringLiteral("Trouvés :\n%1\n\nIntrouvables :\n%2\n\nPlusieurs exemplaires :\n%3")
+                                            .arg(ok.join(QLatin1Char('\n')), notFound.join(QLatin1Char('\n')),
+                                                 ambiguous.join(QLatin1Char('\n'))));
+                    QPushButton* go = box.addButton(QStringLiteral("Relier %1 fichier(s)").arg(ok.size()), QMessageBox::AcceptRole);
+                    box.exec();
+                    confirmed = box.clickedButton() == go;
+                }
+            }
+            if (!confirmed) {
+                w.showStatus(relink.empty() ? QStringLiteral("Aucun des fichiers manquants n'a été trouvé dans ce dossier.")
+                                            : QStringLiteral("Reliaison annulée : rien n'a changé."));
+                return;
+            }
+            if (auto r = w.applyListEdit(edit::relinkMedia(w.m_dispatcher->project(), relink)); !r.ok()) {
+                w.showError(r.error().message);
+                return;
+            }
+            w.showStatus(QStringLiteral("%1 fichier(s) relié(s) ; %2 restent introuvables.")
+                             .arg(relink.size())
+                             .arg(notFound.size() + ambiguous.size()));
+        });
+    });
 }
 
 Result<void> MainWindow::duplicateSelection() { return applyListEdit(edit::duplicate(m_dispatcher->project(), selectedCues())); }

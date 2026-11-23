@@ -7,7 +7,10 @@
 
 #include <QString>
 
+#include <QStringList>
+
 #include <functional>
+#include <map>
 #include <optional>
 
 namespace cueba {
@@ -44,6 +47,10 @@ public:
     // fois, dès que l'en-tête est lu (genre, flux), même si le fichier était déjà connu. La durée
     // exacte suit par l'écouteur.
     virtual void inspect(const QString& path, std::function<void(const MediaFileInfo&)> done) = 0;
+    // Recherche de fichiers par nom dans un dossier et ses sous-dossiers (reliaison de fichiers
+    // manquants), dans le fil de sondage : « done » reçoit, pour chaque nom, tous les chemins trouvés.
+    virtual void findFiles(const QString& folder, const QStringList& names,
+                           std::function<void(std::map<QString, QStringList>)> done) = 0;
 };
 
 } // namespace cueba

@@ -2,6 +2,7 @@
 
 #include "commands/CommandDispatcher.h"
 #include "commands/CueCommands.h"
+#include "media_api/IMediaProbe.h"
 
 #include <QGroupBox>
 #include <QTimer>
@@ -30,6 +31,12 @@ public:
     using Submit = std::function<void(edit::CommandResult)>;
     InspectorSection(const QString& title, Submit submit, QWidget* parent);
     virtual void load(const Project& project, const Cue& cue) = 0;
+    // État réel du fichier de la cue (bibliothèque multimédia) ; vide : inconnu ou aucun fichier.
+    virtual void setMediaInfo(const std::optional<MediaFileInfo>& /*info*/) {}
+
+signals:
+    // Choisir ou relier le fichier de la cue : la fenêtre ouvre la boîte et vérifie le contenu.
+    void mediaFileRequested(CueId cue);
 
 protected:
     Submit m_submit;
@@ -64,14 +71,22 @@ public:
     void flush(); // valide toute saisie en attente (champ ayant le focus, notes) pour la cue affichée
     CueId cue() const { return m_cue; }
 
+    // État des fichiers (fichier introuvable, illisible…), fourni par la fenêtre.
+    void setMediaInfoProvider(std::function<std::optional<MediaFileInfo>(const QString&)> provider)
+    {
+        m_mediaInfo = std::move(provider);
+    }
+
 signals:
     void editFailed(const QString& message);
+    void mediaFileRequested(CueId cue);
 
 private:
     void submit(edit::CommandResult command);
     void refresh();
     void commitText(QLineEdit* field, const std::function<edit::CommandResult(const Project&, const QString&)>& make);
 
+    std::function<std::optional<MediaFileInfo>(const QString&)> m_mediaInfo;
     CommandDispatcher& m_dispatcher;
     std::shared_ptr<const InspectorSectionRegistry> m_sections;
     CueId m_cue;

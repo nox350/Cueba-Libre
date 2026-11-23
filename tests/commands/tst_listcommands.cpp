@@ -419,6 +419,33 @@ private slots:
         QVERIFY(!d.canUndo());
     }
 
+    void relinkMediaInOneStep()
+    {
+        Fixture f;
+        auto types = f.types;
+        CommandDispatcher d(f.build());
+        // Deux cues Audio dont les fichiers sont à relier.
+        ListEdit e = must(edit::createFromFiles(d.project(),
+                                                {{QStringLiteral("/ancien/a.wav"), MediaKind::Audio},
+                                                 {QStringLiteral("/ancien/b.wav"), MediaKind::Audio}},
+                                                FileDropLayout::Independent, ContainerRef::list(f.list), {}));
+        QVERIFY(d.execute(std::move(e.command)).ok());
+        const CueId a = e.select[0], b = e.select[1];
+        QVERIFY(d.execute(edit::name(d.project(), b, QStringLiteral("Nom à la main")).value()).ok());
+        ListEdit r = must(edit::relinkMedia(d.project(), {{a, QStringLiteral("/nouveau/a.wav")}, {b, QStringLiteral("/nouveau/b.wav")}}));
+        QVERIFY(d.execute(std::move(r.command)).ok());
+        QCOMPARE(mediaPath(*d.project().findCue(a)), QStringLiteral("/nouveau/a.wav"));
+        QCOMPARE(d.project().findCue(b)->name, QStringLiteral("Nom à la main")); // le nom ne change pas
+        QCOMPARE(d.undoText(), QStringLiteral("Relier 2 fichiers"));
+        QVERIFY(d.undo().ok()); // une seule annulation
+        QCOMPARE(mediaPath(*d.project().findCue(a)), QStringLiteral("/ancien/a.wav"));
+        QCOMPARE(mediaPath(*d.project().findCue(b)), QStringLiteral("/ancien/b.wav"));
+        QVERIFY(!edit::relinkMedia(d.project(), {{CueId::generate(), QStringLiteral("/x.wav")}}).ok()); // cue disparue
+        d.setMode(AppMode::Show);
+        QCOMPARE(d.execute(must(edit::relinkMedia(d.project(), {{a, QStringLiteral("/n/a.wav")}})).command).error().code,
+                 ErrorCode::LockedInShowMode);
+    }
+
     void moveNotesParallelContext()
     {
         // Auto-Continue / Auto-Follow : remarque en entrant dans un groupe parallèle et en en sortant.

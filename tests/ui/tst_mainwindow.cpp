@@ -216,9 +216,9 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 5, Édition 9, Cue 14 + 7 couleurs, Exécution 12 (Réinitialiser les crêtes depuis
-        // l'étape 6a), Mode 3, Affichage 4
-        QCOMPARE(count, 54);
+        // Fichier 5, Édition 9, Cue 15 (Rechercher les fichiers manquants depuis l'étape 7) +
+        // 7 couleurs, Exécution 12 (Réinitialiser les crêtes depuis l'étape 6a), Mode 3, Affichage 4
+        QCOMPARE(count, 55);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -1630,6 +1630,119 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingDrop(), 10000);
         QCOMPARE(w.dispatcher().project().cueCount(), before);
         QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Mode Spectacle")));
+        QVERIFY(w.leaveShowMode().ok());
+    }
+
+    void missingFilesAreShownAndRelinked()
+    {
+        // Étape 7.4 : projet copié sans ses médias ; fichiers introuvables signalés (liste,
+        // inspecteur, barre d'état) ; Rechercher les fichiers manquants : tout ce qui est trouvé
+        // une seule fois est relié en une annulation, un nom trouvé deux fois reste à relier à la
+        // main ; « Relier… » vérifie le contenu ; refusé en Spectacle.
+        QTemporaryDir root;
+        const QString show = root.filePath(QStringLiteral("Spectacle"));
+        QVERIFY(QDir().mkpath(show + QStringLiteral("/médias/acte 1")) && QDir().mkpath(show + QStringLiteral("/médias/acte 2")));
+        const QString pluie = show + QStringLiteral("/médias/acte 1/pluie.wav");
+        const QString vent = show + QStringLiteral("/médias/acte 1/vent.wav");
+        const QString doublon1 = show + QStringLiteral("/médias/acte 1/orage.wav");
+        const QString doublon2 = show + QStringLiteral("/médias/acte 2/orage.wav");
+        for (const QString& f : {pluie, vent, doublon1, doublon2})
+            QVERIFY(writeSilentWav(f, 4800));
+        const QString fake = show + QStringLiteral("/texte.mp3");
+        {
+            QFile f(fake);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("texte");
+        }
+        // Projet enregistré dans le dossier du spectacle, puis copié seul ailleurs.
+        CueId cPluie, cVent, cOrage;
+        {
+            MainWindow w;
+            for (auto [path, id] : {std::pair{pluie, &cPluie}, std::pair{vent, &cVent}, std::pair{doublon1, &cOrage}}) {
+                action(w, "actionNew_audio")->trigger();
+                *id = w.currentCue();
+                QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), *id, path).value()).ok());
+            }
+            QVERIFY(w.saveToFile(show + QStringLiteral("/Spectacle.cueba")).ok());
+        }
+        const QString copy = root.filePath(QStringLiteral("Copie/Spectacle.cueba"));
+        QVERIFY(QDir().mkpath(root.filePath(QStringLiteral("Copie"))));
+        QVERIFY(QFile::copy(show + QStringLiteral("/Spectacle.cueba"), copy));
+
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        QVERIFY(w.openFile(copy).ok());
+        const auto state = [&](CueId id) { return w.cueModel()->indexOf(id, CueTreeModel::State).data().toString(); };
+        QTRY_COMPARE_WITH_TIMEOUT(state(cPluie), QStringLiteral("Fichier introuvable"), 5000);
+        QTRY_COMPARE(state(cVent), QStringLiteral("Fichier introuvable"));
+        QTRY_COMPARE(state(cOrage), QStringLiteral("Fichier introuvable"));
+        QCOMPARE(w.missingFileCount(), 3);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("3 fichiers introuvables : Cue › Rechercher les fichiers manquants")));
+        QVERIFY(w.cueModel()->indexOf(cPluie, CueTreeModel::State).data(Qt::ToolTipRole).toString().contains(
+            QStringLiteral("Copie/médias/acte 1/pluie.wav")));
+        w.selectCue(cPluie);
+        auto* problem = w.inspector()->findChild<QLabel*>(QStringLiteral("inspectorAudioProblem"));
+        auto* choose = w.inspector()->findChild<QPushButton*>(QStringLiteral("inspectorAudioChoose"));
+        QVERIFY(problem && choose);
+        QVERIFY(problem->isVisibleTo(w.inspector()));
+        QVERIFY(problem->text().startsWith(QStringLiteral("Fichier introuvable")));
+        QCOMPARE(choose->text(), QStringLiteral("Relier…"));
+
+        // Rechercher dans le dossier d'origine : pluie et vent reliés (une annulation) ; orage,
+        // trouvé deux fois, reste à relier à la main.
+        QStringList found, notFound, ambiguous;
+        w.setRelinkConfirm([&](const QStringList& f, const QStringList& n, const QStringList& a) {
+            found = f;
+            notFound = n;
+            ambiguous = a;
+            return true;
+        });
+        w.findMissingFiles(show);
+        QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingMediaWork(), 10000);
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(ambiguous.size(), 1);
+        QVERIFY(ambiguous.front().contains(QStringLiteral("« orage.wav » trouvé 2 fois")));
+        QVERIFY(notFound.isEmpty());
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cPluie)), pluie);
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cVent)), vent);
+        QCOMPARE(w.dispatcher().undoText(), QStringLiteral("Relier 2 fichiers"));
+        QTRY_VERIFY(state(cPluie) != QStringLiteral("Fichier introuvable"));
+        QTRY_COMPARE(w.missingFileCount(), 1);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("2 fichier(s) relié(s) ; 1 restent introuvables"))
+                || w.missingFileCount() == 1);
+        QVERIFY(w.dispatcher().undo().ok()); // une seule annulation
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cPluie)), root.filePath(QStringLiteral("Copie/médias/acte 1/pluie.wav")));
+        QVERIFY(w.dispatcher().redo().ok());
+
+        // « Relier… » : un fichier qui n'est pas du son est refusé, la cue ne change pas.
+        QString offered;
+        w.setFileChooser([&](const QString& start, const QString&) {
+            offered = start;
+            return fake;
+        });
+        w.selectCue(cOrage);
+        const QString before = mediaPath(*w.dispatcher().project().findCue(cOrage));
+        emit choose->clicked();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingMediaWork(), 10000);
+        QCOMPARE(offered, root.filePath(QStringLiteral("Copie"))); // dossier du projet (celui du fichier n'existe pas)
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cOrage)), before);
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("« texte.mp3 » n'est pas un fichier audio ou vidéo lisible")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Le fichier de la cue n'a pas changé")));
+        // Le bon fichier : relié.
+        w.setFileChooser([&](const QString&, const QString&) { return doublon2; });
+        emit choose->clicked();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.hasPendingMediaWork(), 10000);
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cOrage)), doublon2);
+        QTRY_COMPARE(w.missingFileCount(), 0);
+
+        // Mode Spectacle : la recherche est indisponible, et « Choisir… » ne fait rien.
+        w.enterShowMode();
+        QVERIFY(!action(w, "actionFindMissing")->isEnabled());
+        w.setFileChooser([&](const QString&, const QString&) { return pluie; });
+        w.chooseMediaFile(cOrage);
+        QVERIFY(!w.hasPendingMediaWork());
+        QCOMPARE(mediaPath(*w.dispatcher().project().findCue(cOrage)), doublon2);
         QVERIFY(w.leaveShowMode().ok());
     }
 

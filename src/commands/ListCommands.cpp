@@ -669,6 +669,26 @@ ListEditResult editMany(const Project& p, const std::vector<CueId>& ids, const Q
 }
 } // namespace
 
+ListEditResult relinkMedia(const Project& p, const std::map<CueId, QString>& paths)
+{
+    std::vector<CueId> ids;
+    for (const auto& [id, path] : paths) {
+        if (!p.findCue(id))
+            return Error{ErrorCode::NotFound, QStringLiteral("Une cue à relier n'existe plus : rien n'a été relié.")};
+        ids.push_back(id);
+    }
+    const QString text = paths.size() == 1 ? QStringLiteral("Relier un fichier") : QStringLiteral("Relier %1 fichiers").arg(paths.size());
+    return editMany(
+        p, ids, text,
+        [&](CueId id) {
+            return edit::cue(p, id, text, [&](Cue& c) -> Result<void> {
+                c.media = MediaRef{paths.at(id), std::nullopt, std::nullopt};
+                return {};
+            });
+        },
+        [&](const Cue& c) { return mediaPath(c) == paths.at(c.id()); });
+}
+
 ListEditResult colorMany(const Project& p, const std::vector<CueId>& ids, CueColor color)
 {
     return editMany(
