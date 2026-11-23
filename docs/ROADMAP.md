@@ -7,7 +7,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée et validée** le 2026-11-22 : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf GD3 (partiel), voir « Reste incomplet » |
-| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étapes 0 à 5 faites (PipeWire natif ; cue Audio jouable) ; procédure P3-1 (P5 réel) réussie ; étape 6 validée et découpée en 6a, 6b et 6c. 6a : points 1 à 5 faits (saisie en cours, nom automatique, journal, veille, durée et progression) ; **arrêt pour la procédure P3-2**, puis les vumètres |
+| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étapes 0 à 5 faites (PipeWire natif ; cue Audio jouable) ; procédure P3-1 (P5 réel) réussie ; étape 6 validée et découpée en 6a, 6b et 6c. 6a : points 1 à 5 faits (saisie en cours, nom automatique, journal, veille, durée et progression), puis Début et Fin dans l'inspecteur ; procédure P3-2 en cours ; ensuite les vumètres |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
 | 6 | MIDI, OSC et Timecode | Non commencée |
@@ -177,7 +177,7 @@ Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu OpenGL, gestionnaire d
 Moteur d'éclairage, univers DMX en nombre non borné, Art-Net, sACN.
 
 ## Phase 6 — MIDI, OSC, Timecode
-RtMidi (MIDI entrant/sortant, apprentissage), OSC entrant/sortant, timecode.
+RtMidi (MIDI entrant/sortant, apprentissage), OSC entrant/sortant, timecode. Déclenchement à une heure d'horloge, à côté du timecode (demandé le 2026-11-23). Cas à définir à ce moment-là : heure déjà passée, changement de l'horloge du PC, heure d'été ou d'hiver.
 
 ## Phase 7 — Timeline, Cue Cart, automatisation avancée
 Éditeur de timeline multipiste, groupes Timeline, Cue Cart, auto-continue/auto-follow avancés, cues Fade, Load, Reset, GoTo.

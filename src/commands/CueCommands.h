@@ -116,6 +116,11 @@ CommandResult audio(const Project& p, CueId id, const QString& text, const std::
 // au nom tiré de l'ancien fichier. Aucun accès au disque.
 CommandResult audioFile(const Project& p, CueId id, const QString& path);
 QString nameFromMediaFile(const QString& path);
+// Zone lue dans le fichier (réglage d'édition, enregistré) : Début, et Fin (vide : fin réelle du
+// fichier). Une zone inversée ou vide est refusée avec un message, rien n'est modifié. Une Fin
+// au-delà du fichier est acceptée : la lecture s'arrête à la fin réelle (aucun accès au disque ici).
+CommandResult audioRegionStart(const Project& p, CueId id, Duration start);
+CommandResult audioRegionEnd(const Project& p, CueId id, std::optional<Duration> end);
 } // namespace edit
 
 } // namespace cueba

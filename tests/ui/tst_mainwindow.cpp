@@ -78,6 +78,25 @@ void acceptNextQuestion()
     });
 }
 
+// WAV 16 bits mono 48 kHz silencieux, écrit à la main (pas d'encodeur dans ces tests).
+bool writeSilentWav(const QString& path, qint32 frames)
+{
+    const QByteArray data(frames * 2, '\0');
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    QDataStream out(&f);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RIFF", 4);
+    out << qint32(36 + data.size());
+    out.writeRawData("WAVEfmt ", 8);
+    out << qint32(16) << qint16(1) << qint16(1) << qint32(48000) << qint32(96000) << qint16(2) << qint16(16);
+    out.writeRawData("data", 4);
+    out << qint32(data.size());
+    out.writeRawData(data.constData(), data.size());
+    return out.status() == QDataStream::Ok;
+}
+
 // Services injectés : moteur audio de test (qui sert aussi de registre des lectures).
 MainWindow::Services audioServices(const std::shared_ptr<test::FakeAudio>& audio)
 {
@@ -1065,22 +1084,7 @@ private slots:
         // liste et le panneau, règles de la cible du transport.
         QTemporaryDir dir;
         const QString wav = dir.filePath(QStringLiteral("ton.wav"));
-        {
-            // WAV 16 bits mono 48 kHz de 1,5 s, écrit à la main (pas d'encodeur dans ce test).
-            const qint32 frames = 72000;
-            QByteArray data(frames * 2, '\0');
-            QFile f(wav);
-            QVERIFY(f.open(QIODevice::WriteOnly));
-            QDataStream out(&f);
-            out.setByteOrder(QDataStream::LittleEndian);
-            out.writeRawData("RIFF", 4);
-            out << qint32(36 + data.size());
-            out.writeRawData("WAVEfmt ", 8);
-            out << qint32(16) << qint16(1) << qint16(1) << qint32(48000) << qint32(96000) << qint16(2) << qint16(16);
-            out.writeRawData("data", 4);
-            out << qint32(data.size());
-            out.writeRawData(data.constData(), data.size());
-        }
+        QVERIFY(writeSilentWav(wav, 72000)); // 1,5 s
         auto audio = std::make_shared<test::FakeAudio>();
         auto services = audioServices(audio);
         services.probe = std::make_shared<media::MediaProbeService>();
@@ -1281,6 +1285,97 @@ private slots:
                                  60000);
         w.engine().stopAll();
         w.engine().sync();
+    }
+
+    void audioRegionInTheInspector()
+    {
+        // Début et Fin (étape 6a) : saisis dans l'inspecteur en mm:ss.t, annulables ; Durée avec la
+        // zone et les boucles ; Fin au-delà du fichier ramenée à sa fin ; Fin avant Début refusée
+        // avec message ; verrouillés en Spectacle ; GO ne modifie jamais le Début enregistré.
+        QTemporaryDir dir;
+        const QString wav = dir.filePath(QStringLiteral("ton.wav"));
+        QVERIFY(writeSilentWav(wav, 72000)); // 1,5 s
+        auto audio = std::make_shared<test::FakeAudio>();
+        auto services = audioServices(audio);
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, wav).value()).ok());
+        const auto params = [&] { return *w.dispatcher().project().findCue(cue)->paramsAs<AudioParams>(); };
+        const auto length = [&] { return w.cueModel()->indexOf(cue, CueTreeModel::Length).data().toString(); };
+        QTRY_COMPARE(length(), QStringLiteral("00:01.5"));
+        auto* in = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorAudioIn"));
+        auto* out = w.inspector()->findChild<QLineEdit*>(QStringLiteral("inspectorAudioOut"));
+        QVERIFY(in && out);
+        QCOMPARE(in->text(), QStringLiteral("00:00.0"));
+        QVERIFY(out->text().isEmpty()); // vide : fin du fichier
+        const auto type = [&](QLineEdit* field, const QString& text) {
+            field->setFocus();
+            field->selectAll();
+            if (text.isEmpty())
+                QTest::keyClick(field, Qt::Key_Delete); // vider le champ, comme à la main
+            else
+                QTest::keyClicks(field, text);
+            w.flushPendingEdit();
+        };
+
+        type(in, QStringLiteral("00:00.5"));
+        type(out, QStringLiteral("00:01.0"));
+        QCOMPARE(params().in, Duration(500000));
+        QCOMPARE(params().out, std::optional<Duration>(Duration(1000000)));
+        QCOMPARE(length(), QStringLiteral("00:00.5"));
+        QCOMPARE(in->text(), QStringLiteral("00:00.5"));
+        QCOMPARE(out->text(), QStringLiteral("00:01.0"));
+        // Boucles avec zone.
+        QVERIFY(w.dispatcher().execute(edit::audio(w.dispatcher().project(), cue, QStringLiteral("l"),
+                                                   [](AudioParams& p) { p.loop.count = 3; })
+                                           .value())
+                    .ok());
+        QCOMPARE(length(), QStringLiteral("3 × 00:00.5"));
+        QVERIFY(w.dispatcher().undo().ok());
+        // Fin au-delà du fichier : acceptée, durée ramenée à la fin réelle, et dit dans l'infobulle.
+        type(out, QStringLiteral("00:05.0"));
+        QCOMPARE(params().out, std::optional<Duration>(Duration(5000000)));
+        QCOMPARE(length(), QStringLiteral("00:01.0"));
+        QVERIFY(w.cueModel()->indexOf(cue, CueTreeModel::Length).data(Qt::ToolTipRole).toString().contains(
+            QStringLiteral("Fin (00:05.0) au-delà du fichier")));
+        // Fin avant le Début : refusée avec message, rien ne change, le champ revient à la valeur.
+        type(out, QStringLiteral("00:00.2"));
+        QCOMPARE(params().out, std::optional<Duration>(Duration(5000000)));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("La fin de la zone doit être après son début")));
+        QCOMPARE(out->text(), QStringLiteral("00:05.0"));
+        // Fin vidée : fin du fichier.
+        type(out, QString());
+        QVERIFY(!params().out);
+        QCOMPARE(length(), QStringLiteral("00:01.0"));
+        // Annulation.
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(params().out, std::optional<Duration>(Duration(5000000)));
+        QCOMPARE(out->text(), QStringLiteral("00:05.0"));
+
+        // GO : la lecture reçoit la zone, et le Début enregistré ne change pas.
+        w.selectCue(cue);
+        w.engine().sync();
+        action(w, "actionGo")->trigger();
+        w.engine().sync();
+        QTRY_COMPARE(w.engine().state(cue), CueRunState::Running);
+        QCOMPARE(audio->played.back()->spec.in, MediaTime(500000));
+        QCOMPARE(audio->played.back()->spec.out, std::optional<MediaTime>(MediaTime(5000000)));
+        QCOMPARE(params().in, Duration(500000));
+        w.engine().stopAll();
+        w.engine().sync();
+
+        // Spectacle : inspecteur en lecture seule, et commande refusée dans la logique.
+        w.selectCue(cue);
+        w.enterShowMode();
+        QVERIFY(!in->isEnabledTo(&w) || !in->isEnabled());
+        const auto refused = w.dispatcher().execute(edit::audioRegionStart(w.dispatcher().project(), cue, Duration(0)).value());
+        QCOMPARE(refused.error().code, ErrorCode::LockedInShowMode);
+        QCOMPARE(params().in, Duration(500000));
+        QVERIFY(w.leaveShowMode().ok());
     }
 
     void lastErrorStaysOnOneLine()

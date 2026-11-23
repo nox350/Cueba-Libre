@@ -327,6 +327,43 @@ CommandResult audioFile(const Project& p, CueId id, const QString& path)
     });
 }
 
+namespace {
+Error invertedRegion()
+{
+    return Error{ErrorCode::InvalidArgument, QStringLiteral("La fin de la zone doit être après son début : rien n'a été modifié.")};
+}
+} // namespace
+
+CommandResult audioRegionStart(const Project& p, CueId id, Duration start)
+{
+    if (start < Duration(0))
+        return negativeDuration();
+    return cue(p, id, QStringLiteral("Modifier le début de la zone"), [&](Cue& c) -> Result<void> {
+        auto params = paramsOf<AudioParams>(c, QStringLiteral("Audio"));
+        if (!params)
+            return params.error();
+        if (params.value()->out && *params.value()->out <= start)
+            return invertedRegion();
+        params.value()->in = start;
+        return {};
+    });
+}
+
+CommandResult audioRegionEnd(const Project& p, CueId id, std::optional<Duration> end)
+{
+    if (end && *end < Duration(0))
+        return negativeDuration();
+    return cue(p, id, QStringLiteral("Modifier la fin de la zone"), [&](Cue& c) -> Result<void> {
+        auto params = paramsOf<AudioParams>(c, QStringLiteral("Audio"));
+        if (!params)
+            return params.error();
+        if (end && *end <= params.value()->in)
+            return invertedRegion();
+        params.value()->out = end;
+        return {};
+    });
+}
+
 CommandResult groupMode(const Project& p, CueId id, GroupMode mode)
 {
     return cue(p, id, QStringLiteral("Modifier le mode du groupe"), [&](Cue& c) -> Result<void> {

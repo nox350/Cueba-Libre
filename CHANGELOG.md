@@ -35,6 +35,7 @@
   - après un arrêt, la cible affiche « arrêtée à 00:07.2 » (et non plus « terminée »), barre figée et grisée ; une fin normale affiche « terminée », un échec « échec à 00:07.2 » ;
   - quand aucune cue ne joue, le panneau montre la cue sélectionnée, atténuée, sous « Sélection » : nom, durée réelle et 00:00.0 ; commandes de transport désactivées ;
   - un geste explicite sur une ligne (sélection, ou clic sur la ligne déjà sélectionnée) efface une cible qui ne joue plus. Une cible qui joue n'est jamais remplacée par une ligne qui ne joue pas.
+- Début et Fin de la zone dans l'inspecteur de la cue Audio (mm:ss.t ; Fin vide = fin du fichier), une étape d'annulation chacun (`edit::audioRegionStart`, `edit::audioRegionEnd`). Une zone inversée est refusée avec un message et rien n'est modifié. Une Fin au-delà du fichier est acceptée : la durée est ramenée à la fin réelle, et l'infobulle de la colonne Durée le dit. Refusé en Spectacle dans la logique. Le modèle, le format et le moteur géraient déjà la zone.
 - **Changement de comportement** : à l'entrée en Mode Spectacle, un nom ou un numéro en cours de saisie dans la liste est désormais **validé**. En phase 2, il était abandonné. Le test `showModeIsVisibleAndClosesEditors` est mis à jour en conséquence.
 - Défaut corrigé au passage : une saisie dans l'inspecteur, puis un changement de cue courante par programme, appliquait la valeur tapée à la **nouvelle** cue.
 ### Résolu

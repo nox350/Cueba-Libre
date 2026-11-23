@@ -1,6 +1,7 @@
 #include "Inspector.h"
 
 #include "CueIcons.h"
+#include "PlaybackText.h"
 #include "TimeText.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
@@ -149,6 +150,14 @@ public:
         m_loops->setObjectName(QStringLiteral("inspectorAudioLoops"));
         m_loops->setRange(0, 100000);
         m_loops->setSpecialValueText(QStringLiteral("∞ (infini)"));
+        // Zone lue dans le fichier (réglage d'édition ; « Lancer à… », en exploitation, ne la
+        // modifie jamais).
+        m_in = new QLineEdit(this);
+        m_in->setObjectName(QStringLiteral("inspectorAudioIn"));
+        m_in->setPlaceholderText(QStringLiteral("mm:ss.t (début du fichier)"));
+        m_out = new QLineEdit(this);
+        m_out->setObjectName(QStringLiteral("inspectorAudioOut"));
+        m_out->setPlaceholderText(QStringLiteral("mm:ss.t (vide : fin du fichier)"));
         m_fadeIn = new QLineEdit(this);
         m_fadeIn->setObjectName(QStringLiteral("inspectorAudioFadeIn"));
         m_fadeIn->setPlaceholderText(QStringLiteral("secondes"));
@@ -158,6 +167,8 @@ public:
         m_output = new QLabel(this);
         m_output->setObjectName(QStringLiteral("inspectorAudioOutput"));
         form->addRow(QStringLiteral("Fichier :"), fileRow);
+        form->addRow(QStringLiteral("Début :"), m_in);
+        form->addRow(QStringLiteral("Fin :"), m_out);
         form->addRow(QStringLiteral("Niveau :"), m_level);
         form->addRow(QStringLiteral("Lectures :"), m_loops);
         form->addRow(QStringLiteral("Fondu d'entrée :"), m_fadeIn);
@@ -207,6 +218,24 @@ public:
         };
         fade(m_fadeIn, true);
         fade(m_fadeOut, false);
+        connect(m_in, &QLineEdit::editingFinished, this, [this] {
+            if (m_loading || !m_project || !m_in->isModified())
+                return;
+            m_in->setModified(false);
+            auto d = parseDuration(m_in->text());
+            m_submit(d ? edit::audioRegionStart(*m_project, m_cue, d.value()) : edit::CommandResult(d.error()));
+        });
+        connect(m_out, &QLineEdit::editingFinished, this, [this] {
+            if (m_loading || !m_project || !m_out->isModified())
+                return;
+            m_out->setModified(false);
+            if (m_out->text().trimmed().isEmpty()) {
+                m_submit(edit::audioRegionEnd(*m_project, m_cue, std::nullopt)); // fin réelle du fichier
+                return;
+            }
+            auto d = parseDuration(m_out->text());
+            m_submit(d ? edit::audioRegionEnd(*m_project, m_cue, d.value()) : edit::CommandResult(d.error()));
+        });
     }
     void load(const Project& p, const Cue& cue) override
     {
@@ -222,6 +251,10 @@ public:
         m_currentLoops = a->loop.count;
         if (!m_loops->hasFocus())
             m_loops->setValue(a->loop.count);
+        if (!m_in->hasFocus() || !m_in->isModified())
+            m_in->setText(formatClock(a->in));
+        if (!m_out->hasFocus() || !m_out->isModified())
+            m_out->setText(a->out ? formatClock(*a->out) : QString());
         if (!m_fadeIn->hasFocus() || !m_fadeIn->isModified())
             m_fadeIn->setText(formatDuration(a->fadeIn));
         if (!m_fadeOut->hasFocus() || !m_fadeOut->isModified())
@@ -238,6 +271,8 @@ private:
     QLineEdit* m_file;
     QDoubleSpinBox* m_level;
     QSpinBox* m_loops;
+    QLineEdit* m_in;
+    QLineEdit* m_out;
     QLineEdit* m_fadeIn;
     QLineEdit* m_fadeOut;
     QLabel* m_output;

@@ -380,12 +380,16 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             return {};
         if (info->status != MediaFileInfo::Status::Ready)
             return info->error;
-        return QStringLiteral("Fichier : %1, %2 Hz, %3 canal(aux), %4 (%5)")
+        QString beyond;
+        if (a->out && info->duration && *a->out > Duration(info->duration->count()))
+            beyond = QStringLiteral("\nFin (%1) au-delà du fichier : la lecture s'arrête à sa fin réelle.").arg(formatClock(*a->out));
+        return QStringLiteral("Fichier : %1, %2 Hz, %3 canal(aux), %4 (%5)%6")
             .arg(info->duration ? formatClock(Duration(info->duration->count())) : QStringLiteral("durée inconnue"))
             .arg(info->sampleRate)
             .arg(info->channels)
             .arg(info->codec,
-                 info->durationFromHeader ? QStringLiteral("durée lue dans l'en-tête") : QStringLiteral("durée décomptée"));
+                 info->durationFromHeader ? QStringLiteral("durée lue dans l'en-tête") : QStringLiteral("durée décomptée"))
+            .arg(beyond);
     }
     if (role == Qt::ToolTipRole && index.column() == State) {
         if (const auto times = data(index, TimesRole); times.isValid())

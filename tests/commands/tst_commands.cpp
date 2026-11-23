@@ -70,6 +70,55 @@ class TstCommands : public QObject {
     }
 
 private slots:
+    void audioRegionStartAndEnd()
+    {
+        // Début et Fin de la zone (étape 6a) : annulables, zone inversée refusée avec message (rien
+        // n'est modifié), Fin vide = fin du fichier, refus en Spectacle.
+        auto types = createBuiltinCueTypeRegistry();
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
+        const CueId a = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
+        CommandDispatcher d(std::move(b).build());
+        const auto params = [&] { return *d.project().findCue(a)->paramsAs<AudioParams>(); };
+
+        QVERIFY(d.execute(must(edit::audioRegionStart(d.project(), a, 500ms))).ok());
+        QVERIFY(d.execute(must(edit::audioRegionEnd(d.project(), a, 1500ms))).ok());
+        QCOMPARE(params().in, Duration(500ms));
+        QCOMPARE(params().out, std::optional<Duration>(1500ms));
+        QCOMPARE(d.undoText(), QStringLiteral("Modifier la fin de la zone"));
+        // Zone inversée ou vide : refusée, avec message, rien ne change.
+        const auto refused = [](const edit::CommandResult& r) {
+            return !r.ok() && r.error().message.contains(QStringLiteral("La fin de la zone doit être après son début"));
+        };
+        QVERIFY(refused(edit::audioRegionEnd(d.project(), a, 500ms)));
+        QVERIFY(refused(edit::audioRegionEnd(d.project(), a, 200ms)));
+        QVERIFY(refused(edit::audioRegionStart(d.project(), a, 1500ms)));
+        QVERIFY(refused(edit::audioRegionStart(d.project(), a, 2s)));
+        QVERIFY(!edit::audioRegionStart(d.project(), a, Duration(-1)).ok());
+        QCOMPARE(params().out, std::optional<Duration>(1500ms));
+        // Fin au-delà du fichier : acceptée (bornée à la lecture, aucun accès au disque ici).
+        QVERIFY(d.execute(must(edit::audioRegionEnd(d.project(), a, 3600s))).ok());
+        // Fin vide : fin réelle du fichier ; un Début quelconque redevient possible.
+        QVERIFY(d.execute(must(edit::audioRegionEnd(d.project(), a, std::nullopt))).ok());
+        QVERIFY(!params().out);
+        QVERIFY(d.execute(must(edit::audioRegionStart(d.project(), a, 10s))).ok());
+        // Annulation, une étape par réglage.
+        QVERIFY(d.undo().ok());
+        QCOMPARE(params().in, Duration(500ms));
+        QVERIFY(d.undo().ok());
+        QCOMPARE(params().out, std::optional<Duration>(3600s));
+        // Spectacle : refusé dans la logique.
+        d.setMode(AppMode::Show);
+        const auto r = d.execute(must(edit::audioRegionStart(d.project(), a, 0us)));
+        QCOMPARE(r.error().code, ErrorCode::LockedInShowMode);
+        QCOMPARE(params().in, Duration(500ms));
+        d.setMode(AppMode::Edit);
+        Fixture f;
+        CommandDispatcher other(f.build());
+        QVERIFY(!edit::audioRegionStart(other.project(), f.m2, 1s).ok()); // pas une cue Audio
+    }
+
     void audioFileNameFollowsUntilEditedByHand()
     {
         // Demande B (étape 6a) : le nom suit le fichier tant qu'il n'a pas été modifié à la main ;
