@@ -23,8 +23,9 @@ enum Column { Category, Action, Primary, Others, Buttons, ColumnCount };
 }
 
 PreferencesDialog::PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent,
-                                     std::optional<std::vector<AudioDeviceInfo>> audioDevices)
-    : QDialog(parent), m_original(prefs), m_shortcuts(shortcuts), m_apply(std::move(apply))
+                                     std::optional<std::vector<AudioDeviceInfo>> audioDevices,
+                                     std::optional<AudioPatchChoice> audioChoice)
+    : QDialog(parent), m_original(prefs), m_audioChoice(std::move(audioChoice)), m_shortcuts(shortcuts), m_apply(std::move(apply))
 {
     setObjectName(QStringLiteral("preferencesDialog"));
     setWindowTitle(QStringLiteral("Préférences — Cueba - Libre"));
@@ -191,8 +192,7 @@ void PreferencesDialog::buildAudio(QTabWidget* tabs, const std::optional<std::ve
     m_audioOutput = new QComboBox(page);
     m_audioOutput->setObjectName(QStringLiteral("prefAudioOutput"));
     m_audioOutput->addItem(QStringLiteral("(aucune)"), QString());
-    const auto stored = m_original.audioOutputs.find(QStringLiteral("Principale"));
-    const QString current = stored == m_original.audioOutputs.end() ? QString() : stored->second;
+    const QString current = m_audioChoice ? m_audioChoice->currentDevice : QString();
     bool currentFound = current.isEmpty();
     if (devices) {
         // Liste réelle des sorties de cette machine, telle que le moteur audio la renvoie.
@@ -204,16 +204,26 @@ void PreferencesDialog::buildAudio(QTabWidget* tabs, const std::optional<std::ve
     if (!currentFound) // choisie auparavant, absente aujourd'hui : gardée, et signalée
         m_audioOutput->addItem(QStringLiteral("%1 (absente)").arg(current), current);
     m_audioOutput->setCurrentIndex(std::max(0, m_audioOutput->findData(current)));
-    form->addRow(QStringLiteral("Sortie « Principale » :"), m_audioOutput);
-    auto* help = new QLabel(devices ? QStringLiteral("Sorties présentes sur cette machine (PipeWire). Les cues Audio jouent sur la "
-                                                     "sortie « Principale » ; une cue ne vise qu'un seul périphérique.")
-                                    : QStringLiteral("Moteur audio indisponible : PipeWire est absent ou injoignable. Les cues "
-                                                     "Audio ne peuvent pas jouer."),
-                            page);
+    form->addRow(m_audioChoice ? QStringLiteral("Sortie « %1 » de ce projet :").arg(m_audioChoice->outputName)
+                               : QStringLiteral("Sortie audio :"),
+                 m_audioOutput);
+    QString text = !devices ? QStringLiteral("Moteur audio indisponible : PipeWire est absent ou injoignable. Les cues Audio ne "
+                                             "peuvent pas jouer.")
+                 : !m_audioChoice
+                     ? QStringLiteral("Ce projet n'a pas de sortie audio.")
+                     : QStringLiteral("Périphérique de cette machine pour la première sortie du projet « %1 », à partir de son "
+                                      "canal 1. Ce réglage est propre à ce projet et à cette machine ; il n'est jamais "
+                                      "enregistré dans le projet.%2")
+                           .arg(m_audioChoice->projectName,
+                                m_audioChoice->fromLegacy
+                                    ? QStringLiteral(" Reprise de votre ancien réglage : il sera retenu pour ce projet à son "
+                                                     "enregistrement.")
+                                    : QString());
+    auto* help = new QLabel(text, page);
     help->setObjectName(QStringLiteral("prefAudioHelp"));
     help->setWordWrap(true);
     form->addRow(help);
-    m_audioOutput->setEnabled(devices.has_value());
+    m_audioOutput->setEnabled(devices.has_value() && m_audioChoice.has_value());
     tabs->addTab(page, QStringLiteral("Audio"));
 }
 
@@ -225,11 +235,17 @@ Preferences PreferencesDialog::preferences() const
     p.confirmDelete = m_confirmDelete->isChecked();
     p.numberIncrement = m_increment->value();
     p.shortcuts = storeShortcuts(m_shortcuts, m_original.shortcuts);
-    const QString device = m_audioOutput->currentData().toString();
-    if (device.isEmpty())
-        p.audioOutputs.erase(QStringLiteral("Principale"));
-    else
-        p.audioOutputs[QStringLiteral("Principale")] = device;
+    // Seulement si le choix a changé (un réglage repris de l'ancien format n'est pas recopié ici).
+    if (const QString device = m_audioOutput->currentData().toString(); m_audioChoice && device != m_audioChoice->currentDevice) {
+        if (device.isEmpty()) {
+            if (auto it = p.audioPatch.find(m_audioChoice->projectId); it != p.audioPatch.end())
+                it->second.outputs.erase(m_audioChoice->outputId);
+        } else {
+            ProjectAudioPatch& patch = p.audioPatch[m_audioChoice->projectId];
+            patch.projectName = m_audioChoice->projectName;
+            patch.outputs[m_audioChoice->outputId] = AudioPatchPoint{device, 1, m_audioChoice->outputName};
+        }
+    }
     return p;
 }
 

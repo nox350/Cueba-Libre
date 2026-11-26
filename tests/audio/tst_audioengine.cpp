@@ -142,6 +142,7 @@ class TstAudioEngine : public QObject {
             s.cue = CueId::generate();
             s.media.absolutePath = path;
             s.fadeShape = FadeShape::Linear;
+            s.output = AudioOutputId{QStringLiteral("Principale")}; // toujours explicite (6c : aucun repli)
             return s;
         }
         // Rend jusqu'à ce que la condition soit vraie (le thread de contrôle tourne à côté).
@@ -175,7 +176,7 @@ private slots:
     {
         // Chargement, démarrage, lecture complète, fin normale ; contenu identique à la source.
         Rig r;
-        QCOMPARE(r.engine->createInstance(r.spec(m_tone)).error().code, ErrorCode::InvalidState); // aucun patch
+        QCOMPARE(r.engine->createInstance(r.spec(m_tone)).error().code, ErrorCode::NotFound); // aucun patch
         QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
         auto inst = r.engine->createInstance(r.spec(m_tone));
         QVERIFY(inst.ok());
@@ -232,6 +233,31 @@ private slots:
         p->stop(StopMode::Fade, Duration(0));
         QCOMPARE(p->snapshot().state, PlaybackState::Fading);
         QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Stopped; }));
+    }
+
+    void neverFallsBackToAnotherOutput()
+    {
+        // 6c : une cue sans sortie, ou dont la sortie n'est pas reliée, échoue avec un message ;
+        // elle n'est jamais jouée sur une autre sortie du patch, et aucune voix n'est créée.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Façade", "carte-a", 0, 2)}).ok());
+        auto none = r.spec(m_tone);
+        none.output = AudioOutputId{};
+        auto refused = r.engine->createInstance(none);
+        QCOMPARE(refused.error().code, ErrorCode::InvalidArgument);
+        QVERIFY2(refused.error().message.contains(QStringLiteral("rien n'a été joué")), qPrintable(refused.error().message));
+        auto other = r.spec(m_tone);
+        other.output = AudioOutputId{QStringLiteral("Retours")};
+        refused = r.engine->createInstance(other);
+        QCOMPARE(refused.error().code, ErrorCode::NotFound);
+        QVERIFY2(refused.error().message.contains(QStringLiteral("non reliée sur cette machine")), qPrintable(refused.error().message));
+        auto routed = r.spec(m_tone);
+        routed.output = AudioOutputId{QStringLiteral("Façade")};
+        routed.routing = {{0, AudioOutputId{QStringLiteral("Retours")}, 0, 0.0}}; // la matrice vise une sortie non reliée
+        QCOMPARE(r.engine->createInstance(routed).error().code, ErrorCode::NotFound);
+        std::vector<float> out;
+        r.renderUntil("carte-a", [] { return false; }, 10, &out);
+        QVERIFY(std::all_of(out.begin(), out.end(), [](float v) { return v == 0.0f; })); // silence sur la sortie reliée
     }
 
     void routingToChannelsOfALogicalOutput()

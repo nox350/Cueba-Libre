@@ -1,0 +1,1 @@
+cueba_add_test(tst_audiopatch tst_audiopatch.cpp LIBS cueba_hardware)

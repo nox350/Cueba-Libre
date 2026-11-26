@@ -7,6 +7,7 @@
 #include "commands/CueCommands.h"
 #include "commands/ListCommands.h"
 #include "engine/EngineHost.h"
+#include "hardware/AudioPatch.h"
 #include "media_api/IAudioEngine.h"
 #include "media_api/IMediaProbe.h"
 #include "platform/SleepInhibitor.h"
@@ -143,6 +144,16 @@ public:
     using BundleDone = std::function<void(const QString& message, const QString& projectPath)>;
     using DestinationRules = std::function<FileSystemRules(const QString& parentFolder)>;
     void setFolderChooser(FolderChooser chooser) { m_folderChooser = std::move(chooser); }
+    // Patch audio de cette machine pour le projet ouvert (étape 6c) : relie (point) ou délie
+    // (nullopt) une sortie logique. Seule porte de modification (AudioPatchManager) : refusé en
+    // Mode Spectacle. Les préférences sont écrites, puis le patch est appliqué au moteur.
+    Result<void> setAudioPatchPoint(AudioOutputDefId output, std::optional<AudioPatchPoint> point);
+    // État du patch tel qu'appliqué au moteur (une entrée par sortie du projet).
+    const PatchResolution& audioPatch() const { return m_patch; }
+    // Vrai tant qu'un projet lu au format 1 ou 2 n'a pas été enregistré au format 3 : l'ancien
+    // réglage par nom (« Principale » → périphérique) le relie encore.
+    bool legacyAudioPatchAllowed() const { return m_fileFormatVersion < 3; }
+
     void setBundleHooks(BundleConfirm confirm, BundleDone done, DestinationRules rules = {})
     {
         m_bundleConfirm = std::move(confirm);
@@ -204,8 +215,10 @@ private:
     void updatePasswordIndicator();
     void closeOpenEditors();
     void savePreferences();
-    // Patch audio de cette machine (préférences) vers le moteur audio ; message si rien n'est choisi.
+    // Patch audio de cette machine (préférences, par projet) vers le moteur audio ; message clair
+    // si des sorties ne sont pas reliées (leurs cues échoueront, sans son ailleurs).
     void applyAudioPatch();
+    QString audioPatchWarning() const; // sorties non reliées ou absentes ; vide si tout est relié
     void onEngineEvent(const EngineEvent& event);
     void onModelAboutToReset();
     void onModelReset();
@@ -290,6 +303,10 @@ private:
     QString m_filePath;
     int m_fileFormatVersion = kProjectFormatVersion; // format du fichier ouvert (ancien : copie avant d'enregistrer)
     std::shared_ptr<IAudioEngine> m_audio;
+    AudioPatchManager m_patchManager{[this] { return m_dispatcher && m_dispatcher->mode() == AppMode::Show; }};
+    PatchResolution m_patch;
+    bool m_patchApplied = false;
+    std::vector<AudioOutputDef> m_patchedOutputs; // sorties du projet lors du dernier patch appliqué
     std::unique_ptr<PreferencesStore> m_prefsStore;
     Preferences m_prefs;
     QWidget* m_central = nullptr;

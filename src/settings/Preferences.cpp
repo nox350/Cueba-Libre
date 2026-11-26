@@ -80,11 +80,24 @@ QByteArray serializePreferences(const Preferences& prefs)
         {QStringLiteral("confirmDelete"), prefs.confirmDelete},
         {QStringLiteral("numberIncrement"), prefs.numberIncrement},
     };
-    if (!prefs.audioOutputs.empty()) {
+    if (!prefs.legacyAudioOutputs.empty()) {
         QJsonObject outputs;
-        for (const auto& [output, device] : prefs.audioOutputs)
+        for (const auto& [output, device] : prefs.legacyAudioOutputs)
             outputs.insert(output, device);
         root.insert(QStringLiteral("audioOutputs"), outputs);
+    }
+    if (!prefs.audioPatch.empty()) {
+        QJsonObject projects;
+        for (const auto& [projectId, patch] : prefs.audioPatch) {
+            QJsonObject outputs;
+            for (const auto& [outputId, point] : patch.outputs)
+                outputs.insert(outputId, QJsonObject{{QStringLiteral("device"), point.device},
+                                                     {QStringLiteral("firstChannel"), point.firstChannel},
+                                                     {QStringLiteral("outputName"), point.outputName}});
+            projects.insert(projectId, QJsonObject{{QStringLiteral("projectName"), patch.projectName},
+                                                   {QStringLiteral("outputs"), outputs}});
+        }
+        root.insert(QStringLiteral("audioPatch"), projects);
     }
     if (prefs.showModePassword)
         root.insert(QStringLiteral("showModePassword"),
@@ -142,7 +155,31 @@ Result<Preferences> parsePreferences(const QByteArray& data)
         for (auto it = o.begin(); it != o.end(); ++it) {
             if (!it.value().isString())
                 return invalid(QStringLiteral("sortie audio « %1 »").arg(it.key()));
-            prefs.audioOutputs.emplace(it.key(), it.value().toString());
+            prefs.legacyAudioOutputs.emplace(it.key(), it.value().toString());
+        }
+    }
+    const QJsonValue patch = root.value(u"audioPatch");
+    if (!patch.isUndefined()) {
+        if (!patch.isObject())
+            return invalid(QStringLiteral("audioPatch"));
+        const QJsonObject projects = patch.toObject();
+        for (auto p = projects.begin(); p != projects.end(); ++p) {
+            const QJsonObject po = p.value().toObject();
+            if (!p.value().isObject() || !po.value(u"outputs").isObject())
+                return invalid(QStringLiteral("patch audio du projet « %1 »").arg(p.key()));
+            ProjectAudioPatch project;
+            project.projectName = po.value(u"projectName").toString();
+            const QJsonObject outputs = po.value(u"outputs").toObject();
+            for (auto o = outputs.begin(); o != outputs.end(); ++o) {
+                const QJsonObject oo = o.value().toObject();
+                const auto first = jsonInteger(oo.value(u"firstChannel"));
+                if (!o.value().isObject() || !oo.value(u"device").isString() || oo.value(u"device").toString().isEmpty() ||
+                    !first || *first < 1 || *first > 1024)
+                    return invalid(QStringLiteral("patch audio de la sortie « %1 »").arg(o.key()));
+                project.outputs.emplace(o.key(), AudioPatchPoint{oo.value(u"device").toString(), static_cast<int>(*first),
+                                                                 oo.value(u"outputName").toString()});
+            }
+            prefs.audioPatch.emplace(p.key(), std::move(project));
         }
     }
     const QJsonValue confirm = root.value(u"confirmDelete");
@@ -191,11 +228,13 @@ Preferences PreferencesStore::load()
                                                   .arg(m_path, file.errorString())};
         return {};
     }
-    auto parsed = parsePreferences(file.readAll());
+    const QByteArray data = file.readAll();
+    auto parsed = parsePreferences(data);
     if (!parsed) {
         m_problem = parsed.error();
         return {};
     }
+    m_loadedVersion = static_cast<int>(jsonInteger(QJsonDocument::fromJson(data).object().value(u"formatVersion")).value_or(0));
     return parsed.value();
 }
 
@@ -208,7 +247,16 @@ Result<void> PreferencesStore::save(const Preferences& prefs)
                          .arg(m_path)};
     if (!QDir().mkpath(QFileInfo(m_path).absolutePath()))
         return Error{ErrorCode::IoError, QStringLiteral("Impossible de créer le dossier des préférences.")};
-    return writeFileAtomically(m_path, serializePreferences(prefs));
+    // Première écriture dans un format plus récent que le fichier lu : copie de l'original d'abord,
+    // jamais écrasée ensuite (même principe que les projets).
+    if (const QString backup = backupPath(); !backup.isEmpty() && QFileInfo::exists(m_path) && !QFileInfo::exists(backup) &&
+                                             !QFile::copy(m_path, backup))
+        return Error{ErrorCode::IoError,
+                     QStringLiteral("Copie de sécurité « %1 » impossible : préférences non enregistrées.").arg(backup)};
+    if (auto r = writeFileAtomically(m_path, serializePreferences(prefs)); !r)
+        return r;
+    m_loadedVersion = kPreferencesFormatVersion; // le fichier est désormais au format courant
+    return {};
 }
 
 } // namespace cueba

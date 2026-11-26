@@ -169,9 +169,10 @@ private slots:
         Rig r;
         const CueId a = r.audioCue("1");
         r.build();
-        r.audio->refuse = Error{ErrorCode::NotFound, QStringLiteral("Sortie audio « Retours » non reliée à un périphérique.")};
+        // Le moteur ne connaît que l'identifiant de la sortie : le message donne son nom.
+        r.audio->refuse = Error{ErrorCode::NotFound, QStringLiteral("Sortie audio « %1 » non reliée sur cette machine.").arg(r.retours.toString())};
         r.engine->start(a);
-        QCOMPARE(r.message(EngineEvent::Type::Error, a), QStringLiteral("Sortie audio « Retours » non reliée à un périphérique."));
+        QCOMPARE(r.message(EngineEvent::Type::Error, a), QStringLiteral("Sortie « Retours » non reliée sur cette machine : rien n'a été joué."));
         r.audio->refuse.reset();
         r.events.clear();
         r.engine->start(a);

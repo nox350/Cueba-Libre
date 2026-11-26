@@ -177,6 +177,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 
     connect(m_dispatcher.get(), &CommandDispatcher::projectChanged, this, [this] {
         m_engine->setProject(m_dispatcher->snapshot());
+        if (m_dispatcher->project().audioOutputs() != m_patchedOutputs) // sortie ajoutée, retirée, élargie…
+            applyAudioPatch();
         requestProbes();
         refreshPlayback(); // nom ou durée de la cible ou de la sélection
         updateTitle();
@@ -311,23 +313,53 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 
 void MainWindow::applyAudioPatch()
 {
+    const Project& project = m_dispatcher->project();
+    m_patchedOutputs = project.audioOutputs();
+    const bool first = !m_patchApplied;
+    const AudioPatch previous = m_patch.engine;
+    m_patch = resolveAudioPatch(project, m_prefs, legacyAudioPatchAllowed(), m_audio ? m_audio->devices() : std::vector<AudioDeviceInfo>{});
     if (!m_audio)
         return;
-    const auto it = m_prefs.audioOutputs.find(QStringLiteral("Principale"));
-    if (it == m_prefs.audioOutputs.end() || it->second.isEmpty()) {
-        showStatus(QStringLiteral("Aucune sortie audio choisie : Édition › Préférences… › Audio."));
-        return;
+    for (const OutputPatchStatus& s : m_patch.outputs)
+        qCInfo(lcUi).noquote() << QStringLiteral("Patch audio : %1%2").arg(s.describe(), s.fromLegacy ? QStringLiteral(" (ancien réglage)") : QString());
+    // Même patch qu'avant (enregistrement d'un projet migré…) : rien à transmettre au moteur.
+    if (first || m_patch.engine != previous) {
+        m_patchApplied = true;
+        if (auto r = m_audio->applyPatch(m_patch.engine); !r.ok()) // un périphérique absent : rouvert à son retour
+            qCWarning(lcUi).noquote() << "Patch audio :" << r.error().message;
     }
-    // Transition (6c.1) : le réglage de la machine relie la sortie « Principale » du projet, par
-    // son identifiant. Le patch par projet (6c.2) le remplacera.
-    const AudioOutputDef* principal = m_dispatcher->project().findAudioOutputByName(kDefaultAudioOutputName);
-    if (!principal) {
-        showStatus(QStringLiteral("Ce projet n'a pas de sortie audio « Principale » : aucune sortie n'est reliée."));
-        (void)m_audio->applyPatch({});
-        return;
-    }
-    if (auto r = m_audio->applyPatch({{AudioOutputId{principal->id.toString()}, it->second, 0, principal->channels}}); !r.ok())
-        showError(r.error().message);
+    if (const QString warning = audioPatchWarning(); !warning.isEmpty())
+        showStatus(warning);
+}
+
+QString MainWindow::audioPatchWarning() const
+{
+    if (!m_audio)
+        return {};
+    const QStringList unusable = m_patch.unusableNames();
+    if (!unusable.isEmpty())
+        return QStringLiteral("%1 sortie(s) audio non reliée(s) sur cette machine : %2. Leurs cues échoueront, sans son "
+                              "ailleurs. Réglage : Édition › Préférences… › Audio.")
+            .arg(unusable.size())
+            .arg(unusable.join(QStringLiteral(", ")));
+    QStringList absent;
+    for (const OutputPatchStatus& s : m_patch.outputs)
+        if (s.state == OutputPatchState::DeviceAbsent)
+            absent << s.describe();
+    return absent.join(QStringLiteral(" ; "));
+}
+
+Result<void> MainWindow::setAudioPatchPoint(AudioOutputDefId output, std::optional<AudioPatchPoint> point)
+{
+    auto next = m_patchManager.withPoint(m_prefs, m_dispatcher->project(), output, std::move(point));
+    if (!next)
+        return next.error();
+    if (auto r = m_prefsStore->save(next.value()); !r.ok())
+        return Error{r.error().code, QStringLiteral("Patch audio non modifié : les préférences n'ont pas pu être enregistrées. %1")
+                                         .arg(r.error().message)};
+    m_prefs = std::move(next).value();
+    applyAudioPatch();
+    return {};
 }
 
 MainWindow::~MainWindow()
@@ -809,7 +841,24 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
     updated.shortcuts = next.shortcuts;
     updated.confirmDelete = next.confirmDelete;
     updated.numberIncrement = next.numberIncrement;
-    updated.audioOutputs = next.audioOutputs;
+    // Patch audio : seule la sortie du projet ouvert change ici ; elle passe par le gestionnaire.
+    if (next.audioPatch != m_prefs.audioPatch) {
+        const Project& project = m_dispatcher->project();
+        const auto pointIn = [&](const Preferences& prefs, const AudioOutputDef& o) -> std::optional<AudioPatchPoint> {
+            const auto p = prefs.audioPatch.find(project.id().toString());
+            if (p == prefs.audioPatch.end())
+                return std::nullopt;
+            const auto it = p->second.outputs.find(o.id.toString());
+            return it == p->second.outputs.end() ? std::nullopt : std::optional<AudioPatchPoint>(it->second);
+        };
+        for (const AudioOutputDef& o : project.audioOutputs())
+            if (pointIn(next, o) != pointIn(m_prefs, o)) {
+                auto gated = m_patchManager.withPoint(updated, project, o.id, pointIn(next, o));
+                if (!gated)
+                    return gated.error();
+                updated.audioPatch = gated.value().audioPatch;
+            }
+    }
     if (password) {
         if (password->newPassword.isEmpty())
             updated.showModePassword.reset();
@@ -821,7 +870,7 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
         return Error{r.error().code, QStringLiteral("Préférences non modifiées : elles n'ont pas pu être enregistrées. %1")
                                          .arg(r.error().message)};
     }
-    const bool audioChanged = m_prefs.audioOutputs != updated.audioOutputs;
+    const bool audioChanged = m_prefs.audioPatch != updated.audioPatch;
     m_prefs = std::move(updated);
     applyShortcuts(shortcuts);
     m_shortcutProblem.clear();
@@ -833,12 +882,18 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
 
 PreferencesDialog* MainWindow::createPreferencesDialog()
 {
+    std::optional<AudioPatchChoice> audioChoice;
+    if (!m_patch.outputs.empty()) {
+        const OutputPatchStatus& first = m_patch.outputs.front();
+        audioChoice = AudioPatchChoice{m_dispatcher->project().id().toString(), displayName(), first.output.toString(),
+                                       first.outputName, first.point ? first.point->device : QString(), first.fromLegacy};
+    }
     auto* dialog = new PreferencesDialog(
         m_prefs, m_shortcuts,
         [this](const Preferences& next, const std::optional<PasswordChange>& password) {
             return applyPreferences(next, password);
         },
-        this, m_audio ? std::optional<std::vector<AudioDeviceInfo>>(m_audio->devices()) : std::nullopt);
+        this, m_audio ? std::optional<std::vector<AudioDeviceInfo>>(m_audio->devices()) : std::nullopt, audioChoice);
     return dialog;
 }
 
@@ -1196,6 +1251,7 @@ void MainWindow::newProject()
         return;
     }
     m_filePath.clear();
+    m_fileFormatVersion = kProjectFormatVersion; // projet neuf : pas d'ancien réglage
     m_model->setProjectDir({});
     m_collapsed.clear();
     m_lastError.clear();
@@ -1226,15 +1282,19 @@ Result<void> MainWindow::openFile(const QString& path)
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet ouvert :" << path;
     const auto issues = validateProject(m_dispatcher->project());
+    QString message;
     if (version < kProjectFormatVersion)
-        showStatus(QStringLiteral("Projet au format %1 ouvert : il sera enregistré au format %2, et une copie de "
-                                  "l'original sera gardée à côté (« .v%1.bak »).")
-                       .arg(version)
-                       .arg(kProjectFormatVersion));
+        message = QStringLiteral("Projet au format %1 ouvert : il sera enregistré au format %2, et une copie de "
+                                 "l'original sera gardée à côté (« .v%1.bak »).")
+                      .arg(version)
+                      .arg(kProjectFormatVersion);
     else if (!issues.empty())
-        showStatus(QStringLiteral("Projet ouvert : %1 problème(s) détecté(s), voir la colonne État.").arg(issues.size()));
+        message = QStringLiteral("Projet ouvert : %1 problème(s) détecté(s), voir la colonne État.").arg(issues.size());
     else
-        showStatus(QStringLiteral("Projet ouvert."));
+        message = QStringLiteral("Projet ouvert.");
+    if (const QString warning = audioPatchWarning(); !warning.isEmpty())
+        message += QLatin1Char(' ') + warning; // jamais masqué par le message d'ouverture
+    showStatus(message);
     return {};
 }
 
@@ -1251,7 +1311,21 @@ Result<void> MainWindow::saveToFile(const QString& path)
     }
     if (auto r = saveProjectFile(m_dispatcher->project(), path); !r.ok())
         return r;
+    // Projet migré enregistré au format 3 : l'ancien réglage par nom devient son patch propre
+    // (rien ne change de sortie). L'ancien réglage reste, pour les autres projets migrés.
+    if (legacyAudioPatchAllowed()) {
+        const Preferences committed = withLegacyPatchCommitted(m_prefs, m_dispatcher->project());
+        if (committed.audioPatch != m_prefs.audioPatch) {
+            if (auto r = m_prefsStore->save(committed); r.ok())
+                m_prefs = committed;
+            else
+                qCWarning(lcUi).noquote() << "Patch audio non retenu pour ce projet :" << r.error().message;
+        }
+    }
+    const bool wasMigrated = legacyAudioPatchAllowed();
     m_fileFormatVersion = kProjectFormatVersion;
+    if (wasMigrated)
+        applyAudioPatch(); // l'ancien réglage est devenu le patch du projet : même sortie
     if (!backup.isEmpty())
         qCInfo(lcProject).noquote() << "Copie de l'original avant migration :" << backup;
     m_filePath = path;

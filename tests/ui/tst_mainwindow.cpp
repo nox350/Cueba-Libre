@@ -798,7 +798,8 @@ private slots:
         // (annulable), GO, pause / reprise, fin de lecture. Moteur audio de test injecté.
         auto audio = std::make_shared<test::FakeAudio>();
         MainWindow w(nullptr, {}, audioServices(audio));
-        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Aucune sortie audio choisie")));
+        QVERIFY2(w.statusBar()->currentMessage().contains(QStringLiteral("1 sortie(s) audio non reliée(s) sur cette machine : Principale")),
+                 qPrintable(w.statusBar()->currentMessage()));
         action(w, "actionNew_audio")->trigger();
         const CueId cue = w.currentCue();
         const Cue* c = w.dispatcher().project().findCue(cue);
@@ -1807,10 +1808,16 @@ private slots:
         hdmi.persistentId = QStringLiteral("alsa_output.hdmi");
         hdmi.name = QStringLiteral("HDA NVidia Digital Stereo (HDMI 2)");
         hdmi.maxOutputChannels = 2;
+        razer.connected = hdmi.connected = true;
         audio->deviceList = {razer, hdmi};
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("Le Songe.cueba"));
         {
             MainWindow w(nullptr, {}, audioServices(audio));
-            QVERIFY(audio->patches.empty());
+            // 6c.2 : projet neuf, rien de relié (patch vide transmis), jamais de repli ; message clair.
+            QCOMPARE(audio->patches.size(), size_t(1));
+            QVERIFY(audio->patches[0].empty());
+            QVERIFY2(w.statusBar()->currentMessage().contains(QStringLiteral("non reliée")), qPrintable(w.statusBar()->currentMessage()));
             std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
             auto* combo = d->findChild<QComboBox*>(QStringLiteral("prefAudioOutput"));
             QVERIFY(combo && combo->isEnabled());
@@ -1818,21 +1825,118 @@ private slots:
             combo->setCurrentIndex(combo->findData(razer.persistentId));
             d->accept();
             QCOMPARE(d->result(), int(QDialog::Accepted));
-            QCOMPARE(audio->patches.size(), size_t(1));
-            QCOMPARE(audio->patches[0].size(), size_t(1));
-            QCOMPARE(audio->patches[0][0].output.value, w.dispatcher().project().audioOutputs().front().id.toString());
-            QCOMPARE(audio->patches[0][0].devicePersistentId, razer.persistentId);
-            QCOMPARE(audio->patches[0][0].channelCount, 2);
-            // Mode Spectacle : les préférences (donc le patch) sont verrouillées.
+            QCOMPARE(audio->patches.size(), size_t(2));
+            QCOMPARE(audio->patches[1].size(), size_t(1));
+            const AudioOutputDef output = w.dispatcher().project().audioOutputs().front();
+            QCOMPARE(audio->patches[1][0].output.value, output.id.toString());
+            QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
+            QCOMPARE(audio->patches[1][0].channelCount, 2);
+            QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
+            // Mode Spectacle : le patch est verrouillé dans la logique, par toutes les portes.
             w.enterShowMode();
             Preferences other = w.preferences();
-            other.audioOutputs[QStringLiteral("Principale")] = hdmi.persistentId;
+            other.audioPatch[w.dispatcher().project().id().toString()].outputs[output.id.toString()].device = hdmi.persistentId;
             QCOMPARE(w.applyPreferences(other, std::nullopt).error().code, ErrorCode::LockedInShowMode);
+            QCOMPARE(w.setAudioPatchPoint(output.id, AudioPatchPoint{hdmi.persistentId, 1, {}}).error().code, ErrorCode::LockedInShowMode);
+            QCOMPARE(w.setAudioPatchPoint(output.id, std::nullopt).error().code, ErrorCode::LockedInShowMode);
+            QCOMPARE(audio->patches.size(), size_t(2));
             QVERIFY(w.leaveShowMode().ok());
+            QVERIFY(w.saveToFile(file).ok()); // « Enregistrer sous » garde l'identifiant du projet
         }
+        // Redémarrage : un projet neuf n'est pas relié ; le projet enregistré l'est, sur cette machine.
         MainWindow again(nullptr, {}, audioServices(audio));
-        QCOMPARE(audio->patches.size(), size_t(2)); // appliqué au démarrage
-        QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
+        QVERIFY(audio->patches.back().empty());
+        QVERIFY(again.openFile(file).ok());
+        QCOMPARE(audio->patches.back().size(), size_t(1));
+        QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
+        // Une copie par « Enregistrer sous » reste reliée (même identifiant de projet).
+        const QString copy = dir.filePath(QStringLiteral("Copie.cueba"));
+        QVERIFY(again.saveToFile(copy).ok());
+        MainWindow third(nullptr, {}, audioServices(audio));
+        QVERIFY(third.openFile(copy).ok());
+        QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
+    }
+
+    void migratedProjectKeepsItsDeviceUntilSavedInFormat3()
+    {
+        // 6c.2, situation réelle de l'utilisateur : préférences au format 1 (« Principale » →
+        // Razer) et projet au format 2. Ouvert : il joue sur le Razer comme avant, par l'ancien
+        // réglage, sans rien écrire. Fermé sans enregistrer : rien n'est perdu. Enregistré au
+        // format 3 : le réglage devient le patch du projet ; copies .v2.bak et .v1.bak faites.
+        const QString prefsPath = PreferencesStore::defaultPath();
+        QFile::remove(prefsPath + QStringLiteral(".v1.bak"));
+        QVERIFY(QDir().mkpath(QFileInfo(prefsPath).absolutePath()));
+        const QByteArray v1 = R"({"format":"cueba-libre-preferences","formatVersion":1,)"
+                              R"("audioOutputs":{"Principale":"alsa_output.usb-Razer"}})";
+        {
+            QFile f(prefsPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(v1);
+        }
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Le Songe.cueba"));
+        QVERIFY(QFile::copy(QStringLiteral(CUEBA_TEST_DATA_DIR "/projet-format2/Le Songe.cueba"), path));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        auto audio = std::make_shared<test::FakeAudio>();
+        AudioDeviceInfo razer;
+        razer.persistentId = QStringLiteral("alsa_output.usb-Razer");
+        razer.name = QStringLiteral("Razer BlackShark");
+        razer.maxOutputChannels = 2;
+        razer.connected = true;
+        audio->deviceList = {razer};
+        const auto readPrefs = [&] {
+            PreferencesStore store;
+            return store.load();
+        };
+
+        AudioPatch played;
+        {
+            MainWindow w(nullptr, {}, audioServices(audio));
+            QVERIFY(w.openFile(path).ok());
+            QVERIFY(w.legacyAudioPatchAllowed());
+            const Project& p = w.dispatcher().project();
+            played = audio->patches.back();
+            QCOMPARE(played.size(), size_t(1)); // « Principale » seulement ; « Retours » n'était pas reliée
+            QCOMPARE(played[0].output.value, p.audioOutputs()[0].id.toString());
+            QCOMPARE(played[0].devicePersistentId, razer.persistentId);
+            QVERIFY(w.audioPatch().outputs[0].fromLegacy);
+            QCOMPARE(w.audioPatch().outputs[1].state, OutputPatchState::Unpatched);
+            QVERIFY2(w.statusBar()->currentMessage().contains(QStringLiteral("Retours")), qPrintable(w.statusBar()->currentMessage()));
+        }
+        Preferences afterClose = readPrefs(); // fermé sans enregistrer
+        QCOMPARE(afterClose.legacyAudioOutputs.at(QStringLiteral("Principale")), razer.persistentId);
+        QVERIFY(afterClose.audioPatch.empty());
+
+        {
+            MainWindow w(nullptr, {}, audioServices(audio));
+            QVERIFY(w.openFile(path).ok());
+            const QString projectId = w.dispatcher().project().id().toString();
+            const QString principale = w.dispatcher().project().audioOutputs()[0].id.toString();
+            QVERIFY(w.saveToFile(path).ok());
+            QVERIFY(QFileInfo::exists(path + QStringLiteral(".v2.bak")));
+            QVERIFY(!w.legacyAudioPatchAllowed());
+            const Preferences saved = readPrefs();
+            QCOMPARE(saved.legacyAudioOutputs.at(QStringLiteral("Principale")), razer.persistentId); // gardé
+            QCOMPARE(saved.audioPatch.at(projectId).outputs.at(principale).device, razer.persistentId);
+            QVERIFY(!w.audioPatch().outputs[0].fromLegacy);
+            QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
+            QFile backup(prefsPath + QStringLiteral(".v1.bak"));
+            QVERIFY(backup.open(QIODevice::ReadOnly));
+            QCOMPARE(backup.readAll(), v1);
+        }
+        {
+            MainWindow w(nullptr, {}, audioServices(audio));
+            QVERIFY(w.openFile(path).ok()); // désormais au format 3
+            QVERIFY(!w.legacyAudioPatchAllowed());
+            // Même périphérique et mêmes canaux qu'avant la migration (les identifiants des sorties
+            // d'un fichier au format 2 sont créés à chaque ouverture, puis fixés par l'enregistrement).
+            QCOMPARE(audio->patches.back().size(), size_t(1));
+            QCOMPARE(audio->patches.back()[0].output.value, w.dispatcher().project().audioOutputs()[0].id.toString());
+            QCOMPARE(audio->patches.back()[0].devicePersistentId, played[0].devicePersistentId);
+            QCOMPARE(audio->patches.back()[0].firstChannel, played[0].firstChannel);
+            QCOMPARE(audio->patches.back()[0].channelCount, played[0].channelCount);
+        }
+        QFile::remove(prefsPath + QStringLiteral(".v1.bak"));
     }
 
     void invalidStoredShortcutsFallBackToDefaults()
@@ -3008,7 +3112,7 @@ private slots:
         // Préférences de la machine : mot de passe et patch audio, avec des marqueurs reconnaissables.
         const QString device = QStringLiteral("alsa_output.usb-Regie-Marqueur-7731.analog-stereo");
         Preferences prefs;
-        prefs.audioOutputs = {{QStringLiteral("Principale"), device}};
+        prefs.legacyAudioOutputs = {{QStringLiteral("Principale"), device}}; // ancien réglage (format 1)
         QVERIFY(PreferencesStore().save(prefs).ok());
 
         auto services = audioServices(std::make_shared<test::FakeAudio>());
@@ -3016,7 +3120,10 @@ private slots:
         MainWindow w(nullptr, {}, services);
         QVERIFY(w.changeShowPassword({}, QStringLiteral("Tr0mbone-Régie")).ok());
         const PasswordHash hash = *w.preferences().showModePassword;
-        QCOMPARE(w.preferences().audioOutputs.at(QStringLiteral("Principale")), device);
+        QCOMPARE(w.preferences().legacyAudioOutputs.at(QStringLiteral("Principale")), device);
+        // Patch propre au projet, avec un autre marqueur (6c.2) : jamais dans le paquet non plus.
+        const QString patched = QStringLiteral("alsa_output.pci-Regie-Marqueur-4402.analog-surround-71");
+        QVERIFY(w.setAudioPatchPoint(w.dispatcher().project().audioOutputs().front().id, AudioPatchPoint{patched, 3, {}}).ok());
         std::vector<CueId> ids;
         for (const QString& path : {a, b, film, gone, a}) {
             action(w, "actionNew_audio")->trigger();
@@ -3078,8 +3185,10 @@ private slots:
         }
 
         // Ni secret, ni patch, ni chemin de la machine, dans aucun fichier écrit dans le paquet.
-        QStringList needles{device, QStringLiteral("Regie-Marqueur-7731"), QStringLiteral("Tr0mbone"), root.path(),
-                            QDir::homePath(), QDir::tempPath(), QStringLiteral("showModePassword")};
+        QStringList needles{device, QStringLiteral("Regie-Marqueur-7731"), patched, QStringLiteral("Regie-Marqueur-4402"),
+                            QStringLiteral("Tr0mbone"), root.path(), QDir::homePath(), QDir::tempPath(),
+                            QStringLiteral("showModePassword"), QStringLiteral("audioPatch"), QStringLiteral("firstChannel"),
+                            QStringLiteral("legacyAudioOutputs")};
         for (const QByteArray& secret : {hash.salt, hash.hash})
             needles << QString::fromLatin1(secret.toHex()) << QString::fromLatin1(secret.toBase64());
         for (const QString& file : tree) {

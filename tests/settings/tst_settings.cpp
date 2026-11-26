@@ -34,7 +34,11 @@ private slots:
         QVERIFY(store.canSave());
         Preferences p;
         p.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")}, {QStringLiteral("panic"), QStringLiteral("F11")}};
-        p.audioOutputs = {{QStringLiteral("Principale"), QStringLiteral("alsa_output.usb-Razer_Razer_BlackShark_V2_X_USB_000000000001-00.analog-stereo")}};
+        p.legacyAudioOutputs = {{QStringLiteral("Principale"), QStringLiteral("alsa_output.usb-Razer_Razer_BlackShark_V2_X_USB_000000000001-00.analog-stereo")}};
+        p.audioPatch[QStringLiteral("6f1c2a8e-3b0d-4c4e-9a51-0d7f6c2e8b11")] =
+            ProjectAudioPatch{QStringLiteral("Le Songe"),
+                              {{QStringLiteral("a7e0c1d2-0000-4000-8000-000000000001"),
+                                AudioPatchPoint{QStringLiteral("alsa_output.pci-0000_00_1f.3.analog-surround-71"), 3, QStringLiteral("Retours")}}}};
         p.windowGeometry = QByteArray("\x01\x02géo", 6);
         p.windowState = QByteArray(300, '\xAB');
         p.confirmDelete = false;
@@ -50,7 +54,7 @@ private slots:
     {
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("preferences.json"));
-        QJsonObject future{{"format", "cueba-libre-preferences"}, {"formatVersion", 2}, {"confirmDelete", false}};
+        QJsonObject future{{"format", "cueba-libre-preferences"}, {"formatVersion", kPreferencesFormatVersion + 1}, {"confirmDelete", false}};
         const QByteArray futureBytes = QJsonDocument(future).toJson();
         const QList<std::pair<QByteArray, ErrorCode>> cases = {
             {futureBytes, ErrorCode::UnsupportedVersion},
@@ -58,6 +62,9 @@ private slots:
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1,"numberIncrement":0})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1,"shortcuts":{"go":3}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"autre","formatVersion":1})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"x","firstChannel":0}}}}})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"","firstChannel":1}}}}})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":[]}})"), ErrorCode::ParseError},
         };
         for (const auto& [bytes, code] : cases) {
             writeRaw(path, bytes);
@@ -70,6 +77,48 @@ private slots:
             QVERIFY(!store.save(Preferences{}).ok());
             QCOMPARE(readAll(path), bytes); // jamais écrasé
         }
+    }
+
+    void format1IsKeptAndBackedUpBeforeTheFirstFormat2Write()
+    {
+        // 6c : les préférences au format 1 (ancien réglage « Principale » → périphérique) sont lues
+        // telles quelles ; l'ancien réglage est gardé ; avant la première écriture au format 2, une
+        // copie « .v1.bak » est faite, jamais écrasée ensuite.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("preferences.json"));
+        const QByteArray v1 = R"({"format":"cueba-libre-preferences","formatVersion":1,"confirmDelete":false,)"
+                              R"("audioOutputs":{"Principale":"alsa_output.usb-Razer.analog-stereo"}})";
+        writeRaw(path, v1);
+        PreferencesStore store(path);
+        Preferences p = store.load();
+        QVERIFY(!store.problem());
+        QCOMPARE(p.legacyAudioOutputs.at(QStringLiteral("Principale")), QStringLiteral("alsa_output.usb-Razer.analog-stereo"));
+        QVERIFY(p.audioPatch.empty());
+        QCOMPARE(store.backupPath(), path + QStringLiteral(".v1.bak"));
+        QVERIFY(!QFileInfo::exists(store.backupPath()));
+
+        p.numberIncrement = 5;
+        QVERIFY(store.save(p).ok());
+        QFile backup(path + QStringLiteral(".v1.bak"));
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), v1);
+        backup.close();
+        PreferencesStore reread(path);
+        const Preferences again = reread.load();
+        QVERIFY(again == p); // ancien réglage conservé au format 2
+        QVERIFY(reread.backupPath().isEmpty()); // déjà au format courant : plus de copie
+        QFile written(path);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(written.readAll()).object().value(u"formatVersion").toInt(), kPreferencesFormatVersion);
+        written.close();
+
+        // Un autre fichier au format 1 au même endroit : la copie existante n'est pas écrasée.
+        writeRaw(path, QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1})"));
+        PreferencesStore other(path);
+        (void)other.load();
+        QVERIFY(other.save(Preferences{}).ok());
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        QCOMPARE(backup.readAll(), v1);
     }
 
     void passwordIsSaltedAndVerified()

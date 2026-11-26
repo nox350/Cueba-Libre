@@ -716,20 +716,22 @@ Result<std::unique_ptr<IPlaybackInstance>> AudioEngine::createInstance(const Aud
     s->spec = spec;
     {
         std::lock_guard lock(d->devicesMutex);
-        if (d->patch.empty())
-            return Error{ErrorCode::InvalidState, QStringLiteral("Aucune sortie audio n'est reliée à un périphérique.")};
-        // Sorties visées : celles du routage, ou la première sortie logique.
+        // Sorties visées : celles du routage, sinon la sortie de la cue. Jamais de repli vers une
+        // autre sortie (étape 6c) : une cue sans sortie, ou dont la sortie n'est pas reliée, échoue.
         std::vector<AudioOutputId> wanted;
         for (const auto& g : spec.routing)
             if (std::find(wanted.begin(), wanted.end(), g.output) == wanted.end())
                 wanted.push_back(g.output);
+        if (wanted.empty() && !spec.output.value.isEmpty())
+            wanted.push_back(spec.output);
         if (wanted.empty())
-            wanted.push_back(spec.output.value.isEmpty() ? d->patch.front().output : spec.output);
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("La cue n'a pas de sortie audio : rien n'a été joué.")};
         const AudioPatchEntry* first = nullptr;
         for (const auto& w : wanted) {
             const auto it = std::find_if(d->patch.begin(), d->patch.end(), [&](const AudioPatchEntry& e) { return e.output == w; });
             if (it == d->patch.end())
-                return Error{ErrorCode::NotFound, QStringLiteral("Sortie audio « %1 » non reliée à un périphérique.").arg(w.value)};
+                return Error{ErrorCode::NotFound,
+                             QStringLiteral("Sortie audio « %1 » non reliée sur cette machine : rien n'a été joué.").arg(w.value)};
             if (first && it->devicePersistentId != first->devicePersistentId)
                 return Error{ErrorCode::InvalidArgument,
                              QStringLiteral("Une cue ne peut viser qu'un seul périphérique : « %1 » et « %2 » sont sur deux "

@@ -43,6 +43,7 @@ struct AudioPatchEntry {
     QString devicePersistentId;
     int firstChannel = 0;
     int channelCount = 0;
+    friend bool operator==(const AudioPatchEntry&, const AudioPatchEntry&) = default;
 };
 using AudioPatch = std::vector<AudioPatchEntry>;
 

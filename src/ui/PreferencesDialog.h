@@ -29,6 +29,17 @@ struct PasswordChange {
     QString newPassword;
 };
 
+// Sortie du projet ouvert réglée dans l'onglet Audio (provisoire, jusqu'à la fenêtre
+// Périphériques de la 6c.3) : la première sortie logique du projet.
+struct AudioPatchChoice {
+    QString projectId;
+    QString projectName;
+    QString outputId;
+    QString outputName;
+    QString currentDevice; // vide : non reliée
+    bool fromLegacy = false; // reliée par l'ancien réglage (projet migré, pas encore enregistré)
+};
+
 // Boîte Préférences : Général, Raccourcis, Mode Spectacle. Elle ne modifie rien elle-même :
 // elle édite une copie, et OK passe la demande à « apply » (MainWindow::applyPreferences), qui
 // vérifie tout et applique tout ou rien. En cas de refus, la boîte reste ouverte avec le message.
@@ -41,7 +52,8 @@ public:
     // audioDevices : sorties réellement présentes (moteur audio) ; vide (nullopt) : moteur audio
     // indisponible, l'onglet Audio le dit.
     PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent = nullptr,
-                      std::optional<std::vector<AudioDeviceInfo>> audioDevices = std::nullopt);
+                      std::optional<std::vector<AudioDeviceInfo>> audioDevices = std::nullopt,
+                      std::optional<AudioPatchChoice> audioChoice = std::nullopt);
 
     void setPage(Page page);
     Preferences preferences() const; // copie modifiée (raccourcis : écarts aux valeurs par défaut)
@@ -67,6 +79,7 @@ private:
     void refreshProblems();
 
     Preferences m_original;
+    std::optional<AudioPatchChoice> m_audioChoice;
     ShortcutMap m_shortcuts;
     Apply m_apply;
     QTabWidget* m_tabs = nullptr;

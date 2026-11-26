@@ -50,7 +50,11 @@ public:
         if (!m_instance) {
             auto created = audio->createInstance(audioSpecFor(m_c.cue(), *params));
             if (!created.ok()) {
-                m_c.fail(created.error().message);
+                // Le moteur ne connaît que l'identifiant : le message nomme la sortie.
+                m_c.fail(created.error().code == ErrorCode::NotFound
+                             ? QStringLiteral("Sortie « %1 » non reliée sur cette machine : rien n'a été joué.")
+                                   .arg(outputLabel(m_c.project(), params->output))
+                             : created.error().message);
                 return;
             }
             m_instance = std::move(created).value();
