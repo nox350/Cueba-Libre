@@ -65,6 +65,10 @@ std::vector<PatchProposal> audioPatchProposals(const Project& project, const Pre
 // reçoivent ce réglage dans leur patch propre (rien ne change de sortie). L'ancien réglage reste.
 Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& project);
 
+// Nom montré dans les propositions, mis à jour (par exemple après le premier enregistrement). Ce
+// n'est pas une modification du patch : aucun verrou.
+Preferences withPatchLabel(const Preferences& prefs, const Project& project, const QString& projectLabel);
+
 // Seule porte de modification du patch. locked() vrai (Mode Spectacle) : toute modification est
 // refusée, quelle que soit son origine (fenêtre, raccourci, commande externe).
 class AudioPatchManager {
@@ -73,11 +77,12 @@ public:
 
     // Relie (point) ou délie (nullopt) une sortie du projet. Renvoie les préférences modifiées,
     // sans les écrire. Refusé : Mode Spectacle, sortie inconnue, premier canal invalide.
+    // projectLabel : nom montré dans les propositions (nom du fichier) ; vide : nom du projet.
     Result<Preferences> withPoint(const Preferences& prefs, const Project& project, AudioOutputDefId output,
-                                  std::optional<AudioPatchPoint> point) const;
+                                  std::optional<AudioPatchPoint> point, const QString& projectLabel = {}) const;
     // Applique des propositions (validées par l'opérateur), en une fois.
     Result<Preferences> withProposals(const Preferences& prefs, const Project& project,
-                                      const std::vector<PatchProposal>& accepted) const;
+                                      const std::vector<PatchProposal>& accepted, const QString& projectLabel = {}) const;
 
 private:
     std::function<bool()> m_locked;

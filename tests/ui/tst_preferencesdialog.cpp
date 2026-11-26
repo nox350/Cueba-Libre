@@ -122,34 +122,19 @@ private slots:
 
     void audioTab()
     {
-        // Sans moteur audio : liste désactivée, message clair.
+        // 6c.3 : le patch se règle dans la fenêtre Périphériques ; l'onglet Audio y renvoie et ne
+        // modifie aucune préférence.
         Recorder rec;
-        PreferencesDialog none(Preferences{}, defaultShortcuts(), rec.apply());
-        QVERIFY(!field<QComboBox>(none, "prefAudioOutput")->isEnabled());
-        QVERIFY(field<QLabel>(none, "prefAudioHelp")->text().contains(QStringLiteral("indisponible")));
-        // Sortie choisie auparavant mais absente aujourd'hui : gardée, et signalée. Le choix ne
-        // touche que le patch de la première sortie du projet ouvert, et seulement s'il change.
         Preferences prefs;
         prefs.audioPatch[QStringLiteral("projet")].outputs[QStringLiteral("sortie")] =
             AudioPatchPoint{QStringLiteral("alsa_output.debranchee"), 1, QStringLiteral("Principale")};
-        const AudioPatchChoice choice{QStringLiteral("projet"), QStringLiteral("Le Songe"), QStringLiteral("sortie"),
-                                      QStringLiteral("Principale"), QStringLiteral("alsa_output.debranchee"), false};
-        AudioDeviceInfo present;
-        present.persistentId = QStringLiteral("alsa_output.presente");
-        present.name = QStringLiteral("Présente");
-        present.maxOutputChannels = 2;
-        PreferencesDialog d(prefs, defaultShortcuts(), rec.apply(), nullptr, std::vector<AudioDeviceInfo>{present}, choice);
-        auto* combo = field<QComboBox>(d, "prefAudioOutput");
-        QCOMPARE(combo->count(), 3);
-        QVERIFY(combo->currentText().contains(QStringLiteral("(absente)")));
-        QVERIFY(d.preferences() == prefs); // rien de changé
-        combo->setCurrentIndex(combo->findData(present.persistentId));
-        QCOMPARE(d.preferences().audioPatch.at(QStringLiteral("projet")).outputs.at(QStringLiteral("sortie")).device, present.persistentId);
-        combo->setCurrentIndex(0); // « (aucune) »
-        QVERIFY(!d.preferences().audioPatch.at(QStringLiteral("projet")).outputs.count(QStringLiteral("sortie")));
-        // Sans sortie dans le projet : liste désactivée.
-        PreferencesDialog noOutput(Preferences{}, defaultShortcuts(), rec.apply(), nullptr, std::vector<AudioDeviceInfo>{present});
-        QVERIFY(!field<QComboBox>(noOutput, "prefAudioOutput")->isEnabled());
+        PreferencesDialog d(prefs, defaultShortcuts(), rec.apply());
+        QVERIFY(field<QLabel>(d, "prefAudioHelp")->text().contains(QStringLiteral("Fenêtre › Périphériques")));
+        QSignalSpy requested(&d, &PreferencesDialog::devicesWindowRequested);
+        field<QPushButton>(d, "prefOpenDevices")->click();
+        QCOMPARE(requested.count(), 1);
+        QVERIFY(d.preferences() == prefs);
+        QVERIFY(!d.findChild<QComboBox*>(QStringLiteral("prefAudioOutput")));
     }
 
     void passwordSection()

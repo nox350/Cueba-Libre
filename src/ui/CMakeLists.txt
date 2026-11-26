@@ -1,4 +1,5 @@
 add_library(cueba_ui STATIC
+    DevicesWindow.h DevicesWindow.cpp
     ControlPanel.h ControlPanel.cpp
     LevelMeter.h LevelMeter.cpp
     CueIcons.h CueIcons.cpp

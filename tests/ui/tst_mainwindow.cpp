@@ -9,6 +9,7 @@
 #include "project/ProjectFormat.h"
 #include "support/FakeAudioEngine.h"
 #include "support/LargeProject.h"
+#include "support/LogCapture.h"
 
 #include <QAbstractItemDelegate>
 #include <QElapsedTimer>
@@ -36,6 +37,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTreeView>
+#include <QTableWidget>
 #include <QtTest>
 
 #include <csignal>
@@ -220,8 +222,8 @@ private slots:
         }
         // Fichier 6 (Regrouper pour l'export depuis l'étape 7b), Édition 9, Cue 15 (Rechercher les
         // fichiers manquants depuis l'étape 7) + 7 couleurs, Exécution 12 (Réinitialiser les crêtes
-        // depuis l'étape 6a), Mode 3, Affichage 4
-        QCOMPARE(count, 56);
+        // depuis l'étape 6a), Mode 3, Affichage 4, Fenêtre 1 (Périphériques depuis la 6c.3)
+        QCOMPARE(count, 57);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -1796,52 +1798,122 @@ private slots:
             QStringLiteral("Moteur audio indisponible")));
     }
 
-    void audioOutputChosenInPreferences()
+    // 6c.3 : fenêtre Périphériques. Liste réelle (moteur), sorties du projet, patch par le
+    // gestionnaire ; relue quand un périphérique est branché ou débranché.
+    static AudioDeviceInfo realDevice(const char* id, const char* name, int channels, std::vector<QString> names = {})
     {
-        // Sortie « Principale » choisie dans Préférences › Audio parmi les sorties réelles
-        // (renvoyées par le moteur) ; patch appliqué, enregistré, relu au démarrage suivant.
+        AudioDeviceInfo d;
+        d.persistentId = QString::fromLatin1(id);
+        d.name = QString::fromUtf8(name);
+        d.backend = QStringLiteral("pipewire");
+        d.maxOutputChannels = channels;
+        d.channelNames = std::move(names);
+        d.connected = true;
+        return d;
+    }
+    static int rowOf(QTableWidget* table, int column, const QString& text)
+    {
+        for (int r = 0; r < table->rowCount(); ++r)
+            if (table->item(r, column) && table->item(r, column)->text().contains(text))
+                return r;
+        return -1;
+    }
+
+    void devicesWindowPatchesAndIndicator()
+    {
         auto audio = std::make_shared<test::FakeAudio>();
-        AudioDeviceInfo razer, hdmi;
-        razer.persistentId = QStringLiteral("alsa_output.usb-Razer");
-        razer.name = QStringLiteral("Razer BlackShark V2 X USB Stéréo analogique");
-        razer.maxOutputChannels = 2;
-        hdmi.persistentId = QStringLiteral("alsa_output.hdmi");
-        hdmi.name = QStringLiteral("HDA NVidia Digital Stereo (HDMI 2)");
-        hdmi.maxOutputChannels = 2;
-        razer.connected = hdmi.connected = true;
+        const AudioDeviceInfo razer = realDevice("alsa_output.usb-Razer", "Razer BlackShark", 2, {QStringLiteral("Avant gauche"), QStringLiteral("Avant droit")});
+        const AudioDeviceInfo hdmi = realDevice("alsa_output.hdmi", "HDMI NVIDIA", 2);
         audio->deviceList = {razer, hdmi};
         QTemporaryDir dir;
         const QString file = dir.filePath(QStringLiteral("Le Songe.cueba"));
         {
             MainWindow w(nullptr, {}, audioServices(audio));
-            // 6c.2 : projet neuf, rien de relié (patch vide transmis), jamais de repli ; message clair.
+            // Projet neuf : rien de relié, jamais de repli ; témoin permanent dans la barre d'état.
             QCOMPARE(audio->patches.size(), size_t(1));
             QVERIFY(audio->patches[0].empty());
-            QVERIFY2(w.statusBar()->currentMessage().contains(QStringLiteral("non reliée")), qPrintable(w.statusBar()->currentMessage()));
-            std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
-            auto* combo = d->findChild<QComboBox*>(QStringLiteral("prefAudioOutput"));
-            QVERIFY(combo && combo->isEnabled());
-            QCOMPARE(combo->count(), 3); // (aucune) + les deux sorties réelles
+            auto* indicator = w.findChild<QPushButton*>(QStringLiteral("audioPatchIndicator"));
+            QVERIFY(indicator && indicator->isVisibleTo(&w));
+            QCOMPARE(indicator->text(), QStringLiteral("⚠ 1 sortie(s) audio non reliée(s) : Principale"));
+            // Un clic sur le témoin ouvre la fenêtre.
+            indicator->click();
+            DevicesWindow* win = w.findChild<DevicesWindow*>(QStringLiteral("devicesWindow"));
+            QVERIFY(win && win->isVisible());
+            QTableWidget* devices = win->devicesTable();
+            QCOMPARE(devices->rowCount(), 2);
+            const int rz = rowOf(devices, 0, QStringLiteral("Razer"));
+            QVERIFY(rz >= 0);
+            QCOMPARE(devices->item(rz, 1)->text(), QStringLiteral("Présent"));
+            QCOMPARE(devices->item(rz, 2)->text(), QStringLiteral("2"));
+            QCOMPARE(devices->item(rz, 3)->text(), QStringLiteral("1 : Avant gauche, 2 : Avant droit"));
+            QCOMPARE(devices->item(rowOf(devices, 0, QStringLiteral("HDMI")), 3)->text(), QStringLiteral("non fournis"));
+            QTableWidget* outputs = win->outputsTable();
+            QCOMPARE(outputs->rowCount(), 1);
+            QCOMPARE(outputs->item(0, 4)->text(), QStringLiteral("Non reliée"));
+
+            // Choix du Razer dans la table : patch par le gestionnaire, appliqué, témoin éteint.
+            auto* combo = qobject_cast<QComboBox*>(outputs->cellWidget(0, 2));
+            QVERIFY(combo);
+            QCOMPARE(combo->count(), 3); // (non reliée) + les deux sorties réelles
             combo->setCurrentIndex(combo->findData(razer.persistentId));
-            d->accept();
-            QCOMPARE(d->result(), int(QDialog::Accepted));
-            QCOMPARE(audio->patches.size(), size_t(2));
-            QCOMPARE(audio->patches[1].size(), size_t(1));
+            emit combo->activated(combo->currentIndex());
             const AudioOutputDef output = w.dispatcher().project().audioOutputs().front();
-            QCOMPARE(audio->patches[1][0].output.value, output.id.toString());
-            QCOMPARE(audio->patches[1][0].devicePersistentId, razer.persistentId);
-            QCOMPARE(audio->patches[1][0].channelCount, 2);
+            QCOMPARE(audio->patches.back().size(), size_t(1));
+            QCOMPARE(audio->patches.back()[0].output.value, output.id.toString());
+            QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
+            QCOMPARE(audio->patches.back()[0].firstChannel, 0);
             QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
-            // Mode Spectacle : le patch est verrouillé dans la logique, par toutes les portes.
+            QVERIFY(!indicator->isVisibleTo(&w));
+            QTRY_VERIFY(win->outputsTable()->item(0, 4) && win->outputsTable()->item(0, 4)->text() == QStringLiteral("Reliée"));
+            QTRY_VERIFY(win->devicesTable()->item(rz, 1) && win->devicesTable()->item(rz, 1)->text() == QStringLiteral("Présent — utilisé"));
+            QVERIFY(win->devicesTable()->item(rz, 6)->text().contains(QStringLiteral("« Principale » (canaux 1 à 2")));
+
+            // Débranché pendant que la fenêtre est ouverte : pas de plantage, « absent », témoin.
+            audio->deviceList = {hdmi};
+            w.checkAudioDevices();
+            QTRY_COMPARE(win->outputsTable()->item(0, 4)->text(), QStringLiteral("Périphérique absent"));
+            const int gone = rowOf(win->devicesTable(), 0, razer.persistentId);
+            QVERIFY(gone >= 0); // toujours montré, car relié
+            QCOMPARE(win->devicesTable()->item(gone, 1)->text(), QStringLiteral("Absent — utilisé"));
+            QCOMPARE(win->devicesTable()->item(gone, 2)->text(), QStringLiteral("?"));
+            auto* absentCombo = qobject_cast<QComboBox*>(win->outputsTable()->cellWidget(0, 2));
+            QVERIFY(absentCombo->currentText().contains(QStringLiteral("(absent)")));
+            QVERIFY(indicator->isVisibleTo(&w));
+            QVERIFY(indicator->text().contains(QStringLiteral("absent")));
+            QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId); // le moteur le rouvrira à son retour
+            win->refreshNow(); // « Actualiser » sur une liste réduite : sans plantage
+            // Rebranché : présent, témoin éteint.
+            audio->deviceList = {razer, hdmi};
+            w.checkAudioDevices();
+            QTRY_COMPARE(win->outputsTable()->item(0, 4)->text(), QStringLiteral("Reliée"));
+            QVERIFY(!indicator->isVisibleTo(&w));
+
+            // Mode Spectacle : la fenêtre se verrouille ; le patch est refusé dans la logique.
             w.enterShowMode();
-            Preferences other = w.preferences();
-            other.audioPatch[w.dispatcher().project().id().toString()].outputs[output.id.toString()].device = hdmi.persistentId;
-            QCOMPARE(w.applyPreferences(other, std::nullopt).error().code, ErrorCode::LockedInShowMode);
+            QTRY_VERIFY(win->findChild<QLabel*>(QStringLiteral("devicesLockNote"))->isVisibleTo(win));
+            QVERIFY(!win->outputsTable()->cellWidget(0, 2)->isEnabled());
+            QVERIFY(!win->findChild<QPushButton*>(QStringLiteral("devicesAddOutput"))->isEnabled());
             QCOMPARE(w.setAudioPatchPoint(output.id, AudioPatchPoint{hdmi.persistentId, 1, {}}).error().code, ErrorCode::LockedInShowMode);
-            QCOMPARE(w.setAudioPatchPoint(output.id, std::nullopt).error().code, ErrorCode::LockedInShowMode);
-            QCOMPARE(audio->patches.size(), size_t(2));
             QVERIFY(w.leaveShowMode().ok());
-            QVERIFY(w.saveToFile(file).ok()); // « Enregistrer sous » garde l'identifiant du projet
+            QTRY_VERIFY(win->outputsTable()->cellWidget(0, 2)->isEnabled());
+
+            // Sorties du projet depuis la fenêtre : ajout (commande, annulable), renommage.
+            win->findChild<QPushButton*>(QStringLiteral("devicesAddOutput"))->click();
+            QCOMPARE(w.dispatcher().project().audioOutputs().size(), size_t(2));
+            QCOMPARE(w.dispatcher().project().audioOutputs()[1].name, QStringLiteral("Sortie 2"));
+            QTRY_COMPARE(win->outputsTable()->rowCount(), 2);
+            auto* name = qobject_cast<QLineEdit*>(win->outputsTable()->cellWidget(1, 0));
+            name->setText(QStringLiteral("Retours"));
+            emit name->editingFinished();
+            QCOMPARE(w.dispatcher().project().audioOutputs()[1].name, QStringLiteral("Retours"));
+            QTRY_COMPARE(win->outputsTable()->item(1, 4)->text(), QStringLiteral("Non reliée"));
+            QVERIFY(indicator->isVisibleTo(&w));
+            QVERIFY(w.dispatcher().undo().ok()); // renommage
+            QVERIFY(w.dispatcher().undo().ok()); // ajout
+            QCOMPARE(w.dispatcher().project().audioOutputs().size(), size_t(1));
+            QTRY_COMPARE(win->outputsTable()->rowCount(), 1);
+            QVERIFY(!indicator->isVisibleTo(&w));
+            QVERIFY(w.saveToFile(file).ok());
         }
         // Redémarrage : un projet neuf n'est pas relié ; le projet enregistré l'est, sur cette machine.
         MainWindow again(nullptr, {}, audioServices(audio));
@@ -1849,12 +1921,53 @@ private slots:
         QVERIFY(again.openFile(file).ok());
         QCOMPARE(audio->patches.back().size(), size_t(1));
         QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
-        // Une copie par « Enregistrer sous » reste reliée (même identifiant de projet).
+        // « Enregistrer sous » : la copie reste reliée (même identifiant de projet).
         const QString copy = dir.filePath(QStringLiteral("Copie.cueba"));
         QVERIFY(again.saveToFile(copy).ok());
         MainWindow third(nullptr, {}, audioServices(audio));
         QVERIFY(third.openFile(copy).ok());
         QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
+    }
+
+    void proposalsApplyOnlyOnClick()
+    {
+        // Un projet relié (« Le Songe ») ; un projet neuf avec une sortie du même nom : proposition
+        // affichée, jamais appliquée d'elle-même ; un clic la valide.
+        auto audio = std::make_shared<test::FakeAudio>();
+        const AudioDeviceInfo razer = realDevice("alsa_output.usb-Razer", "Razer BlackShark", 2);
+        audio->deviceList = {razer};
+        MainWindow w(nullptr, {}, audioServices(audio));
+        QVERIFY(w.setAudioPatchPoint(w.dispatcher().project().audioOutputs()[0].id, AudioPatchPoint{razer.persistentId, 1, {}}).ok());
+        QTemporaryDir dir;
+        QVERIFY(w.saveToFile(dir.filePath(QStringLiteral("Le Songe.cueba"))).ok());
+        w.newProject();
+        QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Unpatched);
+        QVERIFY(audio->patches.back().empty());
+        DevicesWindow* win = w.openDevicesWindow();
+        auto* proposal = qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5));
+        QVERIFY(proposal);
+        QCOMPARE(proposal->text(), QStringLiteral("Relier comme dans « Le Songe »"));
+        QCOMPARE(win->findChild<QPushButton*>(QStringLiteral("devicesApplyAllProposals"))->text(), QStringLiteral("Appliquer les propositions (1)"));
+        QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Unpatched); // toujours rien sans clic
+        // Verrouillée en Spectacle, même par le gestionnaire.
+        w.enterShowMode();
+        QCOMPARE(w.applyPatchProposals(audioPatchProposals(w.dispatcher().project(), w.preferences())).error().code, ErrorCode::LockedInShowMode);
+        QVERIFY(w.leaveShowMode().ok());
+        QTRY_VERIFY(win->outputsTable()->cellWidget(0, 5)->isEnabled());
+        qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5))->click();
+        QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
+        QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId);
+        QTRY_VERIFY(win->outputsTable()->item(0, 5) && win->outputsTable()->item(0, 5)->text() == QStringLiteral("—"));
+    }
+
+    void preferencesAudioTabOpensTheDevicesWindow()
+    {
+        auto audio = std::make_shared<test::FakeAudio>();
+        MainWindow w(nullptr, {}, audioServices(audio));
+        std::unique_ptr<PreferencesDialog> d(w.createPreferencesDialog());
+        d->findChild<QPushButton*>(QStringLiteral("prefOpenDevices"))->click();
+        QVERIFY(w.findChild<DevicesWindow*>(QStringLiteral("devicesWindow")));
+        QVERIFY(action(w, "actionDevices"));
     }
 
     void migratedProjectKeepsItsDeviceUntilSavedInFormat3()
@@ -1892,7 +2005,27 @@ private slots:
         AudioPatch played;
         {
             MainWindow w(nullptr, {}, audioServices(audio));
-            QVERIFY(w.openFile(path).ok());
+            const size_t before = audio->patches.size();
+            QStringList patchLines;
+            {
+                QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false\ncueba.ui.info=true"));
+                test::LogCapture log;
+                QVERIFY(w.openFile(path).ok());
+                QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
+                for (const QString& line : log.lines())
+                    if (line.contains(QStringLiteral("Patch audio :")))
+                        patchLines << line;
+            }
+            // Aucun calcul intermédiaire « non reliée » pendant l'ouverture (défaut vu au journal
+            // à l'arrêt de la 6c.2) : chaque état calculé depuis l'ouverture est le bon.
+            QVERIFY(!patchLines.isEmpty());
+            for (const QString& line : patchLines)
+                if (line.contains(QStringLiteral("« Principale »")))
+                    QVERIFY2(line.contains(QStringLiteral("→ Razer BlackShark")), qPrintable(patchLines.join(QLatin1Char('\n'))));
+            for (size_t i = before; i < audio->patches.size(); ++i) {
+                QCOMPARE(audio->patches[i].size(), size_t(1));
+                QCOMPARE(audio->patches[i][0].devicePersistentId, razer.persistentId);
+            }
             QVERIFY(w.legacyAudioPatchAllowed());
             const Project& p = w.dispatcher().project();
             played = audio->patches.back();

@@ -1,6 +1,20 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6c.3 : fenêtre Périphériques, témoin permanent)
+- **Fenêtre › Périphériques…** (non modale) :
+  - périphériques réels : état (présent, absent, utilisé), nombre de canaux, noms des canaux s'ils sont fournis, format en cours et décrochages pour ceux qu'ouvre l'application, sorties du projet qui les utilisent (canaux, nombre de cues) ; un périphérique relié mais débranché reste montré, « absent » ;
+  - sorties du projet : nom et canaux (modifiables, commandes annulables), périphérique, premier canal, état ; ajout et suppression (une sortie utilisée demande la sortie vers laquelle diriger ses cues) ;
+  - propositions « Relier comme dans « Le Songe » », une par sortie, et « Appliquer les propositions » : **jamais appliquées sans clic** ;
+  - verrouillée en Mode Spectacle (consultation seulement) ; le patch reste refusé dans la logique.
+- **Témoin permanent** dans la barre d'état quand des sorties ne sont pas reliées ou que leur périphérique est absent ; un clic ouvre la fenêtre.
+- La liste réelle des périphériques est relue chaque seconde : un branchement ou un débranchement met à jour le patch, le témoin et la fenêtre (sans plantage, testé).
+- Préférences › Audio renvoie vers la fenêtre Périphériques (le choix provisoire de la 6c.2 y est remplacé, il n'est pas perdu).
+- Le nom montré dans les propositions est celui du fichier du projet (mis à jour à l'enregistrement).
+
+### Corrigé (6c.3)
+- À l'ouverture d'un projet au format 2, le patch était d'abord calculé avant que la version du fichier soit connue : la sortie était vue « non reliée » pendant quelques millisecondes (journal). La version est désormais connue avant le remplacement du projet (test).
+
 ### Ajouté (étape 6c.2 : patch audio par projet, préférences au format 2)
 - Patch de la machine **par projet** (identifiant du projet, puis de la sortie) : périphérique et premier canal, dans `preferences.json` (format 2), jamais dans le projet ni dans un paquet exporté (test étendu avec deux marqueurs).
 - Nouveau module `cueba_hardware` : état de chaque sortie (reliée, périphérique absent, canaux insuffisants, non reliée), propositions depuis les autres projets (jamais appliquées d'elles-mêmes), **refus de toute modification du patch en Mode Spectacle dans la logique**.

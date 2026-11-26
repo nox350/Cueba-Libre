@@ -126,13 +126,21 @@ Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& pr
                 patch.outputs.emplace(output.id.toString(), *point);
     if (patch.outputs.empty())
         next.audioPatch.erase(project.id().toString());
-    else
+    else if (patch.projectName.isEmpty())
         patch.projectName = project.name();
     return next;
 }
 
+Preferences withPatchLabel(const Preferences& prefs, const Project& project, const QString& projectLabel)
+{
+    Preferences next = prefs;
+    if (auto it = next.audioPatch.find(project.id().toString()); it != next.audioPatch.end())
+        it->second.projectName = projectLabel.isEmpty() ? project.name() : projectLabel;
+    return next;
+}
+
 Result<Preferences> AudioPatchManager::withPoint(const Preferences& prefs, const Project& project, AudioOutputDefId output,
-                                                 std::optional<AudioPatchPoint> point) const
+                                                 std::optional<AudioPatchPoint> point, const QString& projectLabel) const
 {
     if (m_locked && m_locked())
         return Error{ErrorCode::LockedInShowMode,
@@ -156,17 +164,17 @@ Result<Preferences> AudioPatchManager::withPoint(const Preferences& prefs, const
         return Error{ErrorCode::InvalidArgument, QStringLiteral("Le premier canal commence à 1.")};
     point->outputName = def->name;
     ProjectAudioPatch& patch = next.audioPatch[key];
-    patch.projectName = project.name();
+    patch.projectName = projectLabel.isEmpty() ? project.name() : projectLabel;
     patch.outputs[output.toString()] = *point;
     return next;
 }
 
 Result<Preferences> AudioPatchManager::withProposals(const Preferences& prefs, const Project& project,
-                                                     const std::vector<PatchProposal>& accepted) const
+                                                     const std::vector<PatchProposal>& accepted, const QString& projectLabel) const
 {
     Preferences next = prefs;
     for (const PatchProposal& p : accepted) {
-        auto r = withPoint(next, project, p.output, p.point);
+        auto r = withPoint(next, project, p.output, p.point, projectLabel);
         if (!r)
             return r.error();
         next = std::move(r).value();

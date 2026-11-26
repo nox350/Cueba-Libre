@@ -14,6 +14,7 @@
 #include "project/ProjectBundle.h"
 #include "project/ProjectFormat.h"
 #include "settings/Preferences.h"
+#include "DevicesWindow.h"
 #include "PreferencesDialog.h"
 #include "ShortcutCatalog.h"
 
@@ -37,6 +38,7 @@ class QLineEdit;
 class QMenu;
 class QLabel;
 class QKeyEvent;
+class QPushButton;
 class QTimer;
 class QTreeView;
 
@@ -148,6 +150,12 @@ public:
     // (nullopt) une sortie logique. Seule porte de modification (AudioPatchManager) : refusé en
     // Mode Spectacle. Les préférences sont écrites, puis le patch est appliqué au moteur.
     Result<void> setAudioPatchPoint(AudioOutputDefId output, std::optional<AudioPatchPoint> point);
+    // Propositions validées par l'opérateur (fenêtre Périphériques) : même porte, même verrou.
+    Result<void> applyPatchProposals(const std::vector<PatchProposal>& accepted);
+    // Fenêtre Périphériques (non modale, une seule), créée au besoin.
+    DevicesWindow* openDevicesWindow();
+    // Relit la liste réelle des périphériques ; recalcule le patch si elle a changé (chaque seconde).
+    void checkAudioDevices();
     // État du patch tel qu'appliqué au moteur (une entrée par sortie du projet).
     const PatchResolution& audioPatch() const { return m_patch; }
     // Vrai tant qu'un projet lu au format 1 ou 2 n'a pas été enregistré au format 3 : l'ancien
@@ -219,6 +227,7 @@ private:
     // si des sorties ne sont pas reliées (leurs cues échoueront, sans son ailleurs).
     void applyAudioPatch();
     QString audioPatchWarning() const; // sorties non reliées ou absentes ; vide si tout est relié
+    void updatePatchIndicator();
     void onEngineEvent(const EngineEvent& event);
     void onModelAboutToReset();
     void onModelReset();
@@ -313,6 +322,10 @@ private:
     QLabel* m_banner = nullptr;
     QLabel* m_passwordIndicator = nullptr;
     QLabel* m_sleepIndicator = nullptr;
+    QPushButton* m_patchIndicator = nullptr;
+    QTimer* m_deviceWatch = nullptr;
+    QPointer<DevicesWindow> m_devicesWindow;
+    std::vector<AudioDeviceInfo> m_knownDevices; // liste lors du dernier calcul du patch
     std::shared_ptr<ISleepInhibitor> m_sleep;
     void updateSleepInhibition(bool show);
 

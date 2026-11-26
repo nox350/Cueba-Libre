@@ -2,7 +2,6 @@
 
 #include "ShortcutCatalog.h"
 #include "core/Result.h"
-#include "media_api/IAudioEngine.h"
 #include "settings/Preferences.h"
 
 #include <QDialog>
@@ -29,17 +28,6 @@ struct PasswordChange {
     QString newPassword;
 };
 
-// Sortie du projet ouvert réglée dans l'onglet Audio (provisoire, jusqu'à la fenêtre
-// Périphériques de la 6c.3) : la première sortie logique du projet.
-struct AudioPatchChoice {
-    QString projectId;
-    QString projectName;
-    QString outputId;
-    QString outputName;
-    QString currentDevice; // vide : non reliée
-    bool fromLegacy = false; // reliée par l'ancien réglage (projet migré, pas encore enregistré)
-};
-
 // Boîte Préférences : Général, Raccourcis, Mode Spectacle. Elle ne modifie rien elle-même :
 // elle édite une copie, et OK passe la demande à « apply » (MainWindow::applyPreferences), qui
 // vérifie tout et applique tout ou rien. En cas de refus, la boîte reste ouverte avec le message.
@@ -49,11 +37,9 @@ public:
     enum class Page { General, Shortcuts, ShowMode, Audio };
     using Apply = std::function<Result<void>(const Preferences&, const std::optional<PasswordChange>&)>;
 
-    // audioDevices : sorties réellement présentes (moteur audio) ; vide (nullopt) : moteur audio
-    // indisponible, l'onglet Audio le dit.
-    PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent = nullptr,
-                      std::optional<std::vector<AudioDeviceInfo>> audioDevices = std::nullopt,
-                      std::optional<AudioPatchChoice> audioChoice = std::nullopt);
+    // L'onglet Audio renvoie vers la fenêtre Périphériques (le patch, propre à chaque projet, ne
+    // se règle pas ici depuis la 6c.3).
+    PreferencesDialog(const Preferences& prefs, const ShortcutMap& shortcuts, Apply apply, QWidget* parent = nullptr);
 
     void setPage(Page page);
     Preferences preferences() const; // copie modifiée (raccourcis : écarts aux valeurs par défaut)
@@ -70,16 +56,18 @@ public:
 
     void accept() override;
 
+signals:
+    void devicesWindowRequested(); // onglet Audio : « Ouvrir la fenêtre Périphériques »
+
 private:
     void buildGeneral(QTabWidget* tabs);
     void buildShortcuts(QTabWidget* tabs);
     void buildShowMode(QTabWidget* tabs);
-    void buildAudio(QTabWidget* tabs, const std::optional<std::vector<AudioDeviceInfo>>& devices);
+    void buildAudio(QTabWidget* tabs);
     void refreshRow(const QString& id);
     void refreshProblems();
 
     Preferences m_original;
-    std::optional<AudioPatchChoice> m_audioChoice;
     ShortcutMap m_shortcuts;
     Apply m_apply;
     QTabWidget* m_tabs = nullptr;
@@ -93,7 +81,6 @@ private:
     QLineEdit* m_confirm = nullptr;
     QCheckBox* m_remove = nullptr;
     QPushButton* m_ok = nullptr;
-    QComboBox* m_audioOutput = nullptr;
     bool m_refreshing = false;
 };
 
