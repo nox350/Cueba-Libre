@@ -146,7 +146,7 @@ Plan validé le 2026-11-22 (avec vos ajustements). Étapes :
      - actif en Spectacle ;
      - tests en pause, dans une boucle infinie, au-delà de la fin, pendant un fondu, après le rebranchement, sur MP3, WAV et FLAC.
 7. Dépôt de fichiers audio, qui ferme GD3 et K15 ; chemins relatifs au projet (format 2) ; fichiers manquants et reliaison ; type détecté par le contenu ; « Choisir… » limité aux formats lisibles. **Faite (2026-11-23, points 7.1 à 7.5) ; procédure P3-5 réussie le 2026-11-23.**
-   - **7b. Regrouper pour l'export** (cahier §10, « paquet de projet »). **Faite (2026-11-23, points 7b.1 à 7b.3) ; procédure P3-6 à exécuter par vous.**
+   - **7b. Regrouper pour l'export** (cahier §10, « paquet de projet »). **Faite (2026-11-23, points 7b.1 à 7b.3) ; procédure P3-6 : étapes 1 à 4 réussies (2026-11-26), étapes 5 à 7 à exécuter.**
      - décisions de l'utilisateur : rangement par genre (medias/Sons, Vidéos, Images) ; introuvables listés, regroupement possible quand même ; empreinte SHA-256 pendant la lecture de la source, puis relecture de la copie ; un dossier, sans zip ;
      - ajouts demandés : FAT32/exFAT vérifiés avant la copie (4 Go, caractères interdits, casse) ; dossier de travail dans le même dossier parent ; ni mot de passe ni patch audio dans le paquet (test dédié) ; rapport sans chemin de la machine ; priorité basse et avertissement si des cues jouent.
 8. Fin de phase.

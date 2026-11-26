@@ -80,8 +80,7 @@ void MainWindow::actBundle()
     // Un dossier vide devient le paquet ; sinon, le paquet est créé dedans, au nom du projet.
     QString destination = QDir::cleanPath(chosen);
     if (!QDir(destination).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)) {
-        const QString base = m_filePath.isEmpty() ? m_dispatcher->project().name() : QFileInfo(m_filePath).completeBaseName();
-        destination += QLatin1Char('/') + (base.isEmpty() ? QStringLiteral("Projet") : base);
+        destination += QLatin1Char('/') + displayName();
     }
     if (auto r = bundleProject(destination); !r.ok())
         bundleRefused(r.error().message);
@@ -153,6 +152,7 @@ void MainWindow::planAndConfirmBundle()
     if (storage.isValid() && storage.isReady())
         target.bytesAvailable = storage.bytesAvailable();
     BundlePlan plan = planBundle(m_dispatcher->project(), pending.kinds, target);
+    plan.projectName = displayName(); // résumé et rapport : le nom que montre la barre de titre
     if (!plan.blocking.isEmpty()) {
         bundleRefused(QStringLiteral("Regroupement impossible, rien n'a été copié :\n• %1").arg(plan.blocking.join(QStringLiteral("\n• "))));
         return;

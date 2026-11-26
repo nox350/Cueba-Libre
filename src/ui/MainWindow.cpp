@@ -530,11 +530,16 @@ void MainWindow::applyShortcuts(const ShortcutMap& shortcuts)
 // ---------------------------------------------------------------------------------------------
 // État de la fenêtre
 
-void MainWindow::updateTitle()
+QString MainWindow::displayName() const
 {
     const QString name = m_filePath.isEmpty() ? m_dispatcher->project().name() : QFileInfo(m_filePath).completeBaseName();
+    return name.isEmpty() ? kUntitled : name;
+}
+
+void MainWindow::updateTitle()
+{
     const QString prefix = m_dispatcher->mode() == AppMode::Show ? QStringLiteral("[SPECTACLE] ") : QString();
-    setWindowTitle(QStringLiteral("%1%2[*] — Cueba - Libre").arg(prefix, name.isEmpty() ? kUntitled : name));
+    setWindowTitle(QStringLiteral("%1%2[*] — Cueba - Libre").arg(prefix, displayName()));
     setWindowModified(m_dispatcher->isModified());
 }
 

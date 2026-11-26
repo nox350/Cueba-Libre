@@ -191,6 +191,9 @@ private:
     void applyShortcuts(const ShortcutMap& shortcuts);
     void buildMenus();
     void updateTitle();
+    // Nom montré à l'utilisateur : celui du fichier une fois enregistré, sinon le nom du projet
+    // (« Sans titre » s'il est vide). Barre de titre, résumé et rapport du regroupement.
+    QString displayName() const;
     void updateActions();
     void showStatus(const QString& message);
     void showError(const QString& message);

@@ -3050,6 +3050,10 @@ private slots:
         const QString dest = export_ + QStringLiteral("/Le Songe");
         QCOMPARE(seen.destination, dest);
         QVERIFY2(summary.contains(QStringLiteral("3 fichier(s) à copier")), qPrintable(summary));
+        // P3-6 : le projet enregistré est désigné par le nom de son fichier, comme dans la barre de
+        // titre, et non par son nom interne « Sans titre ».
+        QCOMPARE(seen.projectName, QStringLiteral("Le Songe"));
+        QVERIFY2(summary.startsWith(QStringLiteral("Regrouper « Le Songe » dans le dossier")), qPrintable(summary));
         QVERIFY(summary.contains(QStringLiteral("1 fichier(s) renommé(s)")));
         QVERIFY(summary.contains(QStringLiteral("1 fichier(s) introuvable(s)")));
         QVERIFY(!summary.contains(QStringLiteral("des cues sont en cours")));
@@ -3065,6 +3069,13 @@ private slots:
         QCOMPARE(tree, (QStringList{QStringLiteral("Le Songe.cueba"), QStringLiteral("Rapport de regroupement.txt"),
                                     QStringLiteral("medias/Sons/pluie (2).wav"), QStringLiteral("medias/Sons/pluie.wav"),
                                     QStringLiteral("medias/Vidéos/entrée.mp4")}));
+
+        {
+            QFile report(dest + QStringLiteral("/Rapport de regroupement.txt"));
+            QVERIFY(report.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(report.readAll());
+            QVERIFY2(text.contains(QStringLiteral("Projet : Le Songe\n")), qPrintable(text));
+        }
 
         // Ni secret, ni patch, ni chemin de la machine, dans aucun fichier écrit dans le paquet.
         QStringList needles{device, QStringLiteral("Regie-Marqueur-7731"), QStringLiteral("Tr0mbone"), root.path(),
