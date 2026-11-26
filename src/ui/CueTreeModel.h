@@ -10,6 +10,7 @@
 #include <QAbstractItemModel>
 #include <QStyledItemDelegate>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -39,6 +40,13 @@ public:
     // durées non connues sont « inconnue » et non « sondage… »).
     void setProbing(bool probing);
     void setMediaInfo(const MediaFileInfo& info);
+    // Sorties audio inutilisables sur cette machine (6c.4) : libellé court de la colonne État
+    // (« Sortie non reliée »…) et détail de l'infobulle, par sortie logique. Vide : toutes reliées.
+    struct OutputProblem {
+        QString label;
+        QString detail;
+    };
+    void setOutputProblems(std::map<AudioOutputDefId, OutputProblem> problems);
     std::optional<MediaFileInfo> mediaInfo(const QString& path) const;
     // Instantanés de lecture des cues en cours (relevés environ 30 fois par seconde).
     void setPlayback(std::unordered_map<CueId, PlaybackSnapshot> playback);
@@ -100,6 +108,7 @@ private:
     QString actionText(const Cue& cue) const;
     QString stateText(const Cue& cue) const;
     QString mediaProblem(const Cue& cue) const; // « Fichier introuvable »… ; vide : aucun problème connu
+    const OutputProblem* outputProblem(const Cue& cue) const; // sortie inutilisable sur cette machine
     void refreshCell(CueId cue, int column, const QList<int>& roles);
     Result<std::unique_ptr<ICommand>> editCommand(const Cue& cue, int column, const QVariant& value) const;
 
@@ -121,6 +130,7 @@ private:
     std::unordered_map<CueId, Outcome> m_outcomes;
     bool m_probing = false;
     std::unordered_map<QString, MediaFileInfo> m_media;
+    std::map<AudioOutputDefId, OutputProblem> m_outputProblems;
     std::unordered_map<CueId, PlaybackSnapshot> m_playback;
     CueId m_target;
     std::unordered_map<CueId, MeterReading> m_meters;

@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QtTest>
 
 using namespace cueba;
@@ -248,6 +249,96 @@ private slots:
         // Annuler : de retour dans le groupe parallèle, règle à jour.
         QVERIFY(d.undo().ok());
         QVERIFY(rule->text().contains(QStringLiteral("Dans un groupe parallèle")));
+    }
+
+    void audioOutputAndRoutingGrid()
+    {
+        // 6c.4 : sortie de la cue (sorties du projet) et matrice : une ligne par canal du fichier,
+        // une colonne par canal de la sortie ; direct en gris ; une case modifiée rend la matrice
+        // explicite ; gain hors limites refusé avec un message, grille remise ; « Direct ».
+        auto types = createBuiltinCueTypeRegistry();
+        const AudioOutputDef facade{AudioOutputDefId::generate(), QStringLiteral("Façade"), 2};
+        const AudioOutputDef multi{AudioOutputDefId::generate(), QStringLiteral("Multi 8"), 8};
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(b.addCueList(list, QStringLiteral("L")).ok() && b.addAudioOutput(facade).ok() && b.addAudioOutput(multi).ok());
+        Cue c = makeCue(*types, cuetype::Audio, "1", "Pluie");
+        c.media = MediaRef{QStringLiteral("/media/pluie.wav"), std::nullopt, std::nullopt};
+        c.paramsAs<AudioParams>()->output = facade.id;
+        const CueId id = addCue(b, std::move(c), ContainerRef::list(list));
+        CommandDispatcher d(std::move(b).build());
+        auto sections = std::make_shared<InspectorSectionRegistry>();
+        registerBuiltinSections(*sections);
+        Inspector inspector(d, sections);
+        int channels = 2;
+        inspector.setMediaInfoProvider([&](const QString& path) {
+            MediaFileInfo info;
+            info.path = path;
+            info.status = MediaFileInfo::Status::Ready;
+            info.kind = MediaFileInfo::Kind::Audio;
+            info.channels = channels;
+            return std::optional<MediaFileInfo>(info);
+        });
+        QStringList errors;
+        connect(&inspector, &Inspector::editFailed, this, [&](const QString& m) { errors << m; });
+        inspector.showCues({id}, id);
+        auto* output = inspector.findChild<QComboBox*>(QStringLiteral("inspectorAudioOutput"));
+        auto* grid = inspector.findChild<QTableWidget*>(QStringLiteral("inspectorAudioRouting"));
+        auto* direct = inspector.findChild<QPushButton*>(QStringLiteral("inspectorAudioRoutingDirect"));
+        QVERIFY(output && grid && direct);
+        QCOMPARE(output->count(), 2);
+        QCOMPARE(output->currentText(), QStringLiteral("Façade (2 canal(aux))"));
+        QCOMPARE(grid->rowCount(), 2);
+        QCOMPARE(grid->columnCount(), 2);
+        QCOMPARE(grid->item(0, 0)->text(), QStringLiteral("0")); // direct
+        QCOMPARE(grid->item(1, 1)->text(), QStringLiteral("0"));
+        QVERIFY(grid->item(0, 1)->text().isEmpty());
+        QVERIFY(!direct->isEnabled());
+
+        // Sortie de 8 canaux : 8 colonnes.
+        output->setCurrentIndex(1);
+        emit output->activated(1);
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->output, multi.id);
+        inspector.showCues({id}, id);
+        QCOMPARE(grid->columnCount(), 8);
+
+        // Une case modifiée : la matrice devient explicite (direct + la case).
+        grid->item(0, 4)->setText(QStringLiteral("−6,5"));
+        const std::vector<AudioRoute> expected{{1, 1, 0.0}, {1, 5, -6.5}, {2, 2, 0.0}};
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->routing, expected);
+        inspector.showCues({id}, id);
+        QCOMPARE(grid->item(0, 4)->text(), QStringLiteral("-6,5"));
+        QVERIFY(direct->isEnabled());
+        // Case vidée : point retiré.
+        grid->item(0, 0)->setText(QString());
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->routing, (std::vector<AudioRoute>{{1, 5, -6.5}, {2, 2, 0.0}}));
+        inspector.showCues({id}, id);
+        // Hors limites (+7 dB) ou illisible : refusé avec un message, rien ne change, grille remise.
+        const auto before = d.project().findCue(id)->paramsAs<AudioParams>()->routing;
+        grid->item(1, 1)->setText(QStringLiteral("7"));
+        QVERIFY2(!errors.isEmpty() && errors.back().contains(QStringLiteral("-60 … +6 dB")), qPrintable(errors.join('|')));
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->routing, before);
+        grid->item(1, 1)->setText(QStringLiteral("fort"));
+        QVERIFY(errors.back().contains(QStringLiteral("illisible")));
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->routing, before);
+        QCOMPARE(grid->item(1, 1)->text(), QStringLiteral("0")); // remise à l'état enregistré
+        // « Direct » : matrice vide.
+        direct->click();
+        QVERIFY(d.project().findCue(id)->paramsAs<AudioParams>()->routing.empty());
+        // Fichier mono : une ligne, tous les canaux en direct.
+        channels = 1;
+        inspector.showCues({id}, id);
+        QCOMPARE(grid->rowCount(), 1);
+        for (int col = 0; col < grid->columnCount(); ++col)
+            QCOMPARE(grid->item(0, col)->text(), QStringLiteral("0"));
+        // Retour vers « Façade » (2 canaux) refusé tant qu'une matrice irait au-delà : message.
+        grid->item(0, 7)->setText(QStringLiteral("-3"));
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->routing.size(), size_t(8));
+        inspector.showCues({id}, id);
+        output->setCurrentIndex(0);
+        emit output->activated(0);
+        QVERIFY(errors.back().contains(QStringLiteral("ne tient pas")));
+        QCOMPARE(d.project().findCue(id)->paramsAs<AudioParams>()->output, multi.id);
     }
 
     void showModeIsReadOnlyAndLocked()

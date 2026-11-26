@@ -1,6 +1,11 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6c.4 : sortie et matrice dans l'inspecteur, marque dans la liste, confirmation)
+- Inspecteur d'une cue Audio : **choix de la sortie** parmi celles du projet (refusé avec un message si la matrice n'y tient pas) ; **grille de routage** « canaux du fichier × canaux de la sortie » (une case : gain en dB, de −60 à +6 ; vide : coupé), le direct montré en gris, une case modifiée rend la matrice explicite, « Direct » y revient ; un gain hors limites ou illisible est refusé avec un message et la grille revient à l'état enregistré ; nombre de lignes d'après le fichier (sondé), 2 s'il est inconnu.
+- Liste des cues : colonne État « Sortie non reliée », « Périphérique absent » ou « Canaux insuffisants », en rouge, avec le détail dans l'infobulle.
+- Passer en Mode Spectacle alors que des sorties sont inutilisables demande confirmation (liste des sorties) ; « Non » reste en Mode Édition ; « Oui » est noté au journal.
+
 ### Ajouté (étape 6c.3 : fenêtre Périphériques, témoin permanent)
 - **Fenêtre › Périphériques…** (non modale) :
   - périphériques réels : état (présent, absent, utilisé), nombre de canaux, noms des canaux s'ils sont fournis, format en cours et décrochages pour ceux qu'ouvre l'application, sorties du projet qui les utilisent (canaux, nombre de cues) ; un périphérique relié mais débranché reste montré, « absent » ;

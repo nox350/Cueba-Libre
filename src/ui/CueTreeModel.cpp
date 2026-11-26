@@ -157,6 +157,24 @@ void CueTreeModel::setMediaInfo(const MediaFileInfo& info)
         }
 }
 
+void CueTreeModel::setOutputProblems(std::map<AudioOutputDefId, OutputProblem> problems)
+{
+    const auto before = std::move(m_outputProblems);
+    m_outputProblems = std::move(problems);
+    for (const auto& [id, node] : m_byCue)
+        if (const auto* a = node->cue->paramsAs<AudioParams>(); a && (before.count(a->output) || m_outputProblems.count(a->output)))
+            refreshCell(id, State, {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole});
+}
+
+const CueTreeModel::OutputProblem* CueTreeModel::outputProblem(const Cue& cue) const
+{
+    const auto* a = cue.paramsAs<AudioParams>();
+    if (!a)
+        return nullptr;
+    const auto it = m_outputProblems.find(a->output);
+    return it == m_outputProblems.end() ? nullptr : &it->second;
+}
+
 std::optional<MediaFileInfo> CueTreeModel::mediaInfo(const QString& path) const
 {
     const auto it = m_media.find(path);
@@ -335,6 +353,8 @@ QString CueTreeModel::stateText(const Cue& cue) const
     }
     if (const QString problem = mediaProblem(cue); !problem.isEmpty())
         return problem;
+    if (const OutputProblem* output = outputProblem(cue))
+        return output->label;
     if (!cue.enabled)
         return QStringLiteral("Désactivée");
     if (const auto issues = m_issues.find(cue.id()); issues != m_issues.end())
@@ -458,6 +478,8 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
                           : info->error.isEmpty() ? QStringLiteral("« %1 » n'est pas un fichier audio.").arg(info->path)
                                                   : info->error);
         }
+        if (const OutputProblem* output = outputProblem(cue))
+            lines << output->detail;
         const auto issues = m_issues.find(cue.id());
         if (issues == m_issues.end())
             return lines.isEmpty() ? QVariant() : QVariant(lines.join(QLatin1Char('\n')));
@@ -470,7 +492,7 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             if (const auto o = m_outcomes.find(cue.id()); o != m_outcomes.end() && !m_status.active.count(cue.id()))
                 return QBrush(QColor(o->second.type == EngineEvent::Type::Error ? theme::kFailure : theme::kMuted));
         }
-        if (index.column() == State && !mediaProblem(cue).isEmpty() && !m_status.active.count(cue.id()))
+        if (index.column() == State && (!mediaProblem(cue).isEmpty() || outputProblem(cue)) && !m_status.active.count(cue.id()))
             return QBrush(QColor(theme::kFailure));
         if (!cue.enabled)
             return QBrush(QColor(theme::kMuted));

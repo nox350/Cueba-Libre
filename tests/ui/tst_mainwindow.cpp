@@ -1960,6 +1960,49 @@ private slots:
         QTRY_VERIFY(win->outputsTable()->item(0, 5) && win->outputsTable()->item(0, 5)->text() == QStringLiteral("—"));
     }
 
+    void unpatchedOutputIsMarkedAndConfirmedBeforeShowMode()
+    {
+        // 6c.4 : une cue dont la sortie n'est pas reliée est marquée dans la liste (comme un fichier
+        // introuvable) ; passer en Mode Spectacle demande confirmation ; « Non » reste en Édition.
+        auto audio = std::make_shared<test::FakeAudio>();
+        const AudioDeviceInfo razer = realDevice("alsa_output.usb-Razer", "Razer BlackShark", 2);
+        audio->deviceList = {razer};
+        MainWindow w(nullptr, {}, audioServices(audio));
+        action(w, "actionNew_audio")->trigger();
+        const CueId cue = w.currentCue();
+        QVERIFY(w.dispatcher().execute(edit::audioFile(w.dispatcher().project(), cue, QStringLiteral("/media/pluie.wav")).value()).ok());
+        const QModelIndex state = w.cueModel()->indexOf(cue, CueTreeModel::State);
+        QCOMPARE(state.data().toString(), QStringLiteral("Sortie non reliée"));
+        QVERIFY(state.data(Qt::ToolTipRole).toString().contains(QStringLiteral("Fenêtre › Périphériques")));
+
+        QStringList asked;
+        bool answer = false;
+        w.setShowModeConfirm([&](const QString& text) {
+            asked << text;
+            return answer;
+        });
+        action(w, "actionEnterShowMode")->trigger();
+        QCOMPARE(asked.size(), 1);
+        QVERIFY2(asked[0].contains(QStringLiteral("« Principale » : non reliée")), qPrintable(asked[0]));
+        QCOMPARE(w.dispatcher().mode(), AppMode::Edit);
+        answer = true;
+        action(w, "actionEnterShowMode")->trigger();
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+        QVERIFY(w.leaveShowMode().ok());
+
+        // Reliée : plus de marque, plus de question. Débranchée : « Périphérique absent ».
+        QVERIFY(w.setAudioPatchPoint(w.dispatcher().project().audioOutputs()[0].id, AudioPatchPoint{razer.persistentId, 1, {}}).ok());
+        QVERIFY(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString().isEmpty());
+        asked.clear();
+        action(w, "actionEnterShowMode")->trigger();
+        QVERIFY(asked.isEmpty());
+        QCOMPARE(w.dispatcher().mode(), AppMode::Show);
+        audio->deviceList = {};
+        w.checkAudioDevices(); // débranché pendant le spectacle : signalé, rien ne plante
+        QCOMPARE(w.cueModel()->indexOf(cue, CueTreeModel::State).data().toString(), QStringLiteral("Périphérique absent"));
+        QVERIFY(w.leaveShowMode().ok());
+    }
+
     void preferencesAudioTabOpensTheDevicesWindow()
     {
         auto audio = std::make_shared<test::FakeAudio>();

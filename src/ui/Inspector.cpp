@@ -4,6 +4,7 @@
 #include "PlaybackText.h"
 #include "Theme.h"
 #include "TimeText.h"
+#include "commands/OutputCommands.h"
 #include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
 
@@ -23,6 +24,11 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QHeaderView>
+#include <QLocale>
+
+#include <cmath>
+#include <QTableWidget>
 #include <QVBoxLayout>
 
 namespace cueba::ui {
@@ -126,6 +132,30 @@ private:
     int m_current = 1;
 };
 
+// Gain d'un point de la matrice : « -6 », « −6,5 », « 0 dB » ; vide : point éteint (nullopt).
+Result<std::optional<double>> parseRouteGain(QString text)
+{
+    text = text.trimmed();
+    if (text.isEmpty())
+        return std::optional<double>{};
+    text.replace(QChar(0x2212), QLatin1Char('-')).replace(QLatin1Char(','), QLatin1Char('.'));
+    if (text.endsWith(QStringLiteral("dB"), Qt::CaseInsensitive))
+        text.chop(2);
+    bool ok = false;
+    const double v = text.trimmed().toDouble(&ok);
+    if (!ok)
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Gain de routage illisible : « %1 ». Écrivez un nombre de dB (de -60 à +6), ou laissez la case "
+                                    "vide pour couper ce point.")
+                         .arg(text)};
+    return std::optional<double>(v);
+}
+
+QString routeGainText(double db)
+{
+    return QLocale(QLocale::French).toString(db, 'f', db == std::round(db) ? 0 : 1);
+}
+
 // Cue Audio : fichier, niveau, boucles, fondus. L'inspecteur ne lit jamais le fichier : il en
 // garde seulement le chemin (le moteur audio le lit au chargement).
 class AudioSection final : public InspectorSection {
@@ -171,8 +201,25 @@ public:
         m_fadeOut = new QLineEdit(this);
         m_fadeOut->setObjectName(QStringLiteral("inspectorAudioFadeOut"));
         m_fadeOut->setPlaceholderText(QStringLiteral("secondes (STOP, Tout arrêter)"));
-        m_output = new QLabel(this);
+        // Sortie logique du projet et matrice (6c.4). Le patch de la machine se règle dans
+        // Fenêtre › Périphériques.
+        m_output = new QComboBox(this);
         m_output->setObjectName(QStringLiteral("inspectorAudioOutput"));
+        m_routingMode = new QLabel(this);
+        m_routingMode->setObjectName(QStringLiteral("inspectorAudioRoutingMode"));
+        m_routingMode->setWordWrap(true);
+        m_routing = new QTableWidget(this);
+        m_routing->setObjectName(QStringLiteral("inspectorAudioRouting"));
+        m_routing->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        m_routing->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        m_routing->setToolTip(QStringLiteral("Ligne : canal du fichier. Colonne : canal de la sortie. Case : gain en dB (-60 à +6) ; "
+                                             "vide : rien sur ce point."));
+        m_routing->setMaximumHeight(180);
+        auto* direct = new QPushButton(QStringLiteral("Direct"), this);
+        direct->setObjectName(QStringLiteral("inspectorAudioRoutingDirect"));
+        direct->setToolTip(QStringLiteral("Revenir au routage direct : canal n du fichier vers le canal n de la sortie "
+                                          "(un fichier mono va sur tous les canaux)."));
+        m_direct = direct;
         form->addRow(QStringLiteral("Fichier :"), fileRow);
         form->addRow(m_problem);
         form->addRow(QStringLiteral("Début :"), m_in);
@@ -182,6 +229,40 @@ public:
         form->addRow(QStringLiteral("Fondu d'entrée :"), m_fadeIn);
         form->addRow(QStringLiteral("Fondu de sortie :"), m_fadeOut);
         form->addRow(QStringLiteral("Sortie :"), m_output);
+        auto* routingRow = new QHBoxLayout;
+        routingRow->addWidget(direct);
+        routingRow->addStretch(1);
+        form->addRow(QStringLiteral("Routage :"), routingRow);
+        form->addRow(m_routingMode);
+        form->addRow(m_routing);
+        connect(m_output, &QComboBox::activated, this, [this] {
+            if (m_loading || !m_project)
+                return;
+            m_submit(edit::audioOutput(*m_project, m_cue, AudioOutputDefId::fromString(m_output->currentData().toString())));
+        });
+        connect(direct, &QPushButton::clicked, this, [this] {
+            if (m_project && !m_routingValues.empty())
+                m_submit(edit::audioRouting(*m_project, m_cue, {}));
+        });
+        connect(m_routing, &QTableWidget::itemChanged, this, [this](QTableWidgetItem*) {
+            if (m_loading || !m_project)
+                return;
+            // Toute la grille devient la matrice de la cue (en partant du direct si elle l'était).
+            std::vector<AudioRoute> routing;
+            for (int r = 0; r < m_routing->rowCount(); ++r)
+                for (int c = 0; c < m_routing->columnCount(); ++c) {
+                    const QTableWidgetItem* item = m_routing->item(r, c);
+                    auto gain = parseRouteGain(item ? item->text() : QString());
+                    if (!gain) {
+                        m_submit(edit::CommandResult(gain.error()));
+                        fillRouting(); // la grille revient à l'état enregistré
+                        return;
+                    }
+                    if (gain.value())
+                        routing.push_back({r + 1, c + 1, *gain.value()});
+                }
+            m_submit(edit::audioRouting(*m_project, m_cue, std::move(routing)));
+        });
 
         connect(m_file, &QLineEdit::editingFinished, this, [this] {
             if (m_loading || !m_project || !m_file->isModified())
@@ -265,9 +346,16 @@ public:
             m_fadeIn->setText(formatDuration(a->fadeIn));
         if (!m_fadeOut->hasFocus() || !m_fadeOut->isModified())
             m_fadeOut->setText(formatDuration(a->fadeOut));
+        m_output->clear();
+        for (const AudioOutputDef& o : p.audioOutputs())
+            m_output->addItem(QStringLiteral("%1 (%2 canal(aux))").arg(o.name).arg(o.channels), o.id.toString());
         const AudioOutputDef* output = p.findAudioOutput(a->output);
-        m_output->setText(output ? QStringLiteral("%1 (%2 canal(aux))").arg(output->name).arg(output->channels)
-                                 : QStringLiteral("(aucune)"));
+        if (!output)
+            m_output->addItem(QStringLiteral("(aucune)"), QString());
+        m_output->setCurrentIndex(std::max(0, m_output->findData(output ? output->id.toString() : QString())));
+        m_outputChannels = output ? output->channels : 0;
+        m_routingValues = a->routing;
+        fillRouting();
         m_loading = false;
     }
 
@@ -286,9 +374,68 @@ public:
         m_problem->setVisible(!problem.isEmpty());
         m_choose->setText(info && info->status == MediaFileInfo::Status::Missing ? QStringLiteral("Relier…")
                                                                                    : QStringLiteral("Choisir…"));
+        const int channels = info && info->channels > 0 ? info->channels : 0;
+        if (channels != m_sourceChannels) {
+            m_sourceChannels = channels;
+            const bool loading = m_loading;
+            m_loading = true;
+            fillRouting();
+            m_loading = loading;
+        }
     }
 
 private:
+    // Grille de la matrice : une ligne par canal du fichier (inconnu : 2, ou le plus grand canal
+    // de la matrice), une colonne par canal de la sortie. Direct : valeurs effectives en gris.
+    void fillRouting()
+    {
+        const bool loading = m_loading;
+        m_loading = true;
+        int rows = m_sourceChannels > 0 ? m_sourceChannels : 2;
+        for (const AudioRoute& r : m_routingValues)
+            rows = std::max(rows, r.from);
+        const int columns = m_outputChannels;
+        m_routing->clear();
+        m_routing->setRowCount(columns > 0 ? rows : 0);
+        m_routing->setColumnCount(columns);
+        QStringList rowNames, columnNames;
+        for (int r = 0; r < rows; ++r)
+            rowNames << QStringLiteral("Fichier %1").arg(r + 1);
+        for (int c = 0; c < columns; ++c)
+            columnNames << QStringLiteral("Sortie %1").arg(c + 1);
+        m_routing->setVerticalHeaderLabels(rowNames);
+        m_routing->setHorizontalHeaderLabels(columnNames);
+        const bool direct = m_routingValues.empty();
+        const bool mono = m_sourceChannels == 1;
+        for (int r = 0; r < m_routing->rowCount(); ++r)
+            for (int c = 0; c < columns; ++c) {
+                auto* item = new QTableWidgetItem;
+                item->setTextAlignment(Qt::AlignCenter);
+                if (direct) {
+                    if (mono ? r == 0 : r == c) {
+                        item->setText(routeGainText(0.0));
+                        item->setForeground(QColor(theme::kMuted));
+                    }
+                } else {
+                    for (const AudioRoute& route : m_routingValues)
+                        if (route.from == r + 1 && route.to == c + 1)
+                            item->setText(routeGainText(route.gainDb));
+                }
+                m_routing->setItem(r, c, item);
+            }
+        m_direct->setEnabled(!direct);
+        m_routingMode->setText(columns == 0 ? QStringLiteral("Choisissez d'abord une sortie.")
+                               : direct    ? QStringLiteral("Direct : canal n du fichier vers le canal n de la sortie (un fichier "
+                                                            "mono va sur tous les canaux). Modifiez une case pour personnaliser.")
+                                           : QStringLiteral("Matrice personnalisée (%1 point(s)).").arg(m_routingValues.size()));
+        if (direct && mono) // mono : tous les canaux de la sortie
+            for (int c = 1; c < columns; ++c) {
+                m_routing->item(0, c)->setText(routeGainText(0.0));
+                m_routing->item(0, c)->setForeground(QColor(theme::kMuted));
+            }
+        m_loading = loading;
+    }
+
     void setFile(const QString& path)
     {
         m_submit(edit::audioFile(*m_project, m_cue, path)); // le nom suit, s'il n'a pas été modifié à la main
@@ -302,7 +449,13 @@ private:
     QLineEdit* m_out;
     QLineEdit* m_fadeIn;
     QLineEdit* m_fadeOut;
-    QLabel* m_output;
+    QComboBox* m_output;
+    QLabel* m_routingMode;
+    QTableWidget* m_routing;
+    QPushButton* m_direct;
+    std::vector<AudioRoute> m_routingValues;
+    int m_outputChannels = 0;
+    int m_sourceChannels = 0; // 0 : inconnu (fichier pas encore sondé)
     const Project* m_project = nullptr;
     CueId m_cue;
     double m_currentLevel = 0.0;

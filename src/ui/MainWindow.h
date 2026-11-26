@@ -150,6 +150,9 @@ public:
     // (nullopt) une sortie logique. Seule porte de modification (AudioPatchManager) : refusé en
     // Mode Spectacle. Les préférences sont écrites, puis le patch est appliqué au moteur.
     Result<void> setAudioPatchPoint(AudioOutputDefId output, std::optional<AudioPatchPoint> point);
+    // Confirmation avant le Mode Spectacle quand des sorties sont inutilisables (tests : réponse
+    // donnée sans boîte de dialogue).
+    void setShowModeConfirm(std::function<bool(const QString&)> confirm) { m_showModeConfirm = std::move(confirm); }
     // Propositions validées par l'opérateur (fenêtre Périphériques) : même porte, même verrou.
     Result<void> applyPatchProposals(const std::vector<PatchProposal>& accepted);
     // Fenêtre Périphériques (non modale, une seule), créée au besoin.
@@ -323,6 +326,7 @@ private:
     QLabel* m_passwordIndicator = nullptr;
     QLabel* m_sleepIndicator = nullptr;
     QPushButton* m_patchIndicator = nullptr;
+    std::function<bool(const QString&)> m_showModeConfirm;
     QTimer* m_deviceWatch = nullptr;
     QPointer<DevicesWindow> m_devicesWindow;
     std::vector<AudioDeviceInfo> m_knownDevices; // liste lors du dernier calcul du patch

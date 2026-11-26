@@ -339,6 +339,16 @@ void MainWindow::applyAudioPatch()
     m_knownDevices = m_audio ? m_audio->devices() : std::vector<AudioDeviceInfo>{};
     m_patch = resolveAudioPatch(project, m_prefs, legacyAudioPatchAllowed(), m_knownDevices);
     updatePatchIndicator();
+    if (m_audio) { // sans moteur audio, les cues échouent déjà avec leur propre message (K22)
+        std::map<AudioOutputDefId, CueTreeModel::OutputProblem> problems;
+        for (const OutputPatchStatus& s : m_patch.outputs)
+            if (s.state != OutputPatchState::Patched)
+                problems[s.output] = {s.state == OutputPatchState::DeviceAbsent      ? QStringLiteral("Périphérique absent")
+                                      : s.state == OutputPatchState::NotEnoughChannels ? QStringLiteral("Canaux insuffisants")
+                                                                                       : QStringLiteral("Sortie non reliée"),
+                                      QStringLiteral("Sortie %1. Fenêtre › Périphériques…").arg(s.describe())};
+        m_model->setOutputProblems(std::move(problems));
+    }
     if (m_devicesWindow)
         m_devicesWindow->refresh();
     if (!m_audio)
@@ -1728,7 +1738,31 @@ void MainWindow::actOutdent()
         showError(r.error().message);
 }
 
-void MainWindow::actEnterShowMode() { enterShowMode(); }
+void MainWindow::actEnterShowMode()
+{
+    // 6c.4 : des sorties audio inutilisables sur cette machine sont signalées avant le spectacle.
+    // Ce n'est pas bloquant (une sortie peut ne servir qu'en répétition), mais il faut confirmer.
+    QStringList problems;
+    for (const OutputPatchStatus& s : m_patch.outputs)
+        if (m_audio && s.state != OutputPatchState::Patched)
+            problems << s.describe();
+    if (!problems.isEmpty()) {
+        const QString text = QStringLiteral("%1 sortie(s) audio ne sont pas utilisables sur cette machine ; leurs cues échoueront, "
+                                            "sans son ailleurs :\n• %2\n\nPasser quand même en Mode Spectacle ?")
+                                 .arg(problems.size())
+                                 .arg(problems.join(QStringLiteral("\n• ")));
+        const bool go = m_showModeConfirm
+                            ? m_showModeConfirm(text)
+                            : QMessageBox::question(this, QStringLiteral("Mode Spectacle"), text, QMessageBox::Yes | QMessageBox::No,
+                                                    QMessageBox::No) == QMessageBox::Yes;
+        if (!go) {
+            showStatus(QStringLiteral("Mode Spectacle non activé : réglez les sorties dans Fenêtre › Périphériques…"));
+            return;
+        }
+        qCWarning(lcUi).noquote() << "Mode Spectacle activé avec des sorties inutilisables :" << problems.join(QStringLiteral(" ; "));
+    }
+    enterShowMode();
+}
 
 void MainWindow::actLeaveShowMode()
 {
