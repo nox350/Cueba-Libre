@@ -1,6 +1,10 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Corrigé (P3-7, mesure sur 8 canaux)
+- **Canaux posés au mauvais endroit sur un périphérique multicanal** (défaut présent depuis l'étape 4) : le flux PipeWire annonçait ses canaux comme un 7.1 fixe (FL, FR, FC, LFE, RL, RR, SL, SR) et PipeWire les replaçait selon les positions du périphérique : sur un périphérique rangé autrement, le canal 3 d'une sortie arrivait sur le canal physique 5. Le flux prend désormais les positions du périphérique, dans son ordre : le canal n est le canal physique n (mesuré : 8 canaux, −∞ sur les autres). Sorties stéréo ordinaires inchangées.
+- Test d'intégration PipeWire : il comptait sur l'ancien repli vers la première sortie ; sortie désormais explicite.
+
 ### Ajouté (étape 6c.4 : sortie et matrice dans l'inspecteur, marque dans la liste, confirmation)
 - Inspecteur d'une cue Audio : **choix de la sortie** parmi celles du projet (refusé avec un message si la matrice n'y tient pas) ; **grille de routage** « canaux du fichier × canaux de la sortie » (une case : gain en dB, de −60 à +6 ; vide : coupé), le direct montré en gris, une case modifiée rend la matrice explicite, « Direct » y revient ; un gain hors limites ou illisible est refusé avec un message et la grille revient à l'état enregistré ; nombre de lignes d'après le fichier (sondé), 2 s'il est inconnu.
 - Liste des cues : colonne État « Sortie non reliée », « Périphérique absent » ou « Canaux insuffisants », en rouge, avec le détail dans l'infobulle.

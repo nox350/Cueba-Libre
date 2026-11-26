@@ -7,6 +7,9 @@
 
 #include <memory>
 
+#include <cstdint>
+#include <vector>
+
 namespace cueba::audio {
 
 class PipeWireBackend final : public IAudioBackend {
@@ -27,6 +30,13 @@ private:
     struct Impl;
     std::unique_ptr<Impl> d;
 };
+
+// Positions des canaux du flux de lecture, d'après celles du périphérique (« FL », « RL »,
+// « AUX3 »…, relevées dans son nœud) : le canal n du flux est le canal physique n du périphérique,
+// sans remixage par PipeWire (P3-7 : le flux annonçait un 7.1 fixe, et PipeWire réordonnait les
+// canaux d'un périphérique rangé autrement). Positions inconnues ou en double : canaux auxiliaires
+// AUX0, AUX1… (pas d'invention d'un rôle de haut-parleur). Valeurs : enum spa_audio_channel.
+std::vector<std::uint32_t> streamChannelPositions(const std::vector<QString>& devicePositions, int channels);
 
 // Demande la priorité temps réel pour un thread à rtkit (D-Bus système), comme le fait le
 // serveur PipeWire pour ses propres threads (K21 : le module-rt de PipeWire 1.0.5 ne la rend pas

@@ -76,6 +76,7 @@ private slots:
         spec.cue = CueId::generate();
         spec.media.absolutePath = tone;
         spec.loop.count = 0;
+        spec.output = AudioOutputId{QStringLiteral("Principale")}; // toujours explicite (6c : aucun repli)
         auto p = std::move(engine.createInstance(spec)).value();
         QVERIFY(p->start(clock.now()).ok());
         QTRY_COMPARE_WITH_TIMEOUT(p->snapshot().state, PlaybackState::Running, 3000);
@@ -143,7 +144,12 @@ private slots:
         ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
         const CueListId list = CueListId::generate();
         QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
+        // Sortie logique du projet (6c), reliée par son identifiant.
+        const AudioOutputDef out{AudioOutputDefId::generate(), QStringLiteral("Principale"), 2};
+        QVERIFY(b.addAudioOutput(out).ok());
+        QVERIFY(audio->applyPatch({{AudioOutputId{out.id.toString()}, QLatin1String(kSink), 0, 2}}).ok());
         Cue a = test::makeCue(*types, cuetype::Audio, "1");
+        a.paramsAs<AudioParams>()->output = out.id;
         a.media = MediaRef{tone, std::nullopt, std::nullopt};
         a.continueMode = ContinueMode::AutoFollow;
         const CueId audioCue = test::addCue(b, std::move(a), ContainerRef::list(list));

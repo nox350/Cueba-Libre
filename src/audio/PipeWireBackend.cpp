@@ -2,6 +2,7 @@
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/param/audio/raw-types.h>
 #include <spa/utils/dict.h>
 #include <spa/utils/keys.h>
 
@@ -14,8 +15,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <algorithm>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <sched.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -32,18 +36,15 @@ std::int64_t nowNs()
 
 constexpr std::uint32_t kMaxFrames = 8192; // = Mixer::Config::maxFramesPerRender
 
-// Positions des canaux, données explicitement : 7.1 standard, puis canaux auxiliaires.
-void positions(int channels, uint32_t* out)
+// « FL » → SPA_AUDIO_CHANNEL_FL (table de types de SPA : « Spa:Enum:AudioChannel:FL ») ; inconnu : vide.
+std::optional<std::uint32_t> channelFromShortName(const QString& name)
 {
-    const uint32_t surround[8] = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR, SPA_AUDIO_CHANNEL_FC,
-                                  SPA_AUDIO_CHANNEL_LFE, SPA_AUDIO_CHANNEL_RL, SPA_AUDIO_CHANNEL_RR,
-                                  SPA_AUDIO_CHANNEL_SL, SPA_AUDIO_CHANNEL_SR};
-    if (channels == 1) {
-        out[0] = SPA_AUDIO_CHANNEL_MONO;
-        return;
+    for (const spa_type_info* t = spa_type_audio_channel; t->name; ++t) {
+        const QString full = QString::fromLatin1(t->name);
+        if (full.section(QLatin1Char(':'), -1) == name)
+            return t->type;
     }
-    for (int c = 0; c < channels && c < static_cast<int>(SPA_AUDIO_MAX_CHANNELS); ++c)
-        out[c] = c < 8 ? surround[c] : SPA_AUDIO_CHANNEL_AUX0 + static_cast<uint32_t>(c - 8);
+    return std::nullopt;
 }
 
 // « [ FL FR ] » ou « FL,FR » → {FL, FR}.
@@ -299,6 +300,33 @@ std::vector<AudioDeviceInfo> PipeWireBackend::devices()
     return list;
 }
 
+std::vector<std::uint32_t> streamChannelPositions(const std::vector<QString>& devicePositions, int channels)
+{
+    const int count = std::clamp(channels, 0, static_cast<int>(SPA_AUDIO_MAX_CHANNELS));
+    std::vector<std::uint32_t> out;
+    if (devicePositions.empty()) { // le périphérique ne donne rien : disposition d'avant (mono, 7.1, puis AUX)
+        const std::uint32_t surround[8] = {SPA_AUDIO_CHANNEL_FL, SPA_AUDIO_CHANNEL_FR, SPA_AUDIO_CHANNEL_FC,
+                                           SPA_AUDIO_CHANNEL_LFE, SPA_AUDIO_CHANNEL_RL, SPA_AUDIO_CHANNEL_RR,
+                                           SPA_AUDIO_CHANNEL_SL, SPA_AUDIO_CHANNEL_SR};
+        for (int c = 0; c < count; ++c)
+            out.push_back(count == 1 ? std::uint32_t(SPA_AUDIO_CHANNEL_MONO) : c < 8 ? surround[c] : std::uint32_t(SPA_AUDIO_CHANNEL_AUX0) + std::uint32_t(c - 8));
+        return out;
+    }
+    std::set<std::uint32_t> used;
+    for (int c = 0; c < count; ++c) {
+        std::optional<std::uint32_t> p;
+        if (c < static_cast<int>(devicePositions.size()))
+            p = channelFromShortName(devicePositions[static_cast<size_t>(c)]);
+        if (!p || used.count(*p))
+            p = SPA_AUDIO_CHANNEL_AUX0 + static_cast<std::uint32_t>(c);
+        while (used.count(*p)) // AUXn déjà pris par le périphérique : suivant libre
+            ++*p;
+        used.insert(*p);
+        out.push_back(*p);
+    }
+    return out;
+}
+
 Result<int> PipeWireBackend::openOutput(const OutputConfig& config, IRenderer* renderer)
 {
     if (config.channels < 1 || config.channels > static_cast<int>(SPA_AUDIO_MAX_CHANNELS) || !renderer)
@@ -345,7 +373,12 @@ Result<int> PipeWireBackend::openOutput(const OutputConfig& config, IRenderer* r
     info.format = SPA_AUDIO_FORMAT_F32;
     info.rate = static_cast<uint32_t>(config.sampleRate);
     info.channels = static_cast<uint32_t>(config.channels);
-    positions(config.channels, info.position);
+    std::vector<QString> devicePositions;
+    for (const auto& [id, n] : d->nodes)
+        if (n->info.persistentId == config.deviceId)
+            devicePositions = n->info.channelNames;
+    const std::vector<std::uint32_t> pos = streamChannelPositions(devicePositions, config.channels);
+    std::copy(pos.begin(), pos.end(), info.position);
     const spa_pod* params[1] = {spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info)};
     const auto flags = static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS |
                                                     PW_STREAM_FLAG_RT_PROCESS);
