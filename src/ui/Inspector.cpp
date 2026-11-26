@@ -265,7 +265,9 @@ public:
             m_fadeIn->setText(formatDuration(a->fadeIn));
         if (!m_fadeOut->hasFocus() || !m_fadeOut->isModified())
             m_fadeOut->setText(formatDuration(a->fadeOut));
-        m_output->setText(a->output);
+        const AudioOutputDef* output = p.findAudioOutput(a->output);
+        m_output->setText(output ? QStringLiteral("%1 (%2 canal(aux))").arg(output->name).arg(output->channels)
+                                 : QStringLiteral("(aucune)"));
         m_loading = false;
     }
 

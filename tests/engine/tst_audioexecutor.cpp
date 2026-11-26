@@ -22,10 +22,11 @@ struct Rig {
     std::vector<EngineEvent> events;
     CueListId list = CueListId::generate();
     ProjectBuilder builder{ProjectId::generate(), QStringLiteral("P"), types};
+    AudioOutputDefId retours = AudioOutputDefId::generate();
 
     explicit Rig(bool withAudio = true)
     {
-        if (!builder.addCueList(list, QStringLiteral("L")).ok())
+        if (!builder.addCueList(list, QStringLiteral("L")).ok() || !builder.addAudioOutput({retours, QStringLiteral("Retours"), 2}).ok())
             qFatal("liste");
         engine = std::make_unique<CueEngine>(clock, createBuiltinExecutorRegistry(withAudio ? audio : nullptr));
         engine->setEventHandler([this](const EngineEvent& e) { events.push_back(e); });
@@ -38,7 +39,7 @@ struct Rig {
         p->levelDb = -3.0;
         p->fadeOut = Duration(1500000);
         p->fadeShape = AudioFadeShape::Linear;
-        p->output = QStringLiteral("Retours");
+        p->output = retours;
         if (setup)
             setup(c);
         return addCue(builder, std::move(c), ContainerRef::list(list));
@@ -68,6 +69,26 @@ struct Rig {
 class TstAudioExecutor : public QObject {
     Q_OBJECT
 private slots:
+    void routingIsSentToTheEngineByOutputId()
+    {
+        // 6c : la matrice du modèle (canaux numérotés à partir de 1) arrive au moteur audio en
+        // indices à partir de 0, sur la sortie logique de la cue, désignée par son identifiant.
+        Rig r;
+        const CueId a = r.audioCue("1", [](Cue& c) { c.paramsAs<AudioParams>()->routing = {{1, 2, -6.0}, {2, 1, 3.0}}; });
+        r.build();
+        r.engine->start(a);
+        QCOMPARE(r.audio->played.size(), size_t(1));
+        const auto& routing = r.audio->played[0]->spec.routing;
+        QCOMPARE(routing.size(), size_t(2));
+        QCOMPARE(routing[0].sourceChannel, 0);
+        QCOMPARE(routing[0].outputChannel, 1);
+        QCOMPARE(routing[0].gainDb, -6.0);
+        QCOMPARE(routing[0].output.value, r.retours.toString());
+        QCOMPARE(routing[1].sourceChannel, 1);
+        QCOMPARE(routing[1].outputChannel, 0);
+        QCOMPARE(routing[1].gainDb, 3.0);
+    }
+
     void startsAtLogicalTimeAndFollows()
     {
         // N6 : la cue démarre à l'instant logique, avec ses paramètres ; la fin réelle de la
@@ -91,7 +112,8 @@ private slots:
         QCOMPARE(p.startedAt, r.clock.now());
         QCOMPARE(p.spec.media.absolutePath, QStringLiteral("/media/ambiance.wav"));
         QCOMPARE(p.spec.levelDb, -3.0);
-        QCOMPARE(p.spec.output.value, QStringLiteral("Retours"));
+        QCOMPARE(p.spec.output.value, r.retours.toString()); // par identifiant, jamais par nom
+        QVERIFY(p.spec.routing.empty());                     // matrice vide : direct
         QCOMPARE(p.spec.fadeShape, FadeShape::Linear);
         QCOMPARE(p.spec.cue, a);
         QCOMPARE(r.engine->state(a), CueRunState::Running);
@@ -223,6 +245,7 @@ private slots:
         ProjectBuilder b2(ProjectId::generate(), QStringLiteral("P2"), s.types);
         const CueListId l2 = CueListId::generate();
         QVERIFY(b2.addCueList(l2, QStringLiteral("L")).ok());
+        QVERIFY(b2.addAudioOutput({s.retours, QStringLiteral("Retours"), 2}).ok());
         addCue(b2, std::move(changed), ContainerRef::list(l2));
         s.engine->setProject(std::make_shared<const Project>(b2.project()));
         s.engine->start(x);

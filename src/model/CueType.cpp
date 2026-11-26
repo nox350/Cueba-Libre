@@ -45,4 +45,12 @@ Result<Cue> CueTypeRegistry::createCue(const CueTypeId& id) const
     return Cue(CueId::generate(), id, type->createParams());
 }
 
+Result<Cue> CueTypeRegistry::createCue(const CueTypeId& id, const Project& project) const
+{
+    auto cue = createCue(id);
+    if (cue)
+        find(id)->prepareNewCue(cue.value(), project);
+    return cue;
+}
+
 } // namespace cueba

@@ -1,5 +1,6 @@
 #include "model/Fragment.h"
 
+#include <algorithm>
 #include <unordered_set>
 
 namespace cueba {
@@ -22,6 +23,12 @@ std::vector<CueId> displayOrderRoots(const Project& project, const std::vector<C
     return roots;
 }
 
+std::vector<AudioOutputDefId> audioOutputsUsedBy(const Cue& cue, const CueTypeRegistry& types)
+{
+    const ICueType* type = types.find(cue.type());
+    return type ? type->audioOutputsUsed(cue.params()) : std::vector<AudioOutputDefId>{};
+}
+
 CueFragment extractFragment(const Project& project, const std::vector<CueId>& ids)
 {
     CueFragment fragment;
@@ -33,6 +40,10 @@ CueFragment extractFragment(const Project& project, const std::vector<CueId>& id
             const Cue* cue = project.findCue(stack.back());
             stack.pop_back();
             fragment.nodes.push_back({cue->withId(cue->id()), cue->children()});
+            for (const AudioOutputDefId& o : audioOutputsUsedBy(*cue, project.types()))
+                if (const AudioOutputDef* def = project.findAudioOutput(o);
+                    def && std::find(fragment.audioOutputs.begin(), fragment.audioOutputs.end(), *def) == fragment.audioOutputs.end())
+                    fragment.audioOutputs.push_back(*def);
             for (auto it = cue->children().rbegin(); it != cue->children().rend(); ++it)
                 stack.push_back(*it);
         }

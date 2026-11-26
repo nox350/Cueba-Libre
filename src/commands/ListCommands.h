@@ -44,6 +44,9 @@ private:
 };
 
 // Insère les sous-arbres d'un fragment (identifiants déjà neufs) dans un conteneur.
+// Sorties audio du fragment : une sortie de même identifiant dans le projet est gardée ; sinon,
+// une sortie de même nom (majuscules et minuscules confondues) la remplace dans les cues
+// collées ; sinon, elle est ajoutée au projet, dans la même étape d'annulation.
 class InsertFragmentCommand final : public ICommand {
 public:
     InsertFragmentCommand(QString text, CueFragment fragment, ContainerRef parent, int index);
@@ -56,6 +59,7 @@ private:
     CueFragment m_fragment;
     ContainerRef m_parent;
     int m_index;
+    std::vector<AudioOutputDefId> m_addedOutputs;
 };
 
 // Renumérote des cues (ordre donné) : start, start + increment… L'unicité finale est vérifiée

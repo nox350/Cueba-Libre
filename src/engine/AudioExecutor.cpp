@@ -5,6 +5,13 @@ namespace cueba {
 
 namespace {
 
+QString outputLabel(const Project& p, AudioOutputDefId id)
+{
+    const AudioOutputDef* o = p.findAudioOutput(id);
+    return o ? o->name : QStringLiteral("(aucune)");
+}
+
+
 FadeShape toShape(AudioFadeShape s)
 {
     switch (s) {
@@ -58,7 +65,7 @@ public:
                                           .arg(cueLabel(m_c.cue()), mediaPath(m_c.cue()),
                                                params->loop.count == 0 ? QStringLiteral("∞") : QString::number(params->loop.count),
                                                QString::number(params->levelDb, 'f', 1),
-                                               params->output.isEmpty() ? QStringLiteral("(première du patch)") : params->output);
+                                               outputLabel(m_c.project(), params->output));
         poll();
     }
 
@@ -112,7 +119,10 @@ AudioSourceSpec audioSpecFor(const Cue& cue, const AudioParams& p)
     if (p.out)
         s.out = MediaTime(p.out->count());
     s.loop.count = p.loop.count;
-    s.output = AudioOutputId{p.output};
+    // Sortie logique par identifiant ; jamais de repli vers une autre sortie (6c).
+    s.output = AudioOutputId{p.output.isNull() ? QString() : p.output.toString()};
+    for (const AudioRoute& r : p.routing) // canaux numérotés à partir de 1 dans le modèle
+        s.routing.push_back({r.from - 1, s.output, r.to - 1, r.gainDb});
     s.levelDb = p.levelDb;
     s.balance = p.balance;
     s.fadeIn = p.fadeIn;

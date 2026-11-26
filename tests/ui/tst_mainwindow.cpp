@@ -828,7 +828,7 @@ private slots:
         QCOMPARE(audio->played.size(), size_t(1)); // préparée sous la tête de lecture, puis jouée
         QCOMPARE(audio->played[0]->starts, 1);
         QCOMPARE(audio->played[0]->spec.media.absolutePath, QStringLiteral("/media/ambiance.wav"));
-        QCOMPARE(audio->played[0]->spec.output.value, QStringLiteral("Principale"));
+        QCOMPARE(audio->played[0]->spec.output.value, w.dispatcher().project().audioOutputs().front().id.toString());
 
         // Pause / reprise : actions d'exploitation, actives aussi en Mode Spectacle.
         w.enterShowMode();
@@ -1820,7 +1820,7 @@ private slots:
             QCOMPARE(d->result(), int(QDialog::Accepted));
             QCOMPARE(audio->patches.size(), size_t(1));
             QCOMPARE(audio->patches[0].size(), size_t(1));
-            QCOMPARE(audio->patches[0][0].output.value, QStringLiteral("Principale"));
+            QCOMPARE(audio->patches[0][0].output.value, w.dispatcher().project().audioOutputs().front().id.toString());
             QCOMPARE(audio->patches[0][0].devicePersistentId, razer.persistentId);
             QCOMPARE(audio->patches[0][0].channelCount, 2);
             // Mode Spectacle : les préférences (donc le patch) sont verrouillées.
@@ -3079,7 +3079,7 @@ private slots:
 
         // Ni secret, ni patch, ni chemin de la machine, dans aucun fichier écrit dans le paquet.
         QStringList needles{device, QStringLiteral("Regie-Marqueur-7731"), QStringLiteral("Tr0mbone"), root.path(),
-                            QDir::homePath(), QDir::tempPath(), QStringLiteral("showModePassword"), QStringLiteral("audioOutputs")};
+                            QDir::homePath(), QDir::tempPath(), QStringLiteral("showModePassword")};
         for (const QByteArray& secret : {hash.salt, hash.hash})
             needles << QString::fromLatin1(secret.toHex()) << QString::fromLatin1(secret.toBase64());
         for (const QString& file : tree) {

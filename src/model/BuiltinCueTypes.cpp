@@ -4,7 +4,9 @@
 #include "model/Project.h"
 #include "model/Validation.h"
 
+#include <QJsonArray>
 #include <QJsonValue>
+#include <QLocale>
 
 #include <limits>
 
@@ -138,6 +140,28 @@ private:
     bool m_triggers;
 };
 
+Result<std::vector<AudioRoute>> routingFromJson(const QJsonValue& v)
+{
+    std::vector<AudioRoute> routing;
+    if (v.isUndefined())
+        return routing;
+    if (!v.isArray())
+        return Error{ErrorCode::ParseError, QStringLiteral("« routing » doit être une liste.")};
+    for (const QJsonValue& item : v.toArray()) {
+        const QJsonObject o = item.toObject();
+        const auto from = jsonInteger(o.value(u"from"));
+        const auto to = jsonInteger(o.value(u"to"));
+        const QJsonValue gain = o.value(u"gain");
+        if (!item.isObject() || !from || !to || !(gain.isDouble() || gain.isUndefined()) || *from < 1 || *to < 1 ||
+            *from > kMaxAudioChannels || *to > kMaxAudioChannels)
+            return Error{ErrorCode::ParseError,
+                         QStringLiteral("point de routage invalide (« from » et « to » : canaux de 1 à %1, « gain » en dB).")
+                             .arg(kMaxAudioChannels)};
+        routing.push_back({static_cast<int>(*from), static_cast<int>(*to), gain.toDouble(0.0)});
+    }
+    return routing;
+}
+
 QString fadeShapeName(AudioFadeShape s)
 {
     switch (s) {
@@ -199,7 +223,16 @@ public:
             p->fadeShape = AudioFadeShape::SCurve;
         else
             return paramError(id(), QStringLiteral("forme de fondu « %1 » inconnue.").arg(shape));
-        p->output = json.value(u"output").toString(QStringLiteral("Principale"));
+        // Format 3 : identifiant de la sortie logique (les noms du format 2 sont convertis par
+        // ProjectFormat avant cette lecture). Texte vide : aucune sortie.
+        const QString output = json.value(u"output").toString();
+        p->output = AudioOutputDefId::fromString(output);
+        if (!output.isEmpty() && p->output.isNull())
+            return paramError(id(), QStringLiteral("« output » doit être l'identifiant d'une sortie audio du projet."));
+        auto routing = routingFromJson(json.value(u"routing"));
+        if (!routing)
+            return paramError(id(), routing.error().message);
+        p->routing = std::move(routing).value();
         return std::unique_ptr<CueParams>(std::move(p));
     }
     QJsonObject writeParams(const CueParams& params) const override
@@ -212,13 +245,35 @@ public:
                       {QStringLiteral("fadeIn"), static_cast<double>(p.fadeIn.count())},
                       {QStringLiteral("fadeOut"), static_cast<double>(p.fadeOut.count())},
                       {QStringLiteral("fadeShape"), fadeShapeName(p.fadeShape)},
-                      {QStringLiteral("output"), p.output}};
+                      {QStringLiteral("output"), p.output.isNull() ? QString() : p.output.toString()}};
         if (p.out)
             o.insert(QStringLiteral("out"), static_cast<double>(p.out->count()));
+        if (!p.routing.empty()) {
+            QJsonArray routing;
+            for (const AudioRoute& r : p.routing)
+                routing.append(QJsonObject{{QStringLiteral("from"), r.from}, {QStringLiteral("to"), r.to}, {QStringLiteral("gain"), r.gainDb}});
+            o.insert(QStringLiteral("routing"), routing);
+        }
         return o;
     }
+    void prepareNewCue(Cue& cue, const Project& project) const override
+    {
+        if (auto* p = cue.paramsAs<AudioParams>(); p && p->output.isNull() && !project.audioOutputs().empty())
+            p->output = project.audioOutputs().front().id;
+    }
+    std::vector<AudioOutputDefId> audioOutputsUsed(const CueParams& params) const override
+    {
+        const auto* p = dynamic_cast<const AudioParams*>(&params);
+        return p && !p->output.isNull() ? std::vector<AudioOutputDefId>{p->output} : std::vector<AudioOutputDefId>{};
+    }
+    void remapAudioOutputs(CueParams& params, const std::map<AudioOutputDefId, AudioOutputDefId>& map) const override
+    {
+        if (auto* p = dynamic_cast<AudioParams*>(&params))
+            if (const auto it = map.find(p->output); it != map.end())
+                p->output = it->second;
+    }
     // Contrôles sans accès au disque : un fichier absent est signalé à l'exécution.
-    void validate(const Cue& cue, const Project&, std::vector<ValidationIssue>& out) const override
+    void validate(const Cue& cue, const Project& project, std::vector<ValidationIssue>& out) const override
     {
         const auto* p = cue.paramsAs<AudioParams>();
         if (!p)
@@ -234,12 +289,39 @@ public:
             issue(QStringLiteral("La cue « %1 » a un nombre de boucles négatif.").arg(cueLabel(cue)));
         if (p->balance < -1.0 || p->balance > 1.0)
             issue(QStringLiteral("La cue « %1 » a une balance hors de −1 … +1.").arg(cueLabel(cue)));
-        if (p->output.trimmed().isEmpty())
+        const AudioOutputDef* output = project.findAudioOutput(p->output);
+        if (p->output.isNull())
             issue(QStringLiteral("La cue « %1 » n'a pas de sortie audio.").arg(cueLabel(cue)));
+        else if (!output)
+            issue(QStringLiteral("La cue « %1 » vise une sortie audio qui n'existe pas dans le projet.").arg(cueLabel(cue)));
+        else if (const QString problem = audioRoutingProblem(p->routing, output->channels); !problem.isEmpty())
+            issue(QStringLiteral("La cue « %1 » : %2").arg(cueLabel(cue), problem));
     }
 };
 
 } // namespace
+
+QString audioRoutingProblem(const std::vector<AudioRoute>& routing, int outputChannels)
+{
+    for (size_t i = 0; i < routing.size(); ++i) {
+        const AudioRoute& r = routing[i];
+        if (r.from < 1 || r.from > kMaxAudioChannels)
+            return QStringLiteral("canal source %1 hors de 1 … %2.").arg(r.from).arg(kMaxAudioChannels);
+        if (r.to < 1 || r.to > outputChannels)
+            return QStringLiteral("canal de sortie %1 hors de 1 … %2 (nombre de canaux de la sortie).").arg(r.to).arg(outputChannels);
+        if (!(r.gainDb >= kRouteGainMinDb && r.gainDb <= kRouteGainMaxDb)) // NaN refusé aussi
+            return QStringLiteral("gain de %1 dB hors de %2 … +%3 dB (canal %4 → %5).")
+                .arg(QLocale(QLocale::French).toString(r.gainDb, 'f', 1))
+                .arg(QLocale(QLocale::French).toString(kRouteGainMinDb, 'f', 0))
+                .arg(QLocale(QLocale::French).toString(kRouteGainMaxDb, 'f', 0))
+                .arg(r.from)
+                .arg(r.to);
+        for (size_t j = 0; j < i; ++j)
+            if (routing[j].from == r.from && routing[j].to == r.to)
+                return QStringLiteral("le point canal %1 → %2 est donné deux fois.").arg(r.from).arg(r.to);
+    }
+    return {};
+}
 
 Result<void> registerBuiltinCueTypes(CueTypeRegistry& registry)
 {

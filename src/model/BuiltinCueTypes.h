@@ -1,9 +1,11 @@
 #pragma once
 
+#include "model/AudioOutput.h"
 #include "model/CueType.h"
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace cueba {
 
@@ -53,6 +55,20 @@ struct StopParams final : CueParamsBase<StopParams> {
 // Forme d'un fondu (cue Audio).
 enum class AudioFadeShape { Linear, EqualPower, SCurve };
 
+// Un point de la matrice de routage d'une cue Audio : canal de la source → canal de la sortie
+// logique de la cue, avec un gain. Canaux numérotés à partir de 1, comme à l'écran.
+inline constexpr double kRouteGainMinDb = -60.0;
+inline constexpr double kRouteGainMaxDb = 6.0;
+struct AudioRoute {
+    int from = 1;        // canal de la source, 1 … kMaxAudioChannels
+    int to = 1;          // canal de la sortie, 1 … nombre de canaux de la sortie
+    double gainDb = 0.0; // kRouteGainMinDb … kRouteGainMaxDb
+    friend bool operator==(const AudioRoute&, const AudioRoute&) = default;
+};
+// Contrôle d'une matrice pour une sortie de « outputChannels » canaux : message en français,
+// sinon vide. Aucun doublon (même source, même destination).
+QString audioRoutingProblem(const std::vector<AudioRoute>& routing, int outputChannels);
+
 // Cue Audio (phase 3). Durées et positions en microsecondes ; niveau en dB.
 struct AudioParams final : CueParamsBase<AudioParams> {
     // Le fichier lu est la référence de média de la cue (Cue::media, mediaPath()) depuis le format 2.
@@ -64,7 +80,8 @@ struct AudioParams final : CueParamsBase<AudioParams> {
     Duration fadeIn{0};
     Duration fadeOut{0};             // fondu appliqué par STOP et Tout arrêter
     AudioFadeShape fadeShape = AudioFadeShape::EqualPower;
-    QString output = QStringLiteral("Principale"); // sortie logique
+    AudioOutputDefId output;                 // sortie logique du projet (nulle : aucune)
+    std::vector<AudioRoute> routing; // vide : direct (canal n → n ; une source mono sur tous)
     friend bool operator==(const AudioParams&, const AudioParams&) = default;
 };
 

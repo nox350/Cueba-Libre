@@ -8,6 +8,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -181,18 +182,45 @@ Result<void> InsertFragmentCommand::apply(ModelMutator& m)
         for (const CueId& child : node.children)
             parentOf.emplace(child, node.cue.id());
 
+    // Sorties audio : même identifiant, sinon même nom, sinon ajoutée.
+    std::map<AudioOutputDefId, AudioOutputDefId> remap;
+    m_addedOutputs.clear();
+    auto removeAdded = [&] {
+        for (auto it = m_addedOutputs.rbegin(); it != m_addedOutputs.rend(); ++it)
+            (void)m.removeAudioOutput(*it);
+        m_addedOutputs.clear();
+    };
+    for (const AudioOutputDef& def : m_fragment.audioOutputs) {
+        if (m.project().findAudioOutput(def.id))
+            continue;
+        if (const AudioOutputDef* same = m.project().findAudioOutputByName(def.name)) {
+            remap.emplace(def.id, same->id);
+            continue;
+        }
+        if (auto r = m.insertAudioOutput(def, -1); !r) {
+            removeAdded();
+            return r;
+        }
+        m_addedOutputs.push_back(def.id);
+    }
+
     std::vector<CueId> inserted;
     auto rollback = [&] {
         for (auto it = inserted.rbegin(); it != inserted.rend(); ++it)
             (void)m.removeSubtree(*it);
+        removeAdded();
     };
     int rootIndex = 0;
     for (const CueFragmentNode& node : m_fragment.nodes) { // préordre : parent avant enfants
+        Cue cue = node.cue;
+        if (!remap.empty())
+            if (const ICueType* type = m.project().types().find(cue.type()))
+                type->remapAudioOutputs(cue.params(), remap);
         Result<void> r;
         if (const auto it = parentOf.find(node.cue.id()); it != parentOf.end()) {
-            r = m.insertCue(node.cue, ContainerRef::group(it->second), -1);
+            r = m.insertCue(std::move(cue), ContainerRef::group(it->second), -1);
         } else {
-            r = m.insertCue(node.cue, m_parent, m_index < 0 ? -1 : m_index + rootIndex++);
+            r = m.insertCue(std::move(cue), m_parent, m_index < 0 ? -1 : m_index + rootIndex++);
             if (r)
                 inserted.push_back(node.cue.id());
         }
@@ -209,6 +237,10 @@ Result<void> InsertFragmentCommand::revert(ModelMutator& m)
     for (auto it = m_fragment.roots.rbegin(); it != m_fragment.roots.rend(); ++it)
         if (auto r = m.removeSubtree(*it); !r)
             return r.error();
+    for (auto it = m_addedOutputs.rbegin(); it != m_addedOutputs.rend(); ++it)
+        if (auto r = m.removeAudioOutput(*it); !r)
+            return r.error();
+    m_addedOutputs.clear();
     return {};
 }
 
@@ -293,6 +325,7 @@ ListEditResult pasteAs(const Project& p, const CueFragment& fragment, const Cont
     ListEdit out;
     NumberAllocator numbers(p);
     CueFragment fresh;
+    fresh.audioOutputs = fragment.audioOutputs; // rapprochées au collage (InsertFragmentCommand)
     for (const CueFragmentNode& node : fragment.nodes) {
         Cue cue = node.cue.withId(remap.at(node.cue.id()));
         if (!numbers.isFree(cue.number)) {
@@ -349,7 +382,7 @@ ListEditResult group(const Project& p, const std::vector<CueId>& ids)
     const std::vector<CueId> roots = displayOrderRoots(p, ids);
     if (roots.empty())
         return nothingToDo();
-    auto created = p.types().createCue(cuetype::Group);
+    auto created = p.types().createCue(cuetype::Group, p);
     if (!created)
         return created.error();
     Cue group = std::move(created).value();
@@ -597,7 +630,7 @@ ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files,
     CueFragment fragment;
     std::vector<CueId> created;
     for (size_t i = 0; i < files.size(); ++i) {
-        auto cue = p.types().createCue(types[i]->id());
+        auto cue = p.types().createCue(types[i]->id(), p);
         if (!cue)
             return cue.error();
         Cue c = std::move(cue).value();
@@ -613,7 +646,7 @@ ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files,
         fragment.roots = created;
         out.select = created;
     } else {
-        auto group = p.types().createCue(cuetype::Group);
+        auto group = p.types().createCue(cuetype::Group, p);
         if (!group)
             return group.error();
         Cue g = std::move(group).value();

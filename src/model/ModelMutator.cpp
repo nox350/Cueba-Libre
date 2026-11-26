@@ -182,6 +182,60 @@ Result<void> ModelMutator::replaceCue(const Cue& updated)
 
 void ModelMutator::setProjectName(const QString& name) { m_project.m_name = name; }
 
+namespace {
+Result<void> checkAudioOutput(const Project& p, const AudioOutputDef& o, bool replacing)
+{
+    if (o.id.isNull())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Sortie audio sans identifiant.")};
+    if (o.name.trimmed().isEmpty())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Une sortie audio doit avoir un nom.")};
+    if (o.name != o.name.trimmed())
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Le nom d'une sortie audio ne commence ni ne finit par un espace.")};
+    if (o.channels < 1 || o.channels > kMaxAudioChannels)
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("Une sortie audio a de 1 à %1 canaux (« %2 » : %3).").arg(kMaxAudioChannels).arg(o.name).arg(o.channels)};
+    if (!replacing && p.findAudioOutput(o.id))
+        return Error{ErrorCode::AlreadyExists, QStringLiteral("Identifiant de sortie audio déjà utilisé.")};
+    if (replacing && !p.findAudioOutput(o.id))
+        return Error{ErrorCode::NotFound, QStringLiteral("Sortie audio introuvable.")};
+    if (const AudioOutputDef* same = p.findAudioOutputByName(o.name); same && same->id != o.id)
+        return Error{ErrorCode::AlreadyExists, QStringLiteral("Une sortie audio s'appelle déjà « %1 ».").arg(same->name)};
+    return {};
+}
+} // namespace
+
+Result<void> ModelMutator::insertAudioOutput(const AudioOutputDef& output, int index)
+{
+    if (auto r = checkAudioOutput(m_project, output, false); !r)
+        return r;
+    auto& outputs = m_project.m_audioOutputs;
+    if (index > static_cast<int>(outputs.size()))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Position d'insertion hors limites.")};
+    outputs.insert(index < 0 ? outputs.end() : outputs.begin() + index, output);
+    return {};
+}
+
+Result<void> ModelMutator::replaceAudioOutput(const AudioOutputDef& output)
+{
+    if (auto r = checkAudioOutput(m_project, output, true); !r)
+        return r;
+    for (AudioOutputDef& o : m_project.m_audioOutputs)
+        if (o.id == output.id)
+            o = output;
+    return {};
+}
+
+Result<int> ModelMutator::removeAudioOutput(AudioOutputDefId id)
+{
+    auto& outputs = m_project.m_audioOutputs;
+    const auto it = std::find_if(outputs.begin(), outputs.end(), [&](const AudioOutputDef& o) { return o.id == id; });
+    if (it == outputs.end())
+        return Error{ErrorCode::NotFound, QStringLiteral("Sortie audio introuvable.")};
+    const int index = static_cast<int>(it - outputs.begin());
+    outputs.erase(it);
+    return index;
+}
+
 Result<void> ModelMutator::addCueList(CueListId id, const QString& name)
 {
     if (id.isNull() || m_project.findList(id))
@@ -216,10 +270,17 @@ Result<void> ProjectBuilder::addCue(Cue cue, const ContainerRef& parent)
     return ModelMutator(m_project).insertCue(std::move(cue), parent, -1);
 }
 
+Result<void> ProjectBuilder::addAudioOutput(const AudioOutputDef& output)
+{
+    return ModelMutator(m_project).insertAudioOutput(output, -1);
+}
+
 Project ProjectBuilder::createEmpty(const QString& name, std::shared_ptr<const CueTypeRegistry> types)
 {
     ProjectBuilder b(ProjectId::generate(), name, std::move(types));
     if (auto r = b.addCueList(CueListId::generate(), QStringLiteral("Liste principale")); !r)
+        qFatal("createEmpty : %s", qPrintable(r.error().message));
+    if (auto r = b.addAudioOutput({AudioOutputDefId::generate(), kDefaultAudioOutputName, 2}); !r)
         qFatal("createEmpty : %s", qPrintable(r.error().message));
     return std::move(b).build();
 }

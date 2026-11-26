@@ -79,21 +79,26 @@ private slots:
         Cue c = makeCue(*types, cuetype::Audio, "1", "Ambiance");
         const auto* p = c.paramsAs<AudioParams>();
         QVERIFY(!c.media && p->levelDb == 0.0 && p->loop.count == 1 && !p->out);
-        QCOMPARE(p->output, QStringLiteral("Principale"));
+        QVERIFY(p->output.isNull() && p->routing.empty()); // sortie choisie à la création dans un projet
         QCOMPARE(p->fadeShape, AudioFadeShape::EqualPower);
 
         ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
         const CueListId list = CueListId::generate();
         QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
-        const CueId empty = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list));
+        const AudioOutputDef out{AudioOutputDefId::generate(), QStringLiteral("Façade"), 2};
+        QVERIFY(b.addAudioOutput(out).ok());
+        const CueId empty = addCue(b, makeCue(*types, cuetype::Audio, "1"), ContainerRef::list(list)); // ni fichier ni sortie
         Cue bad = makeCue(*types, cuetype::Audio, "2");
         bad.media = MediaRef{QStringLiteral("/n/importe/ou.wav"), std::nullopt, std::nullopt}; // absent : pas une erreur de validation
         bad.paramsAs<AudioParams>()->in = Duration(2000000);
         bad.paramsAs<AudioParams>()->out = Duration(1000000);
         bad.paramsAs<AudioParams>()->balance = 1.5;
+        bad.paramsAs<AudioParams>()->output = out.id;
         const CueId badId = addCue(b, std::move(bad), ContainerRef::list(list));
         Cue ok = makeCue(*types, cuetype::Audio, "3");
         ok.media = MediaRef{QStringLiteral("/n/importe/ou.wav"), std::nullopt, std::nullopt};
+        ok.paramsAs<AudioParams>()->output = out.id;
+        ok.paramsAs<AudioParams>()->routing = {{1, 2, -60.0}, {2, 1, 6.0}};
         const CueId okId = addCue(b, std::move(ok), ContainerRef::list(list));
         const Project project = std::move(b).build();
         const auto messages = [&](CueId id) {
@@ -103,6 +108,7 @@ private slots:
             return m;
         };
         QVERIFY(messages(empty).join(QLatin1Char(' ')).contains(QStringLiteral("pas de fichier audio")));
+        QVERIFY(messages(empty).join(QLatin1Char(' ')).contains(QStringLiteral("pas de sortie audio")));
         QCOMPARE(messages(badId).size(), 2); // fin avant début, balance hors limites
         QVERIFY(messages(okId).isEmpty());
 

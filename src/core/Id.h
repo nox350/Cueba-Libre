@@ -38,10 +38,12 @@ private:
 struct CueIdTag {};
 struct CueListIdTag {};
 struct ProjectIdTag {};
+struct AudioOutputDefIdTag {};
 
 using CueId = Id<CueIdTag>;
 using CueListId = Id<CueListIdTag>;
 using ProjectId = Id<ProjectIdTag>;
+using AudioOutputDefId = Id<AudioOutputDefIdTag>; // sortie audio logique du projet (phase 3, étape 6c)
 
 } // namespace cueba
 

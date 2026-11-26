@@ -101,9 +101,25 @@ void Project::forEachCue(const std::function<void(const Cue&, int)>& fn) const
         walk(list.children, 0);
 }
 
+const AudioOutputDef* Project::findAudioOutput(AudioOutputDefId id) const
+{
+    const auto it = std::find_if(m_audioOutputs.begin(), m_audioOutputs.end(), [&](const AudioOutputDef& o) { return o.id == id; });
+    return it == m_audioOutputs.end() ? nullptr : &*it;
+}
+
+const AudioOutputDef* Project::findAudioOutputByName(const QString& name) const
+{
+    const QString key = name.trimmed();
+    const auto it = std::find_if(m_audioOutputs.begin(), m_audioOutputs.end(), [&](const AudioOutputDef& o) {
+        return o.name.compare(key, Qt::CaseInsensitive) == 0;
+    });
+    return it == m_audioOutputs.end() ? nullptr : &*it;
+}
+
 bool operator==(const Project& a, const Project& b)
 {
-    return a.m_id == b.m_id && a.m_name == b.m_name && a.m_lists == b.m_lists && a.m_cues == b.m_cues;
+    return a.m_id == b.m_id && a.m_name == b.m_name && a.m_lists == b.m_lists && a.m_cues == b.m_cues &&
+           a.m_audioOutputs == b.m_audioOutputs;
 }
 
 } // namespace cueba

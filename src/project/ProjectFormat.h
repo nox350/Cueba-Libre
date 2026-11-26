@@ -13,10 +13,13 @@
 
 namespace cueba {
 
-// Format de projet JSON v1 (voir docs/ARCHITECTURE.md §5).
+// Format de projet JSON (voir docs/ARCHITECTURE.md §5).
 // 2 (phase 3, étape 7) : le fichier d'une cue Audio est sa référence de média (chemin relatif au
 // dossier du projet quand le média s'y trouve) ; le format 1 est lu et repris.
-inline constexpr int kProjectFormatVersion = 2;
+// 3 (phase 3, étape 6c) : sorties audio logiques du projet (« audioOutputs » : identifiant, nom,
+// nombre de canaux) ; une cue Audio vise sa sortie par identifiant et porte sa matrice
+// (« routing »). Les formats 1 et 2 sont lus et repris (chaque nom de sortie devient une sortie).
+inline constexpr int kProjectFormatVersion = 3;
 inline constexpr char16_t kProjectFormatName[] = u"cueba-libre-project";
 inline constexpr char16_t kProjectFileExtension[] = u"cueba";
 
@@ -35,7 +38,7 @@ Result<Project> deserializeProject(const QByteArray& data, std::shared_ptr<const
                                    const QString& projectDir);
 
 // Fragment de cues (copier-coller, glisser-déposer) : même écriture des cues que le projet.
-inline constexpr int kFragmentFormatVersion = 2; // 2 : comme le projet (étape 7)
+inline constexpr int kFragmentFormatVersion = 3; // 2 : comme le projet (étape 7) ; 3 : sorties audio (6c)
 inline constexpr char16_t kFragmentFormatName[] = u"cueba-libre-cues";
 inline constexpr char kFragmentMimeType[] = "application/x-cueba-libre-cues+json";
 QByteArray serializeCueFragment(const CueFragment& fragment, const CueTypeRegistry& types, const QString& projectDir);

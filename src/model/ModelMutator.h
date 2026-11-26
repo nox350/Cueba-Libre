@@ -34,6 +34,13 @@ public:
     Result<void> replaceCue(const Cue& updated);
 
     void setProjectName(const QString& name);
+
+    // Sorties audio logiques. Nom non vide et unique (majuscules et minuscules confondues),
+    // 1 à kMaxAudioChannels canaux, identifiant non nul et unique. index = -1 : à la fin.
+    Result<void> insertAudioOutput(const AudioOutputDef& output, int index = -1);
+    Result<void> replaceAudioOutput(const AudioOutputDef& output); // même identifiant
+    // Retire la sortie et renvoie sa position. Les cues qui la visent ne sont pas modifiées ici.
+    Result<int> removeAudioOutput(AudioOutputDefId id);
     Result<void> addCueList(CueListId id, const QString& name);
     Result<void> renameCueList(CueListId id, const QString& name);
 
@@ -57,10 +64,11 @@ public:
     Result<void> addCueList(CueListId id, const QString& name);
     // Ajoute une cue à la fin du conteneur. Le parent doit avoir été ajouté avant.
     Result<void> addCue(Cue cue, const ContainerRef& parent);
+    Result<void> addAudioOutput(const AudioOutputDef& output);
     const Project& project() const { return m_project; }
     Project build() && { return std::move(m_project); }
 
-    // Projet vide avec une liste « Liste principale ».
+    // Projet vide avec une liste « Liste principale » et une sortie audio « Principale » (2 canaux).
     static Project createEmpty(const QString& name, std::shared_ptr<const CueTypeRegistry> types);
 
 private:

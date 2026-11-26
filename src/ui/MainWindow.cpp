@@ -318,7 +318,15 @@ void MainWindow::applyAudioPatch()
         showStatus(QStringLiteral("Aucune sortie audio choisie : Édition › Préférences… › Audio."));
         return;
     }
-    if (auto r = m_audio->applyPatch({{AudioOutputId{QStringLiteral("Principale")}, it->second, 0, 2}}); !r.ok())
+    // Transition (6c.1) : le réglage de la machine relie la sortie « Principale » du projet, par
+    // son identifiant. Le patch par projet (6c.2) le remplacera.
+    const AudioOutputDef* principal = m_dispatcher->project().findAudioOutputByName(kDefaultAudioOutputName);
+    if (!principal) {
+        showStatus(QStringLiteral("Ce projet n'a pas de sortie audio « Principale » : aucune sortie n'est reliée."));
+        (void)m_audio->applyPatch({});
+        return;
+    }
+    if (auto r = m_audio->applyPatch({{AudioOutputId{principal->id.toString()}, it->second, 0, principal->channels}}); !r.ok())
         showError(r.error().message);
 }
 
@@ -1195,6 +1203,7 @@ void MainWindow::newProject()
     m_dispatcher->markSaved();
     updateTitle();
     updateControlPanel();
+    applyAudioPatch();
 }
 
 Result<void> MainWindow::openFile(const QString& path)
@@ -1212,6 +1221,7 @@ Result<void> MainWindow::openFile(const QString& path)
     m_lastError.clear();
     m_model->clearOutcomes();
     updateControlPanel();
+    applyAudioPatch();
     m_dispatcher->markSaved();
     updateTitle();
     qCInfo(lcProject).noquote() << "Projet ouvert :" << path;
@@ -1258,13 +1268,13 @@ Result<void> MainWindow::saveToFile(const QString& path)
 
 Result<void> MainWindow::createCue(const CueTypeId& type)
 {
-    auto created = m_types->createCue(type);
+    const Project& p = m_dispatcher->project();
+    auto created = m_types->createCue(type, p); // sortie audio par défaut : la première du projet
     if (!created.ok())
         return created.error();
     Cue cue = std::move(created).value();
 
     // Numéro libre : le plus grand numéro entier du projet, plus un.
-    const Project& p = m_dispatcher->project();
     cue.number = nextFreeNumber(p, m_prefs.numberIncrement);
 
     // Après la cue courante, au même niveau ; sinon à la fin de la liste choisie (ou de la première).

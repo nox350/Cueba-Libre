@@ -315,7 +315,9 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
   "name": "Le Songe — création 2027",
   "savedAt": "2026-11-21T14:03:12Z",
 
-  // Périphériques LOGIQUES : le projet décrit ce qu'il attend, pas le matériel d'une machine.
+  // Sorties audio LOGIQUES (format 3, phase 3 étape 6c) : le projet décrit ce qu'il attend, pas le
+  // matériel d'une machine. Identifiant immuable, nom modifiable et unique (casse confondue),
+  // 1 à 32 canaux. Aucun périphérique, aucun canal physique.
   "audioOutputs": [
     { "id": "a7e0…", "name": "Façade", "channels": 2 },
     { "id": "c311…", "name": "Retours plateau", "channels": 4 }
@@ -344,7 +346,9 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
         "path": "media/foret.wav",          // relatif au dossier du fichier projet, séparateur '/'
         "size": 52428800, "modified": "2026-11-02T10:00:00.000Z" // facultatifs : aide à la reliaison
       },                                     // hors du dossier : chemin absolu et "absolute": true
-      "params": { "output": "Principale", "level": -6.0, "loops": 0, "in": 0 } // plus de "file" (format 2)
+      "params": { "output": "a7e0…", "level": -6.0, "loops": 0, "in": 0,  // sortie par identifiant (format 3)
+                  "routing": [ { "from": 1, "to": 2, "gain": -6.0 } ] }  // matrice : canal source → canal de la
+                                             // sortie (à partir de 1), −60 … +6 dB ; absente : direct
     },
     {
       "id": "22bb…", "number": "2", "name": "Coupe ambiance", "type": "stop",
@@ -357,9 +361,11 @@ Les commentaires `//` sont **explicatifs** : le fichier réel est du JSON strict
 ```
 
 ### 5.3 Règles
-- **Versionnage** : `formatVersion` entier, **2 depuis la phase 3, étape 7**. Une migration `vN → vN+1` est appliquée en mémoire à l'ouverture.
+- **Versionnage** : `formatVersion` entier, **3 depuis la phase 3, étape 6c** (2 depuis l'étape 7). Une migration `vN → vN+1` est appliquée en mémoire à l'ouverture.
   - **1 → 2** : le fichier d'une cue Audio passe de `params.file` (absolu) à la référence de média `media` de la cue (relative au dossier du projet si le média s'y trouve).
-  - L'original n'est jamais écrasé sans « Enregistrer » explicite. Au premier enregistrement migré au même endroit, une copie `<fichier>.v1.bak` est faite d'abord, et n'est jamais écrasée ensuite (`backupBeforeMigratedSave`, réalisée à l'étape 7).
+  - **2 → 3** : chaque nom de sortie d'une cue Audio (`params.output`, « Principale » par défaut) devient une sortie logique de 2 canaux dans `audioOutputs` (« Principale » toujours présente, en premier, comme dans un projet neuf), et la cue la vise par identifiant. Matrice vide (direct).
+  - L'original n'est jamais écrasé sans « Enregistrer » explicite. Au premier enregistrement migré au même endroit, une copie `<fichier>.v<N>.bak` (N : version lue) est faite d'abord, et n'est jamais écrasée ensuite (`backupBeforeMigratedSave`, réalisée à l'étape 7).
+  - Fragments du presse-papiers : même version que le projet ; ils emportent les sorties qu'utilisent leurs cues. Au collage (`InsertFragmentCommand`), une sortie de même identifiant est gardée, sinon une sortie de même nom (casse confondue) la remplace, sinon elle est ajoutée au projet, dans la même étape d'annulation.
   - Un format plus récent que celui du logiciel est refusé, sans modifier le fichier.
 - **Chemins** : relatifs au dossier du projet quand le média est sous ce dossier, sinon absolus avec un indicateur `"absolute": true`. Séparateur `/` dans le fichier, conversion par la plateforme. Média introuvable : la cue est marquée « média manquant » et l'outil de reliaison cherche par nom, taille et date.
 - **Projet / machine** : le projet ne contient **aucun** identifiant de périphérique physique. `machine.json` associe `audioOutputs[].id` à un périphérique et ses canaux, et `videoSurfaces[].id` à un ou plusieurs écrans. Sur une nouvelle machine, les sorties non associées sont signalées « non affectées ». **Aucun repli silencieux sur le périphérique par défaut.**

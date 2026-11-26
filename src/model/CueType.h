@@ -5,6 +5,7 @@
 
 #include <QJsonObject>
 
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -37,6 +38,12 @@ public:
     // Création depuis un fichier déposé ou choisi : le genre du média est reconnu par son contenu
     // (bibliothèque multimédia), jamais par son extension ; le type dit s'il le lit.
     virtual bool acceptsMedia(MediaKind /*kind*/) const { return false; }
+    // Cue neuve créée dans ce projet : réglages qui dépendent du projet (sortie audio par défaut…).
+    virtual void prepareNewCue(Cue& /*cue*/, const Project& /*project*/) const {}
+    // Sorties audio logiques du projet utilisées par ces paramètres, et leur remplacement
+    // (collage entre projets, suppression d'une sortie). Aucune par défaut.
+    virtual std::vector<AudioOutputDefId> audioOutputsUsed(const CueParams& /*params*/) const { return {}; }
+    virtual void remapAudioOutputs(CueParams& /*params*/, const std::map<AudioOutputDefId, AudioOutputDefId>& /*map*/) const {}
     // Associe le fichier à une cue neuve de ce type (appelée seulement si acceptsMedia).
     virtual Result<void> assignMediaFile(Cue& /*cue*/, const QString& path) const
     {
@@ -55,6 +62,8 @@ public:
 
     // Crée une cue neuve (UUID généré, paramètres par défaut) d'un type enregistré.
     Result<Cue> createCue(const CueTypeId& id) const;
+    // Idem, préparée pour ce projet (ICueType::prepareNewCue : sortie audio par défaut…).
+    Result<Cue> createCue(const CueTypeId& id, const Project& project) const;
 
 private:
     std::vector<std::unique_ptr<ICueType>> m_types;

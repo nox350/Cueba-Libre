@@ -1,6 +1,14 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6c.1 : sorties audio logiques, format de projet 3)
+- Le projet déclare ses **sorties audio logiques** (identifiant immuable, nom unique, 1 à 32 canaux). Un projet neuf a « Principale » (2 canaux).
+- Une cue Audio vise sa sortie **par identifiant** (renommer une sortie ne casse rien) et porte une **matrice de routage** : canal source → canal de la sortie, gain de −60 à +6 dB ; vide : direct.
+- Commandes annulables, refusées en Mode Spectacle : ajouter, renommer, régler les canaux, supprimer une sortie (une sortie utilisée ne se supprime qu'avec une sortie de remplacement, et réduire ses canaux est refusé si une matrice irait au-delà) ; choisir la sortie d'une cue ; modifier sa matrice.
+- **Format de projet 3** : `audioOutputs`, `params.output` (identifiant), `params.routing`. Les projets au format 2 (et 1) s'ouvrent : chaque nom de sortie devient une sortie de 2 canaux ; copie `.v2.bak` avant le premier enregistrement, jamais écrasée. Jeu de test : un vrai projet au format 2 (`tests/data/projet-format2`).
+- Copier-coller : les fragments (format 3) emportent leurs sorties ; au collage dans un autre projet, sortie de même identifiant, puis de même nom, sinon ajoutée (une seule annulation).
+- Le patch de la machine relie, **provisoirement**, la sortie « Principale » du projet au périphérique choisi dans les Préférences (comme avant) ; le patch par projet arrive avec la 6c.2.
+
 ### Corrigé (P3-6)
 - Regrouper pour l'export : le résumé et le rapport désignent le projet par le nom de son fichier, comme la barre de titre, et non plus par son nom interne « Sans titre ».
 - Regrouper pour l'export : l'annulation provoquée par la fermeture de l'application est inscrite au journal.

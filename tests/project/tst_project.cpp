@@ -1,4 +1,5 @@
 #include "project/ProjectFormat.h"
+#include "model/Validation.h"
 #include "support/ModelHelpers.h"
 
 #include <QJsonArray>
@@ -114,7 +115,13 @@ class TstProject : public QObject {
         ap->fadeIn = Duration(100000);
         ap->fadeOut = Duration(2000000);
         ap->fadeShape = AudioFadeShape::SCurve;
-        ap->output = QStringLiteral("Retours");
+        // Sorties audio logiques (format 3) : la cue vise « Retours » par identifiant, avec une matrice.
+        const AudioOutputDef facade{AudioOutputDefId::generate(), QStringLiteral("Façade"), 2};
+        const AudioOutputDef retours{AudioOutputDefId::generate(), QStringLiteral("Retours"), 4};
+        if (!b.addAudioOutput(facade).ok() || !b.addAudioOutput(retours).ok())
+            qFatal("sorties");
+        ap->output = retours.id;
+        ap->routing = {{1, 3, -6.5}, {2, 4, 0.0}, {1, 1, -60.0}};
         addCue(b, std::move(audio), ContainerRef::list(second));
         return std::move(b).build();
     }
@@ -211,7 +218,13 @@ private slots:
         QCOMPARE(ap->out, std::optional<Duration>(Duration(1750000)));
         QCOMPARE(ap->levelDb, -6.5);
         QCOMPARE(ap->loop.count, 3);
-        QCOMPARE(ap->output, QStringLiteral("Retours"));
+        // Format 1 : le nom de sortie « Retours » devient une sortie logique de 2 canaux, après
+        // « Principale », toujours présente comme dans un projet neuf.
+        QCOMPARE(first.audioOutputs().size(), size_t(2));
+        QCOMPARE(first.audioOutputs()[0].name, QStringLiteral("Principale"));
+        QVERIFY(first.findAudioOutput(ap->output));
+        QCOMPARE(first.findAudioOutput(ap->output)->name, QStringLiteral("Retours"));
+        QCOMPARE(first.findAudioOutput(ap->output)->channels, 2);
         // Média relatif du format 1 (cue Mémo) : résolu par rapport au nouveau dossier.
         QCOMPARE(mediaPath(*memo), QDir(dir.path()).filePath(QStringLiteral("medias/Forêt d'été 01.wav")));
 
@@ -219,7 +232,7 @@ private slots:
         QVERIFY(raw.open(QIODevice::ReadOnly));
         const QJsonObject v2 = QJsonDocument::fromJson(raw.readAll()).object();
         raw.close();
-        QCOMPARE(v2.value(u"formatVersion").toInt(), 2);
+        QCOMPARE(v2.value(u"formatVersion").toInt(), kProjectFormatVersion);
         for (const QJsonValue& c : v2.value(u"cues").toArray())
             if (c.toObject().value(u"type").toString() == cuetype::Audio) {
                 QVERIFY(!c.toObject().value(u"params").toObject().contains(u"file"));
@@ -315,6 +328,127 @@ private slots:
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), bytes);
         QCOMPARE(QFileInfo(path).lastModified(), before);
+    }
+
+    void format2ProjectMigratesAudioOutputs()
+    {
+        // Étape 6c : un vrai projet au format 2 (tests/data/projet-format2, voir son README),
+        // produit par la version d'avant la 6c. Chaque nom de sortie devient une sortie logique
+        // de 2 canaux (« Principale » d'abord) ; les cues la visent par identifiant ; la copie
+        // « .v2.bak » est faite avant le premier enregistrement et jamais écrasée.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Le Songe.cueba"));
+        QVERIFY(QFile::copy(QStringLiteral(CUEBA_TEST_DATA_DIR "/projet-format2/Le Songe.cueba"), path));
+        QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        const QByteArray original = raw.readAll();
+        raw.close();
+
+        int version = 0;
+        auto loaded = loadProjectFile(path, types, &version);
+        QVERIFY2(loaded.ok(), loaded.ok() ? "" : qPrintable(loaded.error().message));
+        QCOMPARE(version, 2);
+        const Project& p = loaded.value();
+        QCOMPARE(p.audioOutputs().size(), size_t(2));
+        QCOMPARE(p.audioOutputs()[0].name, QStringLiteral("Principale"));
+        QCOMPARE(p.audioOutputs()[1].name, QStringLiteral("Retours"));
+        for (const AudioOutputDef& o : p.audioOutputs())
+            QCOMPARE(o.channels, 2);
+        const auto outputOf = [&](const char* number) {
+            const Cue* c = p.findByNumber(CueNumber::parse(QString::fromLatin1(number)).value());
+            return c ? c->paramsAs<AudioParams>()->output : AudioOutputDefId{};
+        };
+        QCOMPARE(outputOf("20"), p.audioOutputs()[0].id);
+        QCOMPARE(outputOf("12"), p.audioOutputs()[1].id);
+        for (const ValidationIssue& i : validateProject(p))
+            QVERIFY2(!i.message.contains(QStringLiteral("sortie")), qPrintable(i.message));
+
+        // Copie de l'original, puis enregistrement au format 3.
+        auto backup = backupBeforeMigratedSave(path, version);
+        QVERIFY(backup.ok());
+        QCOMPARE(backup.value(), path + QStringLiteral(".v2.bak"));
+        QVERIFY(saveProjectFile(p, path).ok());
+        QFile b(backup.value());
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), original);
+        b.close();
+
+        int again = 0;
+        auto reopened = loadProjectFile(path, types, &again);
+        QVERIFY(reopened.ok());
+        QCOMPARE(again, kProjectFormatVersion);
+        QVERIFY(reopened.value() == p); // mêmes identifiants de sorties, mêmes cues
+        QVERIFY(backupBeforeMigratedSave(path, again).value().isEmpty()); // déjà au format courant
+        // Une seconde migration d'un fichier de même nom ne touche pas à la copie existante.
+        QVERIFY(backupBeforeMigratedSave(path, 2).ok());
+        QVERIFY(b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), original);
+    }
+
+    void format3AudioOutputsChecked()
+    {
+        // Sorties : forme, unicité des noms (casse confondue), nombre de canaux ; une cue Audio
+        // vise un identifiant ; la matrice est lue et contrôlée.
+        const QString out = AudioOutputDefId::generate().toString();
+        const auto project = [&](const QJsonArray& outputs, const std::function<void(QJsonObject&)>& cueEdit = {}) {
+            QJsonObject root = minimalProject();
+            root.insert(QStringLiteral("formatVersion"), 3);
+            root.insert(QStringLiteral("audioOutputs"), outputs);
+            return withFirstCue(root, [&](QJsonObject& c) {
+                if (cueEdit)
+                    cueEdit(c);
+            });
+        };
+        const auto def = [](const QString& id, const char* name, int channels) {
+            return QJsonObject{{"id", id}, {"name", name}, {"channels", channels}};
+        };
+        const auto audioCue = [&](const QJsonValue& output, const QJsonArray& routing = {}) {
+            return [=](QJsonObject& c) {
+                c.insert(QStringLiteral("type"), QStringLiteral("audio"));
+                QJsonObject params{{"output", output}};
+                if (!routing.isEmpty())
+                    params.insert(QStringLiteral("routing"), routing);
+                c.insert(QStringLiteral("params"), params);
+            };
+        };
+
+        auto ok = deserializeProject(project({def(out, "Façade", 8)}, audioCue(out, {QJsonObject{{"from", 1}, {"to", 8}, {"gain", -6}}})), types, {});
+        QVERIFY2(ok.ok(), ok.ok() ? "" : qPrintable(ok.error().message));
+        QCOMPARE(ok.value().audioOutputs().size(), size_t(1));
+        const Cue* c = nullptr;
+        ok.value().forEachCue([&](const Cue& cue, int) { c = &cue; });
+        QCOMPARE(c->paramsAs<AudioParams>()->routing, (std::vector<AudioRoute>{{1, 8, -6.0}}));
+
+        const QString other = AudioOutputDefId::generate().toString();
+        const QList<QByteArray> refused{
+            project({def(out, "Façade", 2), def(other, "façade", 2)}),          // même nom, casse confondue
+            project({def(out, "Façade", 2), def(out, "Retours", 2)}),           // même identifiant
+            project({def(out, "Façade", 0)}),                                   // 0 canal
+            project({def(out, "Façade", kMaxAudioChannels + 1)}),               // trop de canaux
+            project({def(out, "", 2)}),                                         // sans nom
+            project({QJsonObject{{"id", "pas-un-uuid"}, {"name", "X"}, {"channels", 2}}}),
+            project({def(out, "Façade", 2)}, audioCue(QStringLiteral("Façade"))), // nom au lieu d'identifiant
+            project({def(out, "Façade", 2)}, audioCue(out, {QJsonObject{{"from", 0}, {"to", 1}}})),
+            project({def(out, "Façade", 2)}, audioCue(out, {QJsonObject{{"from", 1}, {"to", 1}, {"gain", "fort"}}})),
+        };
+        for (const QByteArray& json : refused) {
+            auto r = deserializeProject(json, types, {});
+            QVERIFY2(!r.ok(), json.constData());
+            QCOMPARE(r.error().code, ErrorCode::ParseError);
+        }
+        // Une sortie absente du projet, ou une matrice qui sort des canaux, se lit (rien n'est
+        // perdu) et est signalée par la validation.
+        auto dangling = deserializeProject(project({def(out, "Façade", 2)}, audioCue(other, {})), types, {});
+        QVERIFY(dangling.ok());
+        auto wide = deserializeProject(project({def(out, "Façade", 2)}, audioCue(out, {QJsonObject{{"from", 1}, {"to", 3}, {"gain", 0}}})), types, {});
+        QVERIFY(wide.ok());
+        for (const Project* proj : {&dangling.value(), &wide.value()}) {
+            QStringList messages;
+            for (const auto& i : validateProject(*proj))
+                messages << i.message;
+            QVERIFY2(messages.join(' ').contains(QStringLiteral("sortie")), qPrintable(messages.join(' ')));
+        }
     }
 
     void futureVersionRefused()

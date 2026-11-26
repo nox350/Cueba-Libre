@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Id.h"
+#include "model/AudioOutput.h"
 #include "model/Cue.h"
 #include "model/CueType.h"
 
@@ -72,6 +73,11 @@ public:
     // Vrai si le conteneur accepte des enfants (liste, groupe, ou type inconnu).
     bool canContainChildren(const ContainerRef& container) const;
 
+    // Sorties audio logiques, dans l'ordre d'affichage. La première est celle des cues neuves.
+    const std::vector<AudioOutputDef>& audioOutputs() const { return m_audioOutputs; }
+    const AudioOutputDef* findAudioOutput(AudioOutputDefId id) const;
+    const AudioOutputDef* findAudioOutputByName(const QString& name) const; // majuscules et minuscules confondues
+
     // Parcours en profondeur (préordre) de toutes les listes, dans l'ordre d'affichage.
     void forEachCue(const std::function<void(const Cue&, int depth)>& fn) const;
 
@@ -86,6 +92,7 @@ private:
     QString m_name;
     std::shared_ptr<const CueTypeRegistry> m_types;
     std::vector<CueList> m_lists;
+    std::vector<AudioOutputDef> m_audioOutputs;
     std::unordered_map<CueId, Cue> m_cues;
     std::unordered_map<CueId, ContainerRef> m_parent;
     std::unordered_map<QString, CueId> m_numberIndex; // clé d'unicité → cue

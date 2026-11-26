@@ -1,4 +1,5 @@
 add_library(cueba_model STATIC
+    AudioOutput.h
     BuiltinCueTypes.h BuiltinCueTypes.cpp
     Cue.h Cue.cpp
     CueNumber.h CueNumber.cpp

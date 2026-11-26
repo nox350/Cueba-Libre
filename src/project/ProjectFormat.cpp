@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -101,7 +102,63 @@ QJsonObject cueToJson(const CueTypeRegistry& types, const Cue& cue, const std::v
     return o;
 }
 
+QJsonArray audioOutputsToJson(const std::vector<AudioOutputDef>& outputs)
+{
+    QJsonArray a;
+    for (const AudioOutputDef& o : outputs)
+        a.append(QJsonObject{{kId, o.id.toString()}, {QStringLiteral("name"), o.name}, {QStringLiteral("channels"), o.channels}});
+    return a;
+}
+
 // ---------- Lecture ----------
+
+// Sorties audio logiques (format 3). Contrôles de forme ici ; unicité et limites : ModelMutator.
+Result<std::vector<AudioOutputDef>> audioOutputsFromJson(const QJsonValue& v)
+{
+    std::vector<AudioOutputDef> outputs;
+    if (v.isUndefined())
+        return outputs;
+    if (!v.isArray())
+        return parseError(QStringLiteral("« audioOutputs » doit être une liste."));
+    for (const QJsonValue& item : v.toArray()) {
+        const QJsonObject o = item.toObject();
+        const AudioOutputDefId id = AudioOutputDefId::fromString(o.value(kId).toString());
+        const auto channels = jsonInteger(o.value(u"channels"));
+        if (!item.isObject() || id.isNull() || !o.value(u"name").isString() || !channels)
+            return parseError(QStringLiteral("Sortie audio invalide (« id », « name » et « channels » sont obligatoires)."));
+        outputs.push_back({id, o.value(u"name").toString(), static_cast<int>(std::clamp<qint64>(*channels, -1, 1000))});
+    }
+    return outputs;
+}
+
+// Formats 1 et 2 : une cue Audio nommait sa sortie (« output » : « Principale »). Chaque nom
+// devient une sortie logique de 2 canaux (le patch de ces versions en donnait 2), et les cues
+// visent désormais son identifiant. withDefault : la sortie « Principale » existe toujours,
+// en premier, comme dans un projet neuf.
+std::vector<AudioOutputDef> migrateOutputNames(QJsonArray& cues, bool withDefault)
+{
+    std::vector<AudioOutputDef> outputs;
+    const auto idFor = [&](const QString& rawName) {
+        const QString name = rawName.trimmed().isEmpty() ? kDefaultAudioOutputName : rawName.trimmed();
+        for (const AudioOutputDef& o : outputs)
+            if (o.name.compare(name, Qt::CaseInsensitive) == 0)
+                return o.id;
+        outputs.push_back({AudioOutputDefId::generate(), name, 2});
+        return outputs.back().id;
+    };
+    if (withDefault)
+        idFor(kDefaultAudioOutputName);
+    for (QJsonValueRef ref : cues) {
+        QJsonObject cue = ref.toObject();
+        if (cue.value(kType).toString() != cuetype::Audio)
+            continue;
+        QJsonObject params = cue.value(kParams).toObject();
+        params.insert(QStringLiteral("output"), idFor(params.value(u"output").toString(kDefaultAudioOutputName)).toString());
+        cue.insert(kParams, params);
+        ref = cue;
+    }
+    return outputs;
+}
 
 Result<std::vector<CueId>> idsFromJson(const QJsonValue& v, const QString& what)
 {
@@ -260,6 +317,7 @@ QByteArray serializeProject(const Project& project, const QString& projectDir, c
                 QJsonObject{{QStringLiteral("name"), QStringLiteral("Cueba - Libre")}});
     root.insert(QStringLiteral("projectId"), project.id().toString());
     root.insert(QStringLiteral("name"), project.name());
+    root.insert(QStringLiteral("audioOutputs"), audioOutputsToJson(project.audioOutputs()));
 
     QJsonArray lists;
     for (const CueList& list : project.cueLists())
@@ -310,8 +368,22 @@ Result<Project> deserializeProject(const QByteArray& data, std::shared_ptr<const
     if (!root.value(u"cues").isArray() || !root.value(u"cueLists").isArray())
         return parseError(QStringLiteral("Structure de projet invalide (« cues » ou « cueLists » manquant)."));
 
+    QJsonArray cueArray = root.value(u"cues").toArray();
+    std::vector<AudioOutputDef> outputs;
+    if (*version < 3) {
+        outputs = migrateOutputNames(cueArray, true);
+    } else {
+        auto read = audioOutputsFromJson(root.value(u"audioOutputs"));
+        if (!read)
+            return read.error();
+        outputs = std::move(read).value();
+    }
+    for (const AudioOutputDef& o : outputs)
+        if (auto r = builder.addAudioOutput(o); !r)
+            return parseError(QStringLiteral("Sortie audio « %1 » : %2").arg(o.name, r.error().message));
+
     std::unordered_map<CueId, QJsonObject> cueJson;
-    for (const QJsonValue& v : root.value(u"cues").toArray()) {
+    for (const QJsonValue& v : cueArray) {
         const QJsonObject o = v.toObject();
         const CueId id = CueId::fromString(o.value(kId).toString());
         if (id.isNull())
@@ -374,6 +446,7 @@ QByteArray serializeCueFragment(const CueFragment& fragment, const CueTypeRegist
     const QJsonObject root{{QStringLiteral("format"), QString::fromUtf16(kFragmentFormatName)},
                            {QStringLiteral("formatVersion"), kFragmentFormatVersion},
                            {QStringLiteral("roots"), idsToJson(fragment.roots)},
+                           {QStringLiteral("audioOutputs"), audioOutputsToJson(fragment.audioOutputs)},
                            {QStringLiteral("cues"), cues}};
     return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
@@ -400,8 +473,19 @@ Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueType
     if (!root.value(u"cues").isArray())
         return invalid;
 
+    CueFragment fragment;
+    QJsonArray cueArray = root.value(u"cues").toArray();
+    if (*version < 3) {
+        fragment.audioOutputs = migrateOutputNames(cueArray, false);
+    } else {
+        auto outputs = audioOutputsFromJson(root.value(u"audioOutputs"));
+        if (!outputs)
+            return invalid;
+        fragment.audioOutputs = std::move(outputs).value();
+    }
+
     std::unordered_map<CueId, QJsonObject> cueJson;
-    for (const QJsonValue& v : root.value(u"cues").toArray()) {
+    for (const QJsonValue& v : cueArray) {
         const QJsonObject o = v.toObject();
         const CueId id = CueId::fromString(o.value(kId).toString());
         if (id.isNull() || !cueJson.emplace(id, o).second)
@@ -411,7 +495,6 @@ Result<CueFragment> deserializeCueFragment(const QByteArray& data, const CueType
     if (!roots || roots.value().empty())
         return invalid;
 
-    CueFragment fragment;
     fragment.roots = roots.value();
     std::unordered_set<CueId> placed;
     for (const CueId& r : fragment.roots) {
