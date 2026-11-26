@@ -175,7 +175,7 @@ Décisions :
 - [ ] N5. Mixeur numériquement exact : gains, balance, routage, courbes de fondu, jonction de boucle ; pause / reprise sans clic ; démarrage à la trame demandée.
 - [ ] N6. Cycle complet de la cue Audio : préchargement, GO, fin, Auto-Follow, STOP avec fondu, Tout arrêter, PANIC, PAUSE / RESUME / PAUSE ALL / RESUME ALL / RESTART.
 - [ ] N7. Énumération réelle, sans liste codée en dur ; déconnexion signalée sans plantage, les autres continuent ; réouverture au retour.
-- [ ] N8. Deux cues sur deux cartes en même temps, et routage de canaux individuels en 8 canaux (votre matériel).
+- [ ] N8. Deux cues sur deux cartes en même temps, et routage de canaux individuels en 8 canaux (votre matériel). *2026-11-26 : deux cartes réelles (Razer USB, sortie numérique AMD) mesurées par leur monitor, écoute sur le Razer seulement ; 8 canaux mesurés sur un périphérique virtuel (TESTING, P3-7). Reste à cocher à la fin de P3-7.*
 - [ ] N9. Dépôt de fichiers audio avec les 4 choix (ferme GD3), une étape d'annulation, refus en Spectacle.
 - [ ] N10. Routage, patch et matériel verrouillés dans la logique en Spectacle ; niveaux en direct actifs.
 - [ ] N11. Dérive entre cartes mesurée et documentée ; aucune promesse « à l'échantillon près ».
