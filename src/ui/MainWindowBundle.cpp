@@ -251,6 +251,7 @@ void MainWindow::stopBundle()
     m_pendingBundle.reset();
     if (!m_bundleJob)
         return;
+    qCInfo(lcProject) << "Regroupement annulé (fermeture de la fenêtre)";
     m_bundleJob->control.cancel = true;
     if (m_bundleJob->thread.joinable())
         m_bundleJob->thread.join(); // le dossier de travail est supprimé par runBundle
