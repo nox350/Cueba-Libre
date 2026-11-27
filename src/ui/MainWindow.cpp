@@ -1006,6 +1006,7 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
     updated.shortcuts = next.shortcuts;
     updated.confirmDelete = next.confirmDelete;
     updated.numberIncrement = next.numberIncrement;
+    updated.lockSeekBarInShowMode = next.lockSeekBarInShowMode; // 6b (oublié d'abord : trouvé en P3-9)
     // Le patch audio ne passe pas par les Préférences : Fenêtre › Périphériques (MainWindow::setAudioPatchPoint).
     if (password) {
         if (password->newPassword.isEmpty())
@@ -1022,6 +1023,7 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
     applyShortcuts(shortcuts);
     m_shortcutProblem.clear();
     updatePasswordIndicator();
+    updateActions(); // verrou de la barre de saut, entre autres
     return {};
 }
 

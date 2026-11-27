@@ -4,6 +4,7 @@
 ### Corrigé (P3-9)
 - « Relancer à… » : la case « secondes avant » suivait le format français et ignorait le point (« 2.0 » devenait 20 s) ; elle accepte désormais, comme les autres temps, secondes ou m:ss avec point ou virgule, et refuse un texte illisible au lieu de le deviner.
 - L'annulation d'un glissement sur la barre de saut (Échap) est notée au journal.
+- « Verrouiller la barre de saut en Mode Spectacle » cochée dans les Préférences n'était ni appliquée ni enregistrée (la fenêtre ne reprenait pas ce réglage) : corrigé, avec un test par le vrai chemin de la boîte Préférences.
 
 ### Ajouté (étape 6b.3 : interface du déplacement)
 - **Barre de saut** dans le panneau des commandes : clic ou glissement sur la barre de la cible, le saut n'a lieu qu'**au relâchement** (un seul saut) ; une infobulle montre le temps visé ; **Échap pendant le glissement annule** le saut et ne déclenche pas « Tout arrêter » (testé avec la touche passée par la fenêtre). La barre montre désormais la **passe en cours** (celle où l'on se déplace) ; les temps affichés à côté restent ceux de toute la cue (« passage 2/3 »).

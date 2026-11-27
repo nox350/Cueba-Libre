@@ -1261,6 +1261,37 @@ private slots:
         QVERIFY(!bar->isLocked());
     }
 
+    void seekBarLockSetInThePreferencesDialogIsApplied()
+    {
+        // P3-9 : la case cochée dans la boîte Préférences n'était pas reprise par la fenêtre (le
+        // test ci-dessus écrivait la préférence dans le fichier avant l'ouverture). Chemin réel :
+        // validation de la boîte, enregistrement, puis Mode Spectacle.
+        SeekRig r(false);
+        r.go(r.a);
+        r.w->enterShowMode();
+        r.w->refreshPlayback();
+        QVERIFY(!r.bar()->isLocked());
+        QVERIFY(r.w->leaveShowMode().ok());
+        Preferences next = r.w->preferences();
+        next.lockSeekBarInShowMode = true;
+        QVERIFY(r.w->applyPreferences(next, std::nullopt).ok());
+        QVERIFY(PreferencesStore(r.dir.filePath(QStringLiteral("prefs.json"))).load().lockSeekBarInShowMode); // enregistrée
+        QVERIFY(!r.bar()->isLocked()); // en Édition : pas de verrou
+        r.w->enterShowMode();
+        r.w->refreshPlayback();
+        QVERIFY(r.bar()->isLocked());
+        r.bar()->resize(300, 14);
+        QTest::mouseClick(r.bar(), Qt::LeftButton, {}, QPoint(150, 7));
+        r.w->engine().sync();
+        QVERIFY(r.played(r.a).seeks.empty());
+        // Et décochée : plus de verrou.
+        QVERIFY(r.w->leaveShowMode().ok());
+        next.lockSeekBarInShowMode = false;
+        QVERIFY(r.w->applyPreferences(next, std::nullopt).ok());
+        r.w->enterShowMode();
+        QVERIFY(!r.bar()->isLocked());
+    }
+
     void startAtAndRestartAtFailureNeverChangeTheProject()
     {
         SeekRig r;
