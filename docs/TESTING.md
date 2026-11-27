@@ -374,7 +374,9 @@ Résultat (2026-11-23, Linux Mint 22, Nemo et Firefox, sortie audio réelle, ex�
 2. **P2 et dérive (N11)** (35 min) : **veille désactivée** (Paramètres système › Gestion de l'alimentation : mise en veille « Jamais », noter la valeur d'avant) ; `~/Documents/P3-10-mesures/P3-10.cueba` (les deux cues en boucle infinie : musique sur le Razer, tonalité sur la sortie numérique AMD) ; Mode Spectacle ; GO ; écouter 30 s ; puis **ne plus toucher à l'ordinateur pendant 30 minutes** ; écouter encore 30 s ; Tout arrêter. Critère P2 : **0 appel en retard, 0 sous-alimentation, ERR à 0** pour les deux flux de Cueba, à 256 trames / 48 kHz. N11 : fréquence réelle de chaque carte (ppm par rapport à l'horloge du système) et leur écart, en secondes par heure ; aucune promesse « à l'échantillon près ».
 3. **P3-4, veille de Cinnamon** (30 min, **sans son**) : procédure P3-4 ci-dessous (témoin sans l'application, puis Mode Spectacle sans toucher à l'ordinateur), puis remettre le réglage d'alimentation d'origine.
 
-Résultat : à exécuter.
+Résultats (2026-11-27, Linux Mint 22, PipeWire 1.0.5) :
+- **Étape 1 réussie (mesure valable)** : fond du monitor du Razer à −∞ avant le GO (aucun autre lecteur) ; quatre sauts (trois par la barre, un par « Aller à », origine notée au journal) : plus long silence sous −60 dBFS au passage **1 à 3 trames (≤ 0,06 ms)** ; le passage est un creux de 16 à 23 dB sur 1 ms, jamais un trou. Remplace la mesure non probante de P3-9, étape 1.
+- Étapes 2 et 3 : à faire.
 
 ### P3-9 — Se déplacer dans une cue en cours (phase 3, étape 6b)
 À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape : **volume du système vers 20 %**, **casque posé sur le bureau**, Maj+Échap (Tout arrêter, partout) ou F12 (PANIC). L'utilisateur n'écoute que le Razer ; Claude enregistre les monitors du Razer et de la sortie numérique AMD (comme en P3-7) et mesure. Projet : `~/Documents/P3-7-deux-sorties` (cue 1 « Musique », 38 s en boucle infinie, sur « Principale » = Razer ; elle enchaîne la cue 2, tonalité de 1 kHz de 5 min, sur « Retours » = sortie numérique AMD). Autres sons de la machine coupés.
