@@ -154,9 +154,9 @@ public:
     // donnée sans boîte de dialogue).
     void setShowModeConfirm(std::function<bool(const QString&)> confirm) { m_showModeConfirm = std::move(confirm); }
     // Étape 6b, réponses données sans boîte de dialogue (tests). « Lancer à… » : texte saisi
-    // (vide : annulé) ; « Relancer à… » : secondes à reprendre avant (vide : annulé).
+    // (vide : annulé) ; « Relancer à… » : texte des secondes à reprendre avant (vide : annulé).
     void setStartAtPrompt(std::function<std::optional<QString>(const QString& question)> prompt) { m_startAtPrompt = std::move(prompt); }
-    void setRestartPrompt(std::function<std::optional<double>(const QString& question)> prompt) { m_restartPrompt = std::move(prompt); }
+    void setRestartPrompt(std::function<std::optional<QString>(const QString& question)> prompt) { m_restartPrompt = std::move(prompt); }
     // Étape 6b : déplacement dans la cible (cueId : la cible au début du geste ; refusé si elle a
     // changé). Action d'exploitation : permise en Mode Spectacle.
     void seekTarget(CueId gestureTarget, Duration position);
@@ -344,7 +344,7 @@ private:
     QPushButton* m_patchIndicator = nullptr;
     std::function<bool(const QString&)> m_showModeConfirm;
     std::function<std::optional<QString>(const QString&)> m_startAtPrompt;
-    std::function<std::optional<double>(const QString&)> m_restartPrompt;
+    std::function<std::optional<QString>(const QString&)> m_restartPrompt;
     QTimer* m_deviceWatch = nullptr;
     QPointer<DevicesWindow> m_devicesWindow;
     std::vector<AudioDeviceInfo> m_knownDevices; // liste lors du dernier calcul du patch

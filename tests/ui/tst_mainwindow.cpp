@@ -1304,7 +1304,14 @@ private slots:
         const size_t plays = r.audio->played.size();
         QTest::qWait(100);
         QCOMPARE(r.audio->played.size(), plays);
-        r.w->setRestartPrompt([](const QString&) -> std::optional<double> { return 0.2; });
+        // Saisie illisible : refusée, rien n'est relancé (jamais deviné).
+        r.w->setRestartPrompt([](const QString&) -> std::optional<QString> { return QStringLiteral("deux"); });
+        restart->trigger();
+        r.w->engine().sync();
+        QVERIFY2(r.status().startsWith(QStringLiteral("Relancer à : Durée « deux » invalide")), qPrintable(r.status()));
+        QCOMPARE(r.audio->played.size(), plays);
+        // P3-9 : « 0.2 » (point) vaut 0,2 s, comme « 0,2 » (et non 2 ou 20).
+        r.w->setRestartPrompt([](const QString&) -> std::optional<QString> { return QStringLiteral("0.2"); });
         r.w->enterShowMode(); // permis en Spectacle aussi
         restart->trigger();
         r.w->engine().sync();

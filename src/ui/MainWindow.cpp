@@ -1965,17 +1965,26 @@ void MainWindow::actRestartAtFailure()
         QStringLiteral("Relancer « %1 » à %2 (position remise à la sortie au moment de l'échec ; ce qui a été réellement "
                        "entendu est un peu avant). Reprendre combien de secondes avant ?")
             .arg(cueLabel(*c), formatClock(at.position));
-    std::optional<double> before;
+    // Saisie comme les autres temps (P3-9 : « 2.0 » tapé dans une case qui n'acceptait que la
+    // virgule donnait 20) : secondes ou m:ss, point ou virgule ; illisible : refus, jamais deviné.
+    std::optional<QString> text;
     if (m_restartPrompt) {
-        before = m_restartPrompt(question);
+        text = m_restartPrompt(question);
     } else {
         bool ok = false;
-        const double s = QInputDialog::getDouble(this, QStringLiteral("Relancer à…"), question, 0.0, 0.0, 600.0, 1, &ok);
+        const QString t = QInputDialog::getText(this, QStringLiteral("Relancer à…"), question, QLineEdit::Normal,
+                                                QStringLiteral("0"), &ok);
         if (ok)
-            before = s;
+            text = t;
     }
-    if (!before)
+    if (!text)
         return;
+    const auto parsed = parseDuration(*text);
+    if (!parsed.ok()) {
+        showError(QStringLiteral("Relancer à : %1").arg(parsed.error().message));
+        return;
+    }
+    const std::optional<double> before = double(parsed.value().count()) / 1e6;
     const auto now = m_engine->status().failures.find(cue);
     if (launchCandidate() != cue || now == m_engine->status().failures.end() || !(now->second == at)) {
         showError(QStringLiteral("La cible a changé pendant la saisie : « %1 » n'a pas été relancée.").arg(cueLabel(*c)));
