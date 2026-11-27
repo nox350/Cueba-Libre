@@ -372,7 +372,10 @@ Résultat (2026-11-23, Linux Mint 22, Nemo et Firefox, sortie audio réelle, ex�
 6. **Mode Spectacle** : passer en Spectacle ; refaire un clic sur la barre et un « Aller à » : ils fonctionnent. Facultatif : cocher la préférence « Verrouiller la barre de saut en Mode Spectacle » (en Édition), repasser en Spectacle : la barre ne répond qu'après un clic sur « Barre verrouillée », pour un seul saut.
 7. **Saut dans « Retours » (mesuré, sans écoute)** : choisir la cue 2 comme cible (liste « cible » du panneau), « Aller à » `02:00.0`. Claude mesure sur le monitor de l'AMD : silence au passage ≤ 30 ms, tonalité continue ; rien de la tonalité sur le Razer (la sortie et la matrice de la cue sont gardées).
 
-Résultat : à exécuter.
+Résultats (2026-11-27, Linux Mint 22, PipeWire 1.0.5) :
+- **Étape 1 réussie.** Entendu (Razer) : aucun clic, aucun trou aux sauts. Mesuré (monitor du Razer) : silence le plus long au passage de 1 à 11 trames (≤ 0,2 ms) pour les quatre sauts (barre ×3, « Aller à » 00:30.0). Saisies `30:00.0` (au-delà de la Fin) et `00:90:00` (illisible) refusées avec un message clair. Échap pendant le glissement : le premier essai a laissé un doute (« Tout arrêter » quelques secondes après, peut-être un second Échap ; l'annulation n'était pas notée au journal) ; trace ajoutée (`d4a6254`) ; essai refait avec la nouvelle version : « Glissement sur la barre de saut annulé : aucun saut », rien d'arrêté, aucun saut au relâchement.
+- Étapes 2 à 7 : à faire.
+
 
 ### P3-7 — Sorties logiques, patch et routage sur le matériel (phase 3, étape 6c)
 À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Maj+Échap ou F12 pour tout arrêter. Projet d'essai : `~/Documents/MonSpectacle-6c`. Matériel : Razer USB (à débrancher et rebrancher) ; la sortie numérique de la carte mère et la HDMI NVIDIA, mesurées par leur monitor (l'utilisateur n'a rien pour écouter la carte mère).
