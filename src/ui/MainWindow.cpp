@@ -267,6 +267,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
             [this](const QString& id) { setTransportTarget(CueId::fromString(id)); });
     connect(m_controlPanel, &ControlPanel::seekRequested, this,
             [this](const QString& id, Duration position) { seekTarget(CueId::fromString(id), position); });
+    connect(m_controlPanel, &ControlPanel::lockedSeekClick, this, [] {
+        qCInfo(lcUi).noquote() << "Clic sur la barre de saut verrouillée (Mode Spectacle) : aucun saut";
+    });
     connect(m_controlPanel, &ControlPanel::seekCancelled, this,
             [] { qCInfo(lcUi).noquote() << "Glissement sur la barre de saut annulé : aucun saut"; });
     connect(m_controlPanel, &ControlPanel::goToRequested, this,
@@ -1886,7 +1889,7 @@ CueId MainWindow::launchCandidate() const
     return active.count(selected) ? CueId() : selected;
 }
 
-void MainWindow::seekTarget(CueId gestureTarget, Duration position)
+void MainWindow::seekTarget(CueId gestureTarget, Duration position, const QString& origin)
 {
     const Project& p = m_dispatcher->project();
     const Cue* target = p.findCue(m_target);
@@ -1897,7 +1900,7 @@ void MainWindow::seekTarget(CueId gestureTarget, Duration position)
                            target ? QStringLiteral("« %1 »").arg(cueLabel(*target)) : QStringLiteral("aucune")));
         return;
     }
-    qCInfo(lcUi).noquote() << QStringLiteral("Aller à %1 dans « %2 »").arg(formatClock(position), cueLabel(*target));
+    qCInfo(lcUi).noquote() << QStringLiteral("Aller à %1 dans « %2 » (par %3)").arg(formatClock(position), cueLabel(*target), origin);
     m_engine->seek(m_target, position); // refus éventuel : operationFailed
 }
 
@@ -1908,7 +1911,7 @@ void MainWindow::goToTarget(CueId gestureTarget, const QString& text)
         showError(QStringLiteral("Aller à : %1").arg(position.error().message));
         return;
     }
-    seekTarget(gestureTarget, position.value());
+    seekTarget(gestureTarget, position.value(), QStringLiteral("« Aller à »"));
 }
 
 void MainWindow::actGoTo()

@@ -35,6 +35,7 @@ signals:
     void seekStarted(); // début d'un geste (la cible est notée à ce moment)
     void seekRequested(cueba::Duration position);
     void seekCancelled();
+    void lockedClick(); // clic sur la barre verrouillée (rien n'est fait ; noté au journal)
 
 protected:
     void paintEvent(QPaintEvent* event) override;

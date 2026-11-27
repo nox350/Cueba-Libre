@@ -101,6 +101,7 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
         }
         emit seekRequested(cue, position);
     });
+    connect(m_targetBar, &SeekBar::lockedClick, this, &ControlPanel::lockedSeekClick);
     connect(m_targetBar, &SeekBar::seekCancelled, this, [this] {
         m_gestureCue.clear();
         emit seekCancelled();

@@ -92,6 +92,8 @@ void SeekBar::showTip(const QPoint& global)
 void SeekBar::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton || !isSeekable()) {
+        if (event->button() == Qt::LeftButton && m_locked && m_length && isEnabled())
+            emit lockedClick();
         QWidget::mousePressEvent(event);
         return;
     }

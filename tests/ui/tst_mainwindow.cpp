@@ -1237,9 +1237,20 @@ private slots:
         SeekBar* bar = r.bar();
         QVERIFY(bar->isLocked() && !bar->isSeekable());
         bar->resize(300, 14);
-        QTest::mouseClick(bar, Qt::LeftButton, {}, QPoint(150, 7)); // verrouillée : rien
-        r.w->engine().sync();
-        QVERIFY(r.played(r.a).seeks.empty());
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false\ncueba.ui.info=true"));
+        {
+            test::LogCapture log;
+            QTest::mouseClick(bar, Qt::LeftButton, {}, QPoint(150, 7)); // verrouillée : rien
+            r.w->engine().sync();
+            QVERIFY(r.played(r.a).seeks.empty());
+            QVERIFY(log.contains(QStringLiteral("cueba.ui"), QStringLiteral("Clic sur la barre de saut verrouillée (Mode Spectacle) : aucun saut")));
+            // Origine de chaque saut au journal.
+            r.w->goToTarget(r.a, QStringLiteral("0.4"));
+            r.w->engine().sync();
+            QVERIFY(log.contains(QStringLiteral("cueba.ui"), QStringLiteral("Aller à 00:00.4 dans « 1 ton » (par « Aller à »)")));
+            r.played(r.a).seeks.clear();
+        }
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
         // « Aller à » n'est pas concerné par le verrou.
         r.w->goToTarget(r.a, QStringLiteral("0.4"));
         r.w->engine().sync();

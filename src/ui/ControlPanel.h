@@ -82,6 +82,7 @@ signals:
     void seekRequested(const QString& cueId, cueba::Duration position);
     void goToRequested(const QString& cueId, const QString& text);
     void seekCancelled(); // glissement annulé (Échap, ou la cible ne joue plus)
+    void lockedSeekClick(); // clic sur la barre verrouillée (Mode Spectacle)
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

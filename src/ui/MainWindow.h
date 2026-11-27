@@ -159,7 +159,8 @@ public:
     void setRestartPrompt(std::function<std::optional<QString>(const QString& question)> prompt) { m_restartPrompt = std::move(prompt); }
     // Étape 6b : déplacement dans la cible (cueId : la cible au début du geste ; refusé si elle a
     // changé). Action d'exploitation : permise en Mode Spectacle.
-    void seekTarget(CueId gestureTarget, Duration position);
+    // origin : « la barre » ou « Aller à », noté au journal (P3-9 : savoir après coup d'où vient un saut).
+    void seekTarget(CueId gestureTarget, Duration position, const QString& origin = QStringLiteral("la barre"));
     void goToTarget(CueId gestureTarget, const QString& text);
     // Cue visée par « Lancer à… » et « Relancer à… » : la cible si elle ne joue plus, sinon la
     // sélection quand rien ne joue ; nulle si la cible joue (« Aller à »).
