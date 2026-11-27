@@ -30,6 +30,13 @@ FadeCurve toCurve(FadeShape s)
     return FadeCurve::EqualPower;
 }
 
+// m:ss.t (dixièmes, tronqués), pour les messages.
+QString timeText(MediaTime t)
+{
+    const std::int64_t tenths = std::max<std::int64_t>(t.count(), 0) / 100000;
+    return QStringLiteral("%1:%2.%3").arg(tenths / 600).arg(tenths / 10 % 60, 2, 10, QLatin1Char('0')).arg(tenths % 10);
+}
+
 } // namespace
 
 // ---- Sortie ouverte -------------------------------------------------------------------------
@@ -122,6 +129,13 @@ struct Source {
     std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
     std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
     std::atomic<bool> retired{false};       // l'instance (le handle) a été détruite
+    // Saut (étape 6b) : la source a cédé sa voix à une source neuve (même instance). Ses
+    // événements ne concernent plus la cue : ils sont tus.
+    std::atomic<bool> handedOff{false};
+    // Source née d'un saut : trame du périphérique au moment de la demande (latence au journal,
+    // mesurée en trames : le thread de contrôle ne lit pas l'horloge).
+    std::optional<std::uint64_t> seekFrame;
+    MediaTime seekFrom{0}, seekTo{0};
     std::optional<MediaTime> duration;
     mutable std::mutex errorMutex;
     std::optional<Error> error;
@@ -311,10 +325,26 @@ struct AudioEngine::Impl {
         }
         if (!s)
             return;
+        if (s->handedOff) { // voix cédée par un saut : elle se tait, sans rien dire à la cue
+            if (e.type == MixerEvent::Type::Ended || e.type == MixerEvent::Type::Stopped) {
+                s->decoding = false;
+                s->mixer->releaseVoice(s->voice);
+                s->voiceDone = true;
+            }
+            return;
+        }
         switch (e.type) {
         case MixerEvent::Type::Started:
             if (s->state == PlaybackState::Ready)
                 s->state = PlaybackState::Running;
+            if (s->seekFrame) {
+                const double ms = e.frame > *s->seekFrame ? double(e.frame - *s->seekFrame) * 1000.0 / config.sampleRate : 0.0;
+                qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2 : premier échantillon remis à « %3 » %4 ms après "
+                                                            "la demande (latence du périphérique en plus)")
+                                                 .arg(timeText(s->seekFrom), timeText(s->seekTo), s->device->description)
+                                                 .arg(ms, 0, 'f', 1);
+                s->seekFrame.reset();
+            }
             queueEvent(PlaybackEvent::Type::StateChanged, *s);
             break;
         case MixerEvent::Type::Ended:
@@ -379,9 +409,11 @@ struct AudioEngine::Impl {
             std::lock_guard lock(sourcesMutex);
             for (auto& s : sources)
                 if (s->device == o && !s->voiceDone) {
-                    s->fail(Error{ErrorCode::IoError, message});
                     s->decoding = false;
                     s->voiceDone = true; // le mixeur perdu ne rend plus rien : la voix ne reviendra pas
+                    if (s->handedOff)
+                        continue; // voix cédée par un saut : la source qui l'a remplacée porte l'échec
+                    s->fail(Error{ErrorCode::IoError, message});
                     queueEvent(PlaybackEvent::Type::Error, *s);
                 }
         }
@@ -470,9 +502,15 @@ public:
     Result<void> load() override
     {
         m_e.checkOwner();
-        Source& s = *m_s;
-        if (s.state != PlaybackState::Unloaded)
+        if (m_s->state != PlaybackState::Unloaded)
             return {};
+        return prepare(*m_s, std::nullopt, 0, m_e.config.sampleRate / 2);
+    }
+
+    // Ouvre le fichier, remplit l'anneau (« preload » trames au moins), réserve et prépare la
+    // voix. at : position de départ dans la zone (saut), avec la passe « loop ».
+    Result<void> prepare(Source& s, std::optional<MediaTime> at, int loop, int preload)
+    {
         s.state = PlaybackState::Loading;
         s.reader = std::make_unique<SourceReader>();
         auto info = s.reader->open(s.spec.media.absolutePath, m_e.config.sampleRate);
@@ -483,11 +521,21 @@ public:
         s.duration = info.value().duration;
         s.sourceChannels = s.reader->channels();
         s.reader->setRegion(s.spec.in, s.spec.out, s.spec.loop.count);
+        if (at) {
+            s.reader->setLoopIndex(loop);
+            if (auto r = s.reader->seek(*at); !r.ok()) {
+                s.fail(r.error());
+                return r.error();
+            }
+            s.publishedLoop = s.reader->loopIndex();
+            AudioEngine::Impl::publishPasses(s);
+        }
         const size_t frames = static_cast<size_t>(m_e.config.bufferSeconds * m_e.config.sampleRate);
         s.ring = std::make_unique<SpscRing>(frames * static_cast<size_t>(s.sourceChannels));
         s.decodeBuffer.assign(4096 * static_cast<size_t>(s.sourceChannels), 0.0f);
-        // Préchargement : l'anneau est rempli avant le démarrage (une demi-seconde au moins).
-        while (s.delivered < m_e.config.sampleRate / 2 && !s.endOfStream)
+        // Préchargement : l'anneau est rempli avant le démarrage (une demi-seconde au moins ; un
+        // saut se contente de moins, la suite arrive par le thread de décodage).
+        while (s.delivered < preload && !s.endOfStream)
             if (!m_e.fill(s))
                 break;
         if (s.state == PlaybackState::Error) {
@@ -598,22 +646,25 @@ public:
     Result<void> seek(MediaTime position) override
     {
         m_e.checkOwner();
-        // Positionnement seulement avant la lecture (Ready) : pendant la lecture, il faudrait
-        // vider l'anneau que lit le temps réel ; prévu avec le transport (phase 4).
-        if (m_s->state != PlaybackState::Ready)
-            return Error{ErrorCode::InvalidState,
-                         QStringLiteral("Le positionnement pendant la lecture n'est pas encore disponible.")};
-        m_s->decoding = false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10)); // le thread de décodage lâche la source
-        if (auto r = m_s->reader->seek(position); !r.ok())
-            return r;
-        m_s->ring->reset(); // la voix est prête mais ne lit pas encore l'anneau
-        m_s->delivered = 0;
-        m_s->publishedLoop = m_s->reader->loopIndex();
-        AudioEngine::Impl::publishPasses(*m_s);
-        m_s->endOfStream = false;
-        m_s->decoding = true;
-        return {};
+        const PlaybackState st = m_s->state;
+        if (st == PlaybackState::Fading || st == PlaybackState::Stopping)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La cue s'arrête : pas de déplacement.")};
+        if (st != PlaybackState::Ready && st != PlaybackState::Running && st != PlaybackState::Paused)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La cue ne joue pas : pas de déplacement.")};
+        // Bornes : de 0 (le Début) à la Fin, ou à la fin réelle du fichier, exclue.
+        if (position < MediaTime(0))
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position avant le Début : pas de déplacement.")};
+        std::optional<MediaTime> end = m_s->spec.out;
+        if (!end && m_s->duration)
+            end = *m_s->duration;
+        if (m_s->duration && end && *end > *m_s->duration)
+            end = *m_s->duration;
+        if (end && position >= *end - m_s->spec.in)
+            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position au-delà de la Fin (%1) : pas de déplacement.")
+                                                         .arg(timeText(*end - m_s->spec.in))};
+        if (st == PlaybackState::Ready)
+            return seekBeforeStart(position);
+        return seekWhilePlaying(position, st == PlaybackState::Paused);
     }
 
     void setLevel(double db, Duration ramp) override
@@ -634,6 +685,72 @@ public:
     PlaybackSnapshot snapshot() const override { return m_e.snapshotOf(*m_s); }
 
 private:
+    // Avant le démarrage : la voix ne lit pas encore l'anneau, on repositionne la source.
+    Result<void> seekBeforeStart(MediaTime position)
+    {
+        m_s->decoding = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10)); // le thread de décodage lâche la source
+        if (auto r = m_s->reader->seek(position); !r.ok())
+            return r;
+        m_s->ring->reset();
+        m_s->delivered = 0;
+        m_s->publishedLoop = m_s->reader->loopIndex();
+        AudioEngine::Impl::publishPasses(*m_s);
+        m_s->endOfStream = false;
+        m_s->decoding = true;
+        return {};
+    }
+
+    // Pendant la lecture ou la pause (étape 6b) : une source neuve, sur le même périphérique et le
+    // même mixeur, avec le même spec (sortie, matrice, niveau, balance, fondus), est préparée à la
+    // position demandée dans la passe en cours ; le mixeur lui passe la main (Handover). L'instance
+    // garde son identifiant : transport, vumètres et progression suivent la même cue.
+    Result<void> seekWhilePlaying(MediaTime position, bool paused)
+    {
+        Source& old = *m_s;
+        if (old.voice < 0 || old.voiceDone || !old.device || old.device->lost || old.mixer != old.device->mixer)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La sortie de la cue n'est plus disponible : pas de déplacement.")};
+        const PlaybackSnapshot before = m_e.snapshotOf(old);
+        auto n = std::make_shared<Source>();
+        n->id = old.id;
+        n->spec = old.spec;
+        n->device = old.device;
+        n->mixer = old.mixer;
+        n->outputFirst = old.outputFirst;
+        n->outputCount = old.outputCount;
+        n->matrix = old.matrix; // matrice explicite (vide : recalculée au chargement, à l'identique)
+        n->seekFrom = before.position;
+        n->seekTo = position;
+        n->seekFrame = old.device->frameAt(m_e.clock.now(), m_e.config.sampleRate);
+        if (auto r = prepare(*n, position, before.loopIndex, m_e.config.sampleRate / 10); !r.ok()) {
+            if (n->voice >= 0)
+                n->mixer->releaseVoice(n->voice);
+            return Error{r.error().code, QStringLiteral("Déplacement impossible : %1").arg(r.error().message)};
+        }
+        MixerCommand h;
+        h.type = MixerCommand::Type::Handover;
+        h.voice = old.voice;
+        h.target = n->voice;
+        h.frames = static_cast<std::uint32_t>(std::lround(kSeekFadeSeconds * m_e.config.sampleRate));
+        n->state = paused ? PlaybackState::Paused : PlaybackState::Running;
+        {
+            std::lock_guard lock(m_e.sourcesMutex);
+            old.handedOff = true;
+            old.retired = true;
+            old.decoding = false;
+            m_e.sources.push_back(n);
+        }
+        n->mixer->post(h);
+        if (paused) {
+            n->seekFrame.reset(); // aucun son avant RESUME
+            qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2, en pause (rien n'est joué avant la reprise)")
+                                             .arg(timeText(before.position), timeText(position));
+        }
+        m_s = std::move(n);
+        m_e.queueEvent(PlaybackEvent::Type::StateChanged, *m_s);
+        return {};
+    }
+
     std::uint32_t frames(Duration d) const
     {
         return static_cast<std::uint32_t>(std::max<std::int64_t>(d.count(), 0) * m_e.config.sampleRate / 1000000);

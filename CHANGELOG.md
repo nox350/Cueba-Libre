@@ -1,6 +1,17 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6b.1 : déplacement dans une cue en cours, moteur audio)
+- Le moteur audio sait déplacer une cue **pendant la lecture ou en pause** (jusqu'ici : seulement avant le démarrage). Une source neuve est préparée à la position demandée, sur le même périphérique, avec la même sortie, la même matrice, le même niveau et la même balance ; le mixeur lui passe la main (commande temps réel `Handover`) : l'ancienne voix baisse en 5 ms, la nouvelle commence à la trame exacte où l'autre se tait et monte en 5 ms. Mesuré : silence le plus long au passage 3 trames (0,06 ms), aucun clic, puis le fichier à l'échantillon près. Le fondu d'entrée en cours et les rampes de niveau continuent dans le temps ; la passe en cours d'une boucle est gardée.
+- En pause : la position change tout de suite, rien ne joue ; la reprise part de là.
+- Refus clairs : avant le Début, au-delà de la Fin (bornes données), pendant un STOP en fondu, cue arrêtée ou en échec. La cue continue.
+- Journal : chaque saut (de, à) et le temps entre la demande et le premier échantillon remis au périphérique (mesuré en trames ; la latence du périphérique s'y ajoute).
+- Interface et commandes : 6b.2 et 6b.3.
+
+### Corrigé (6b.1, trouvé par la mesure de précision)
+- **Début et retours de boucle faux dans les fichiers avec perte** (défaut présent depuis l'étape 4) : le délai de l'encodeur n'était pas compté et le décodeur n'était pas remis en route après un positionnement. Mesuré avant correction : MP3, Début 1 105 trames (25 ms) trop tôt, puis ~46 ms de silence et ~1 000 trames déformées à chaque positionnement ou retour au Début d'une boucle dont le Début n'est pas à zéro ; AAC décalé de 386 trames ; Vorbis de 128 ; Opus faux juste après. Désormais : positions comptées depuis le vrai début du contenu, et pré-lecture de 0,5 s pour les formats avec perte. Mesuré après : **décalage 0 et son identique au décodage complet dès la première trame** pour WAV, FLAC, MP3 constant et variable (44,1 et 48 kHz), AAC, Vorbis et Opus (`tst_audiodecode`).
+- Une pause demandée dans les 5 ms où une voix attend de reprendre après un saut était ignorée par le mixeur : elle met désormais la voix en pause.
+
 ### Corrigé (K31, vu pendant P3-7)
 - Pendant l'absence d'un périphérique relié, son état (journal, témoin, liste des cues, fenêtre Périphériques) citait l'identifiant PipeWire (`alsa_output.usb-…`) au lieu de son nom lisible. Le nom lisible des périphériques reliés présents est désormais retenu dans le patch des préférences (clé facultative `deviceName`, sans changement de version ; les fichiers écrits avant restent lisibles et l'apprennent au premier passage du périphérique) et montré pendant une absence. L'identifiant reste dans l'infobulle. Faute de nom connu (périphérique jamais vu présent depuis), l'identifiant est montré.
 

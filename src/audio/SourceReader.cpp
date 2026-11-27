@@ -234,6 +234,15 @@ struct SourceReader::Impl {
     std::int64_t in = 0;                 // début de zone, trames de la source
     std::optional<std::int64_t> out;     // fin de zone (exclue), trames de la source
     std::int64_t nextPosition = 0;       // position supposée de la prochaine trame décodée
+    // Début réel du contenu dans le flux (délai de l'encodeur, MP3 : 1 105 trames chez LAME),
+    // trames de la source : toutes les positions (zone, saut) sont comptées à partir de lui,
+    // comme le décodage depuis le début (étape 6b, mesuré).
+    std::int64_t origin = 0;
+    // Pré-lecture d'un positionnement : on repart 0,5 s avant la cible pour que le décodeur soit
+    // remis en route (MP3, mesuré : sans elle, ~2 000 trames de silence puis ~1 000 déformées ; en
+    // débit variable, jusqu'à 8 images muettes, soit ~0,2 s) ; tout ce qui précède la cible est
+    // écarté. 0 pour les formats sans perte (PCM, FLAC, ALAC : chaque trame se décode seule).
+    std::int64_t preroll = 0;
     bool demuxEof = false;
     bool regionDone = false;             // fin de la zone atteinte pour la boucle en cours
     ~Impl()
@@ -264,6 +273,15 @@ Result<MediaInfo> SourceReader::open(const QString& path, int outputRate)
     m_outputRate = outputRate;
     if (m_channels <= 0 || d->sourceRate <= 0)
         return openError(path, QStringLiteral("format audio inconnu"));
+    {
+        const AVStream* st = d->media.format->streams[d->media.stream];
+        if (st->start_time != AV_NOPTS_VALUE && st->start_time > 0)
+            d->origin = av_rescale_q(st->start_time, st->time_base, AVRational{1, d->sourceRate});
+        const AVCodecDescriptor* desc = avcodec_descriptor_get(d->media.codec->codec_id);
+        // FFmpeg déclare « intra » la plupart des codecs audio, MP3 compris : le critère est la perte.
+        const bool lossy = !desc || (desc->props & AV_CODEC_PROP_LOSSY);
+        d->preroll = lossy ? std::max<std::int64_t>(st->codecpar->seek_preroll, d->sourceRate / 2) : 0;
+    }
     const int r = swr_alloc_set_opts2(&d->swr, &d->media.codec->ch_layout, AV_SAMPLE_FMT_FLT, outputRate,
                                       &d->media.codec->ch_layout, d->sourceFormat, d->sourceRate, 0, nullptr);
     if (r < 0 || swr_init(d->swr) < 0)
@@ -283,9 +301,7 @@ void SourceReader::setRegion(MediaTime in, std::optional<MediaTime> out, int loo
 Result<void> SourceReader::seek(MediaTime position)
 {
     const std::int64_t target = d->in + av_rescale(position.count(), d->sourceRate, 1000000);
-    const AVStream* s = d->media.format->streams[d->media.stream];
-    const std::int64_t ts = av_rescale_q(target, AVRational{1, d->sourceRate}, s->time_base);
-    if (int r = av_seek_frame(d->media.format, d->media.stream, ts, AVSEEK_FLAG_BACKWARD); r < 0) {
+    if (int r = seekStream(target); r < 0) {
         // Certains flux ne savent pas se positionner : on relit depuis le début.
         if (avformat_seek_file(d->media.format, d->media.stream, INT64_MIN, 0, 0, 0) < 0)
             return Error{ErrorCode::IoError, QStringLiteral("Positionnement impossible dans « %1 » : %2.")
@@ -344,6 +360,16 @@ static void convertInto(SwrContext* swr, const AVFrame* f, int first, int count,
     pending.resize(at + static_cast<std::size_t>(std::max(got, 0)) * static_cast<std::size_t>(channels));
 }
 
+// Place le démuxeur avant « target » (trames du contenu), pré-lecture comprise ; au début du flux
+// si la pré-lecture le dépasse. Les trames antérieures à la cible sont écartées au décodage.
+int SourceReader::seekStream(std::int64_t target)
+{
+    const AVStream* s = d->media.format->streams[d->media.stream];
+    const std::int64_t from = target - d->preroll;
+    const std::int64_t ts = from <= 0 ? 0 : av_rescale_q(from + d->origin, AVRational{1, d->sourceRate}, s->time_base);
+    return av_seek_frame(d->media.format, d->media.stream, ts, AVSEEK_FLAG_BACKWARD);
+}
+
 bool SourceReader::decodeMore()
 {
     auto& m = d->media;
@@ -358,7 +384,7 @@ bool SourceReader::decodeMore()
             const AVStream* s = m.format->streams[m.stream];
             std::int64_t pos = d->nextPosition;
             if (f->pts != AV_NOPTS_VALUE)
-                pos = av_rescale_q(f->pts, s->time_base, AVRational{1, d->sourceRate});
+                pos = av_rescale_q(f->pts, s->time_base, AVRational{1, d->sourceRate}) - d->origin;
             d->nextPosition = pos + f->nb_samples;
             // Trames gardées : [max(pos, début), min(pos + n, fin)[, et rien avant une cible de positionnement.
             const std::int64_t lower = std::max(d->in, m_seekTarget);
@@ -412,9 +438,7 @@ void SourceReader::endOfRegion()
         if (m_passStarts.size() > 16)
             m_passStarts.pop_front();
         m_seekTarget = 0; // seul le début de zone compte désormais
-        const AVStream* s = d->media.format->streams[d->media.stream];
-        const std::int64_t ts = av_rescale_q(d->in, AVRational{1, d->sourceRate}, s->time_base);
-        if (av_seek_frame(d->media.format, d->media.stream, ts, AVSEEK_FLAG_BACKWARD) < 0)
+        if (seekStream(d->in) < 0)
             avformat_seek_file(d->media.format, d->media.stream, INT64_MIN, 0, 0, 0);
         avcodec_flush_buffers(d->media.codec);
         d->demuxEof = false;

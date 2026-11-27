@@ -29,6 +29,19 @@ void Mixer::Ramp::set(float to, std::uint32_t frames)
     }
 }
 
+void Mixer::Ramp::skip(std::uint32_t frames)
+{
+    if (remaining == 0)
+        return;
+    if (frames >= remaining) {
+        value = target;
+        remaining = 0;
+    } else {
+        value += step * static_cast<float>(frames);
+        remaining -= frames;
+    }
+}
+
 float Mixer::Ramp::next()
 {
     if (remaining > 0) {
@@ -136,6 +149,8 @@ void Mixer::apply(const MixerCommand& c, std::uint64_t bufferStart)
                     v.matrix[static_cast<size_t>(s * kMaxChannels + o)] = 1.0f;
         v.level.set(1.0f, 0);
         v.balance.set(0.0f, 0);
+        v.handoff.value = 1.0f;
+        v.handoff.set(1.0f, 0);
         v.fadeFrames = v.fadePos = 0;
         v.fadingOut = false;
         v.currentFade = 1.0f;
@@ -171,6 +186,13 @@ void Mixer::apply(const MixerCommand& c, std::uint64_t bufferStart)
         if (v.state == State::Playing || v.state == State::Resuming) {
             beginFade(v, m_pauseFadeFrames, FadeCurve::Linear, true);
             v.state = State::Pausing;
+        } else if (v.state == State::Waiting) {
+            // Pas encore de son (voix qui reprend après un saut, dans ses 5 ms d'attente) : en
+            // pause tout de suite ; la reprise part de là, avec son micro-fondu.
+            v.fadeFrames = 0;
+            v.currentFade = 0.0f;
+            v.handoff.set(1.0f, 0);
+            v.state = State::Paused;
         }
         break;
     case MixerCommand::Type::Resume:
@@ -181,9 +203,88 @@ void Mixer::apply(const MixerCommand& c, std::uint64_t bufferStart)
             v.state = State::Resuming;
         }
         break;
+    case MixerCommand::Type::Handover:
+        if (c.target >= 0 && c.target < m_config.maxVoices && c.target != c.voice)
+            handOver(v, c.voice, *m_voices[static_cast<size_t>(c.target)], c.target, c.frames, bufferStart);
+        break;
     case MixerCommand::Type::Level: v.level.set(c.gain, c.frames); break;
     case MixerCommand::Type::Balance: v.balance.set(std::clamp(c.gain, -1.0f, 1.0f), c.frames); break;
     default: break;
+    }
+}
+
+// Saut : « from » cède sa place à « to » (prête). Aucune allocation : copies de valeurs seulement.
+void Mixer::handOver(Voice& from, int fromIndex, Voice& to, int toIndex, std::uint32_t frames, std::uint64_t bufferStart)
+{
+    if (to.state != State::Ready)
+        return;
+    // La voix qui reprend garde le gain de la cue tel qu'il est : niveau, balance (rampes en
+    // cours comprises) et fondu en cours (un fondu d'entrée continue là où il en était).
+    to.level = from.level;
+    to.balance = from.balance;
+    to.fadeFrames = from.fadeFrames;
+    to.fadePos = from.fadePos;
+    to.fadeCurve = from.fadeCurve;
+    to.fadingOut = from.fadingOut;
+    to.fadeFrom = from.fadeFrom;
+    to.currentFade = from.currentFade;
+    switch (from.state) {
+    case State::Playing:
+    case State::Resuming:
+        // Baisse de « from », puis montée de « to » à la trame exacte où « from » se tait. Les
+        // rampes et le fondu en cours avancent de la durée de la baisse : ils suivent le temps.
+        to.level.skip(frames);
+        to.balance.skip(frames);
+        if (to.fadeFrames > 0)
+            to.fadePos = std::min(to.fadePos + frames, to.fadeFrames);
+        to.handoff.value = 0.0f;
+        to.handoff.set(1.0f, frames);
+        to.startFrame = bufferStart + frames;
+        to.state = State::Waiting;
+        if (frames == 0) {
+            from.state = State::Idle;
+            pushEvent(MixerEvent::Type::Stopped, fromIndex, bufferStart);
+        } else {
+            from.handoff.set(0.0f, frames);
+            from.state = State::HandingOff;
+        }
+        break;
+    case State::Waiting:
+        // Pas encore commencée : « to » partira à la même trame, avec le fondu d'entrée prévu.
+        to.startFrame = from.startFrame;
+        to.state = State::Waiting;
+        from.state = State::Idle;
+        pushEvent(MixerEvent::Type::Stopped, fromIndex, bufferStart);
+        break;
+    case State::Pausing:
+        // Le micro-fondu de pause va à son terme, puis la voix se tait ; « to » attend en pause.
+        from.state = State::Stopping;
+        to.state = State::Paused;
+        to.fadeFrames = 0;
+        to.currentFade = 0.0f;
+        break;
+    case State::Paused:
+        to.state = State::Paused;
+        from.state = State::Idle;
+        pushEvent(MixerEvent::Type::Stopped, fromIndex, bufferStart);
+        break;
+    case State::Idle:
+        // « from » vient de finir (fin de la source, pas encore connue du moteur) : « to » part
+        // tout de suite, avec la seule montée du saut.
+        to.fadeFrames = 0;
+        to.currentFade = 1.0f;
+        to.handoff.value = 0.0f;
+        to.handoff.set(1.0f, frames);
+        to.startFrame = bufferStart;
+        to.state = State::Waiting;
+        break;
+    case State::Ready:
+    case State::Stopping:
+    case State::HandingOff:
+        // Arrêt en cours (STOP avec fondu), ou saut déjà en cours : « to » ne joue pas.
+        to.state = State::Idle;
+        pushEvent(MixerEvent::Type::Stopped, toIndex, bufferStart);
+        break;
     }
 }
 
@@ -232,13 +333,16 @@ void Mixer::mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std:
     // Pendant un fondu de sortie (pause, arrêt), on ne lit pas au-delà de sa fin : les
     // échantillons suivants restent dans l'anneau (reprise exacte après une pause).
     const bool closing = v.state == State::Pausing || v.state == State::Stopping;
+    const bool handingOff = v.state == State::HandingOff; // saut : on ne lit pas au-delà de la baisse
     if (closing)
         want = std::min(want, v.fadeFrames - v.fadePos);
+    if (handingOff)
+        want = std::min(want, v.handoff.remaining);
     const size_t got = v.ring ? v.ring->read(v.scratch.data(), static_cast<size_t>(want) * static_cast<size_t>(src)) : 0;
     const auto gotFrames = static_cast<std::uint32_t>(got / static_cast<size_t>(src));
     float peak = 0.0f;
     for (std::uint32_t f = 0; f < gotFrames; ++f) {
-        const float g = v.level.next() * envelope(v);
+        const float g = v.level.next() * envelope(v) * v.handoff.next();
         const float b = v.balance.next();
         const float left = b > 0.0f ? 1.0f - b : 1.0f;
         const float right = b < 0.0f ? 1.0f + b : 1.0f;
@@ -268,6 +372,11 @@ void Mixer::mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std:
     if (peak > v.peak.load(std::memory_order_relaxed))
         v.peak.store(peak, std::memory_order_relaxed);
     const std::uint64_t endFrame = bufferStart + offset + gotFrames;
+    if (handingOff && v.handoff.remaining == 0) {
+        v.state = State::Idle;
+        pushEvent(MixerEvent::Type::Stopped, index, endFrame);
+        return;
+    }
     if (closing && v.fadePos >= v.fadeFrames) {
         if (v.state == State::Pausing) {
             v.state = State::Paused;

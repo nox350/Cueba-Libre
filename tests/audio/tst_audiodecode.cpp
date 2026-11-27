@@ -338,6 +338,114 @@ private slots:
             QCOMPARE(first[i], all[size_t(24000 + i)]);
     }
 
+    // Étape 6b : précision d'un positionnement, par format. Balayage de fréquence (chaque instant
+    // est unique) ; décodage complet de référence, puis positionnement et lecture de 2 048 trames ;
+    // décalage trouvé par la meilleure correspondance (±2 000 trames). But : ±1 trame, et le même son
+    // que le décodage complet dès la première trame. Résultat (2026-11-27) : décalage 0 et écart 0
+    // pour tous (WAV, FLAC, MP3 constant et variable, 44,1 et 48 kHz), après correction du délai de
+    // l'encodeur MP3 et ajout de la pré-lecture.
+    void seekPrecisionPerFormat_data()
+    {
+        QTest::addColumn<QString>("path");
+        QTest::addColumn<QString>("label");
+        for (int rate : {44100, 48000}) {
+            const QByteArray k = rate == 44100 ? "44k1" : "48k";
+            for (const auto& [fmt, codec] : {std::pair{"wav", "pcm_s16le"}, std::pair{"flac", "flac"}}) {
+                const QString path = file(QByteArray("chirp_" + k + "." + fmt).constData());
+                ToneSpec spec{path, fmt, codec, rate, 2, rate * 4, {200.0, 300.0}, 0.3, 600.0};
+                QVERIFY(writeTones(spec).isEmpty());
+                QTest::newRow(QByteArray(QByteArray(fmt) + " " + k).constData()) << path << QString::fromLatin1(QByteArray(fmt) + " " + k);
+            }
+            if (rate == 48000)
+                for (const auto& [fmt, codec, ext] : {std::tuple{"ipod", "aac", "m4a"}, std::tuple{"ogg", "vorbis", "ogg"},
+                                                      std::tuple{"ogg", "opus", "opus"}}) {
+                    const QString path = file(QByteArray(QByteArray("chirp_48k_") + codec + "." + ext).constData());
+                    ToneSpec spec{path, fmt, codec, rate, 2, rate * 4, {200.0, 300.0}, 0.3, 600.0};
+                    if (const QString err = writeTones(spec); !err.isEmpty()) {
+                        qInfo().noquote() << "Pas d'encodeur" << codec << ":" << err;
+                        continue;
+                    }
+                    QTest::newRow(codec) << path << QString::fromLatin1(QByteArray(codec) + " 48k");
+                }
+            QTest::newRow(QByteArray("mp3 cbr " + k).constData()) << dataFile(QByteArray("chirp_" + k + "_cbr96_4s.mp3").constData())
+                                                               << QString::fromLatin1("MP3 96 kbit/s constant " + k);
+            QTest::newRow(QByteArray("mp3 vbr " + k).constData()) << dataFile(QByteArray("chirp_" + k + "_vbrq6_4s.mp3").constData())
+                                                               << QString::fromLatin1("MP3 variable (q6) " + k);
+        }
+    }
+
+    void seekPrecisionPerFormat()
+    {
+        QFETCH(QString, path);
+        QFETCH(QString, label);
+        SourceReader probeRate;
+        const auto info = probeRate.open(path, 48000);
+        QVERIFY(info.ok());
+        const int rate = info.value().sampleRate; // lecture à la fréquence du fichier : décalages en trames du fichier
+        SourceReader full;
+        QVERIFY(full.open(path, rate).ok());
+        const std::vector<float> ref = readAll(full);
+        const int ch = full.channels();
+        constexpr long kWindow = 2048, kSearch = 2000;
+        for (const double seconds : {0.3333, 1.0, 2.71828, 3.5}) {
+            SourceReader r;
+            QVERIFY(r.open(path, rate).ok());
+            QVERIFY(r.seek(MediaTime(std::llround(seconds * 1e6))).ok());
+            std::vector<float> got(size_t(kWindow * ch));
+            QCOMPARE(r.read(got.data(), size_t(kWindow)), size_t(kWindow));
+            const long expected = long(std::llround(seconds * rate));
+            long best = 0;
+            double bestErr = 1e300;
+            for (long d = -kSearch; d <= kSearch; ++d) {
+                const long at = expected + d;
+                if (at < 0 || (at + kWindow) * ch > long(ref.size()))
+                    continue;
+                double err = 0;
+                for (long i = 0; i < kWindow * ch && err < bestErr; ++i) {
+                    const double e = double(got[size_t(i)]) - double(ref[size_t(at * ch + i)]);
+                    err += e * e;
+                }
+                if (err < bestErr) {
+                    bestErr = err;
+                    best = d;
+                }
+            }
+            double maxDiff = 0;
+            for (long i = 0; i < kWindow * ch; ++i)
+                maxDiff = std::max(maxDiff, double(std::fabs(got[size_t(i)] - ref[size_t((expected + best) * ch + i)])));
+            qInfo().noquote() << QStringLiteral("Précision %1, position %2 s : décalage %3 trame(s), écart maximal %4 (dBFS %5)")
+                                     .arg(label)
+                                     .arg(seconds)
+                                     .arg(best)
+                                     .arg(maxDiff, 0, 'g', 3)
+                                     .arg(maxDiff > 0 ? 20 * std::log10(maxDiff) : -999, 0, 'f', 1);
+            QVERIFY2(std::labs(best) <= 1, qPrintable(QStringLiteral("%1 à %2 s : décalage de %3 trames").arg(label).arg(seconds).arg(best)));
+            // Et le son lui-même, dès la première trame (décodeur remis en route par la pré-lecture).
+            QVERIFY2(maxDiff < 1e-4, qPrintable(QStringLiteral("%1 à %2 s : écart de %3 avec le décodage complet").arg(label).arg(seconds).arg(maxDiff)));
+        }
+    }
+
+    void mp3RegionAndLoopStartExactly()
+    {
+        // Zone [1 s, 2 s[ d'un MP3, deux passes : chaque passe est exactement la zone du décodage
+        // complet. Avant la 6b, le Début d'un MP3 tombait 1 105 trames (délai de l'encodeur) trop
+        // tôt, et chaque retour au Début rendait ~46 ms de silence (décodeur non remis en route).
+        const QString mp3 = dataFile("chirp_44k1_cbr96_4s.mp3");
+        SourceReader full;
+        QVERIFY(full.open(mp3, 44100).ok());
+        const std::vector<float> ref = readAll(full);
+        SourceReader r;
+        QVERIFY(r.open(mp3, 44100).ok());
+        r.setRegion(MediaTime(1000000), MediaTime(2000000), 2);
+        const std::vector<float> got = readAll(r);
+        QCOMPARE(got.size(), size_t(2 * 44100 * 2));
+        double maxDiff = 0;
+        for (size_t pass = 0; pass < 2; ++pass)
+            for (size_t i = 0; i < size_t(44100 * 2); ++i)
+                maxDiff = std::max(maxDiff, double(std::fabs(got[pass * 44100 * 2 + i] - ref[44100 * 2 + i])));
+        QVERIFY2(maxDiff < 1e-4, qPrintable(QString::number(maxDiff)));
+    }
+
     void errorsAreClearAndInFrench()
     {
         auto missing = probe(file("absent.wav"));

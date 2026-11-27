@@ -35,6 +35,8 @@ inline float dbToGain(double db) { return db <= -144.0 ? 0.0f : static_cast<floa
 
 // Durée des micro-fondus de pause et de reprise (évite les clics).
 inline constexpr double kPauseFadeSeconds = 0.005;
+// Micro-fondu d'un saut (étape 6b) : baisse de la voix qui cède, puis montée de celle qui reprend.
+inline constexpr double kSeekFadeSeconds = 0.005;
 
 struct MixerCommand {
     enum class Type : std::uint8_t {
@@ -48,6 +50,11 @@ struct MixerCommand {
         Balance,     // voice, gain = balance (−1 gauche … +1 droite), frames (rampe)
         Master,      // gain (linéaire), frames (rampe)
         StopAll,     // frames (fondu de sortie de toutes les voix ; 0 = coupure immédiate)
+        // Saut (étape 6b) : « voice » cède la place à « target » (Setup fait, prête). La voix qui
+        // cède baisse en « frames » trames puis se tait (événement Stopped) ; « target » reprend
+        // l'état de son gain (niveau, balance, fondu en cours) et monte en « frames » trames, à la
+        // trame exacte où l'autre se tait. En pause : « target » attend en pause, sans son.
+        Handover,
     };
     Type type{};
     std::int32_t voice = -1;
@@ -59,6 +66,7 @@ struct MixerCommand {
     SpscRing* ring = nullptr;
     const std::atomic<bool>* endOfStream = nullptr;
     const float* matrix = nullptr; // sourceChannels × outputChannels, lu au moment du traitement
+    std::int32_t target = -1;      // Handover : voix qui prend la suite
 };
 
 struct MixerEvent {
@@ -112,13 +120,14 @@ public:
     std::uint64_t droppedEvents() const { return m_droppedEvents.load(std::memory_order_relaxed); }
 
 private:
-    enum class State : std::uint8_t { Idle, Ready, Waiting, Playing, Pausing, Paused, Resuming, Stopping };
+    enum class State : std::uint8_t { Idle, Ready, Waiting, Playing, Pausing, Paused, Resuming, Stopping, HandingOff };
 
     struct Ramp {
         float value = 1.0f, target = 1.0f, step = 0.0f;
         std::uint32_t remaining = 0;
         void set(float to, std::uint32_t frames);
         float next();
+        void skip(std::uint32_t frames); // avance de « frames » trames sans rien produire
     };
 
     struct Voice {
@@ -129,6 +138,7 @@ private:
         std::vector<float> matrix; // kMaxChannels × kMaxChannels, préalloué
         std::uint64_t startFrame = 0;
         Ramp level, balance;
+        Ramp handoff; // gain de saut (1 hors saut) : baisse de la voix qui cède, montée de celle qui reprend
         // Fondu en cours (entrée, sortie, pause, reprise) : t de 0 à 1 sur « fadeFrames ».
         std::uint32_t fadeFrames = 0, fadePos = 0;
         FadeCurve fadeCurve = FadeCurve::Linear;
@@ -145,6 +155,7 @@ private:
     void mixVoice(Voice& v, int index, float* out, std::uint32_t frames, std::uint64_t bufferStart);
     float envelope(Voice& v);
     void beginFade(Voice& v, std::uint32_t frames, FadeCurve curve, bool out);
+    void handOver(Voice& from, int fromIndex, Voice& to, int toIndex, std::uint32_t frames, std::uint64_t bufferStart);
 
     Config m_config;
     std::vector<std::unique_ptr<Voice>> m_voices;

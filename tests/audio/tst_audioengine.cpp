@@ -124,6 +124,35 @@ class TstAudioEngine : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
     QString m_tone; // 0,5 s, 48 kHz, stéréo, 440 / 660 Hz, amplitude 0,5
+    QString m_long; // 3 s, même contenu (sauts, étape 6b)
+
+    // Échantillon « frame » du fichier (canal 0 : 440 Hz, canal 1 : 660 Hz, amplitude 0,5).
+    static float sine(int channel, std::int64_t frame)
+    {
+        return 0.5f * float(std::sin(2 * M_PI * (channel == 0 ? 440.0 : 660.0) * double(frame) / 48000.0));
+    }
+    // Plus longue suite de trames où tous les canaux sont sous −60 dBFS, dans [from, to[.
+    static long longestSilence(const std::vector<float>& out, int channels, size_t from, size_t to)
+    {
+        long best = 0, run = 0;
+        for (size_t f = from; f < to && (f + 1) * size_t(channels) <= out.size(); ++f) {
+            bool quiet = true;
+            for (int c = 0; c < channels; ++c)
+                quiet = quiet && std::fabs(out[f * size_t(channels) + size_t(c)]) < 0.001f;
+            run = quiet ? run + 1 : 0;
+            best = std::max(best, run);
+        }
+        return best;
+    }
+    // Plus grand saut d'un échantillon au suivant (clic), dans [from, to[.
+    static float largestStep(const std::vector<float>& out, int channels, size_t from, size_t to)
+    {
+        float best = 0;
+        for (size_t f = std::max<size_t>(from, 1); f < to && (f + 1) * size_t(channels) <= out.size(); ++f)
+            for (int c = 0; c < channels; ++c)
+                best = std::max(best, std::fabs(out[f * size_t(channels) + size_t(c)] - out[(f - 1) * size_t(channels) + size_t(c)]));
+        return best;
+    }
 
     struct Rig {
         TestBackend* backend;
@@ -170,6 +199,9 @@ private slots:
         m_tone = m_dir.filePath(QStringLiteral("tone.wav"));
         test::ToneSpec t{m_tone, "wav", "pcm_f32le", 48000, 2, 24000, {440.0, 660.0}, 0.5};
         QVERIFY(test::writeTones(t).isEmpty());
+        m_long = m_dir.filePath(QStringLiteral("long.wav"));
+        test::ToneSpec l{m_long, "wav", "pcm_f32le", 48000, 2, 144000, {440.0, 660.0}, 0.5};
+        QVERIFY(test::writeTones(l).isEmpty());
     }
 
     void playsToTheEndExactly()
@@ -473,6 +505,229 @@ private slots:
         QVERIFY(again.ok());
         QVERIFY(again.value()->start(r.clock.now()).ok());
         QVERIFY(r.renderUntil("carte-a", [&] { return again.value()->snapshot().state == PlaybackState::Running; }));
+    }
+
+    // --- Étape 6b : déplacement dans une cue en cours ---
+
+    void seekWhilePlayingIsSampleExactQuietAndKeepsTheInstance()
+    {
+        // Saut de ~0,2 s à 1,5 s pendant la lecture. Mesuré sur le rendu : l'ancienne voix baisse
+        // sur 240 trames (5 ms), la nouvelle commence à la trame suivante, exactement à 1,5 s, et
+        // monte sur 240 trames ; ensuite, le fichier à l'échantillon près. Silence (−60 dBFS) et
+        // plus grand saut d'échantillon mesurés : ≤ 30 ms, aucun clic. Même instance, aucune fin.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto p = std::move(r.engine->createInstance(r.spec(m_long))).value();
+        std::vector<PlaybackEvent> events;
+        auto sub = r.engine->subscribe([&](const PlaybackEvent& e) { events.push_back(e); });
+        QVERIFY(p->start(r.clock.now()).ok());
+        std::vector<float> out;
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().position > MediaTime(200000); }, 2000, &out));
+        const InstanceId id = p->id();
+        test::LogCapture log;
+        QVERIFY(p->seek(MediaTime(1500000)).ok());
+        QCOMPARE(p->snapshot().state, PlaybackState::Running);
+        QCOMPARE(p->id(), id);
+        const size_t junction = out.size() / 2; // le saut s'applique au début du tampon suivant
+        r.renderUntil("carte-a", [] { return false; }, 20, &out);
+        // Nouvelle voix : trame 1,5 s × 48 000 = 72 000 du fichier, à junction + 240.
+        for (size_t k = 0; k < 240; ++k)
+            for (int c = 0; c < 2; ++c) {
+                const float want = sine(c, 72000 + std::int64_t(k)) * float(k + 1) / 240.0f;
+                const float got = out[(junction + 240 + k) * 2 + size_t(c)];
+                // + reste de l'ancienne voix : nul à partir de junction + 240.
+                QVERIFY2(std::fabs(got - want) < 1e-5f, qPrintable(QStringLiteral("montée, trame %1 : %2 au lieu de %3").arg(k).arg(got).arg(want)));
+            }
+        for (size_t k = 240; k < 2000; ++k)
+            for (int c = 0; c < 2; ++c)
+                QVERIFY2(std::fabs(out[(junction + 240 + k) * 2 + size_t(c)] - sine(c, 72000 + std::int64_t(k))) < 1e-5f,
+                         qPrintable(QStringLiteral("trame %1").arg(k)));
+        const long silence = longestSilence(out, 2, junction - 240, junction + 1000);
+        const float step = largestStep(out, 2, junction - 240, junction + 1000);
+        qInfo().noquote() << QStringLiteral("Saut : silence le plus long %1 trame(s) (%2 ms), plus grand saut d'échantillon %3")
+                                 .arg(silence).arg(silence / 48.0, 0, 'f', 2).arg(step);
+        QVERIFY2(silence <= 1440, qPrintable(QString::number(silence))); // 30 ms
+        QVERIFY2(step < 0.05f, qPrintable(QString::number(step)));        // pente maximale du signal : 0,043
+        // Position : 1,5 s plus ce qui a été joué depuis ; une seule instance active.
+        const auto snap = p->snapshot();
+        QVERIFY2(snap.position >= MediaTime(1500000) && snap.position < MediaTime(1700000), qPrintable(QString::number(snap.position.count())));
+        QCOMPARE(r.engine->active().size(), size_t(1));
+        QTRY_VERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Saut de 0:00.")));
+        QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("à 0:01.5 : premier échantillon remis à « Nom lisible de carte-a »")));
+        // Aucune fin ni arrêt annoncé à la cue pour la voix qui a cédé.
+        r.engine->deliverPendingEvents();
+        for (const PlaybackEvent& e : events)
+            QVERIFY(e.type != PlaybackEvent::Type::Ended && e.snapshot.state != PlaybackState::Stopped);
+        p->stop(StopMode::Immediate, Duration(0));
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Stopped; }));
+    }
+
+    void seekWhilePausedThenResume()
+    {
+        // En pause : la position change tout de suite, rien ne joue ; la reprise part de là.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto p = std::move(r.engine->createInstance(r.spec(m_long))).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().position > MediaTime(100000); }));
+        p->pause();
+        r.renderUntil("carte-a", [] { return false; }, 4);
+        QVERIFY(p->seek(MediaTime(2000000)).ok());
+        QCOMPARE(p->snapshot().state, PlaybackState::Paused);
+        QCOMPARE(p->snapshot().position, MediaTime(2000000));
+        std::vector<float> out;
+        r.renderUntil("carte-a", [] { return false; }, 20, &out);
+        QVERIFY(std::all_of(out.begin(), out.end(), [](float x) { return x == 0.0f; }));
+        QCOMPARE(p->snapshot().position, MediaTime(2000000));
+        // Un second saut en pause : pareil.
+        QVERIFY(p->seek(MediaTime(1000000)).ok());
+        QCOMPARE(p->snapshot().position, MediaTime(1000000));
+        out.clear();
+        p->resume();
+        r.renderUntil("carte-a", [] { return false; }, 10, &out);
+        // Après le micro-fondu de reprise (240 trames) : le fichier depuis 1 s, exactement.
+        size_t first = 0;
+        while (first < out.size() / 2 && out[first * 2] == 0.0f && out[first * 2 + 1] == 0.0f)
+            ++first;
+        --first; // à 1 s pile, la sinusoïde vaut 0 sur les deux canaux : la reprise commence une trame avant
+        for (size_t k = 300; k < 1500; ++k)
+            QVERIFY2(std::fabs(out[(first + k) * 2] - sine(0, 48000 + std::int64_t(k))) < 1e-5f, qPrintable(QStringLiteral("trame %1").arg(k)));
+        QCOMPARE(p->snapshot().state, PlaybackState::Running);
+    }
+
+    void seekInAnInfiniteLoopKeepsThePass()
+    {
+        // Boucle infinie : le saut se fait dans la passe en cours, qui est gardée ; les passes
+        // suivantes viennent normalement.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_tone); // 0,5 s
+        spec.loop.count = 0;
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().loopIndex == 2 && p->snapshot().position > MediaTime(50000); }));
+        QVERIFY(p->seek(MediaTime(400000)).ok());
+        QCOMPARE(p->snapshot().loopIndex, 2);
+        QCOMPARE(p->snapshot().position, MediaTime(400000));
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().loopIndex == 3; }));
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().loopIndex == 4; }));
+        // Boucle de 3 passes : un saut dans la 2ᵉ ne rend pas de passe en plus.
+        auto three = r.spec(m_tone);
+        three.loop.count = 3;
+        auto q = std::move(r.engine->createInstance(three)).value();
+        p.reset();
+        QVERIFY(q->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return q->snapshot().loopIndex == 1 && q->snapshot().position > MediaTime(50000); }));
+        QVERIFY(q->seek(MediaTime(100000)).ok());
+        QCOMPARE(q->snapshot().loopIndex, 1);
+        QVERIFY(r.renderUntil("carte-a", [&] { return q->snapshot().state == PlaybackState::Ended; }));
+        QCOMPARE(q->snapshot().loopIndex, 2);
+    }
+
+    void seekIsRefusedOutOfBoundsAndWhileStopping()
+    {
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_long);
+        spec.in = MediaTime(500000);  // Début 0,5 s
+        spec.out = MediaTime(2500000); // Fin 2,5 s : zone de 2 s
+        spec.fadeOut = Duration(200000);
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
+        auto beyond = p->seek(MediaTime(2000000));
+        QVERIFY(!beyond.ok());
+        QCOMPARE(beyond.error().message, QStringLiteral("Position au-delà de la Fin (0:02.0) : pas de déplacement."));
+        auto before = p->seek(MediaTime(-1));
+        QVERIFY(!before.ok());
+        QCOMPARE(before.error().message, QStringLiteral("Position avant le Début : pas de déplacement."));
+        QCOMPARE(p->snapshot().state, PlaybackState::Running); // la cue continue
+        QVERIFY(p->seek(MediaTime(1999000)).ok());              // juste avant la Fin : accepté
+        p->stop(StopMode::Fade, Duration(0));
+        auto stopping = p->seek(MediaTime(100000));
+        QVERIFY(!stopping.ok());
+        QCOMPARE(stopping.error().message, QStringLiteral("La cue s'arrête : pas de déplacement."));
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Stopped; }));
+        QCOMPARE(p->seek(MediaTime(100000)).error().message, QStringLiteral("La cue ne joue pas : pas de déplacement."));
+    }
+
+    void seekDuringFadeInContinuesTheFade()
+    {
+        // Fondu d'entrée de 400 ms : un saut à 100 ms ne le recommence pas ; il continue dans le temps.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_long);
+        spec.fadeIn = Duration(400000);
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        std::vector<float> out;
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().position >= MediaTime(100000); }, 2000, &out));
+        const size_t started = [&] {
+            size_t f = 0;
+            while (f < out.size() / 2 && out[f * 2] == 0.0f && out[f * 2 + 1] == 0.0f)
+                ++f;
+            return f;
+        }();
+        const size_t junction = out.size() / 2;
+        QVERIFY(p->seek(MediaTime(2000000)).ok());
+        r.renderUntil("carte-a", [] { return false; }, 40, &out);
+        // 50 ms après la fin de la montée du saut : le gain est celui du fondu (linéaire, celui du
+        // banc) à ce moment-là, et non celui d'un fondu recommencé.
+        const size_t at = junction + 480 + 2400;
+        const double t = double(at - started) / 19200.0; // 400 ms = 19 200 trames
+        float peak = 0;
+        for (size_t f = at; f < at + 120; ++f)
+            peak = std::max(peak, std::fabs(out[f * 2]));
+        QVERIFY2(t < 1.0 && std::fabs(peak - 0.5f * float(t)) < 0.01f,
+                 qPrintable(QStringLiteral("t %1, crête %2").arg(t).arg(peak)));
+    }
+
+    void seekKeepsTheOutputAndItsRouting()
+    {
+        // 6c : la cue routée vers « Retours » (canaux 2 et 3 de carte-b) y reste après un saut ;
+        // rien sur les canaux 0 et 1.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Façade", "carte-b", 0, 2), entry("Retours", "carte-b", 2, 2)}).ok());
+        auto spec = r.spec(m_long);
+        spec.output = AudioOutputId{QStringLiteral("Retours")};
+        spec.routing = {{0, AudioOutputId{QStringLiteral("Retours")}, 1, 0.0}, {1, AudioOutputId{QStringLiteral("Retours")}, 0, -6.0206}};
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-b", [&] { return p->snapshot().position > MediaTime(100000); }));
+        QVERIFY(p->seek(MediaTime(2000000)).ok());
+        std::vector<float> out;
+        r.renderUntil("carte-b", [] { return false; }, 40, &out);
+        float peaks[4] = {};
+        for (size_t i = 0; i < out.size(); ++i)
+            peaks[i % 4] = std::max(peaks[i % 4], std::fabs(out[i]));
+        QCOMPARE(peaks[0], 0.0f);
+        QCOMPARE(peaks[1], 0.0f);
+        QVERIFY2(std::fabs(peaks[3] - 0.5f) < 0.01f && std::fabs(peaks[2] - 0.25f) < 0.01f, qPrintable(QStringLiteral("%1 %2").arg(peaks[2]).arg(peaks[3])));
+    }
+
+    void seekAfterALostOutputIsRefusedAndErrorKeepsItsPosition()
+    {
+        // Sortie perdue : la cue est en échec, sa position (celle remise au périphérique) est
+        // gardée ; un saut est refusé. Revenue : une nouvelle instance se lance et se déplace.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto p = std::move(r.engine->createInstance(r.spec(m_long))).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().position > MediaTime(300000); }));
+        r.backend->lose(QStringLiteral("carte-a"));
+        QTRY_COMPARE(p->snapshot().state, PlaybackState::Error);
+        const MediaTime at = p->snapshot().position;
+        QVERIFY2(at >= MediaTime(300000) && at < MediaTime(400000), qPrintable(QString::number(at.count())));
+        QCOMPARE(p->seek(MediaTime(100000)).error().message, QStringLiteral("La cue ne joue pas : pas de déplacement."));
+        r.backend->comeBack(QStringLiteral("carte-a"));
+        QTRY_VERIFY(r.engine->createInstance(r.spec(m_long)).ok());
+        auto again = std::move(r.engine->createInstance(r.spec(m_long))).value();
+        QVERIFY(again->load().ok());
+        QVERIFY(again->seek(at).ok()); // relance à la position de l'échec (avant le démarrage)
+        QVERIFY(again->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return again->snapshot().state == PlaybackState::Running; }));
+        QVERIFY(again->seek(MediaTime(2000000)).ok());
+        QVERIFY(again->snapshot().position >= MediaTime(2000000));
     }
 
     void panicAndErrors()

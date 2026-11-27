@@ -48,7 +48,7 @@ struct Source {
 struct Bench {
     Mixer mixer;
     std::vector<float> out;
-    explicit Bench(int outCh = 2) : mixer(Mixer::Config{outCh, kRate, 8, 8192, 256}) {}
+    explicit Bench(int outCh = 2, int voices = 8) : mixer(Mixer::Config{outCh, kRate, voices, 8192, 256}) {}
     int add(Source& s, std::uint64_t startFrame = 0, std::uint32_t fadeIn = 0, FadeCurve curve = FadeCurve::Linear)
     {
         const int v = mixer.allocateVoice();
@@ -393,11 +393,180 @@ private slots:
         QVERIFY(e[0].type == MixerEvent::Type::Stopped && e[1].type == MixerEvent::Type::Stopped);
     }
 
+    // --- Saut (étape 6b) : Handover ---
+
+    // Voix prête (Setup fait, pas de Start) : celle qui reprend après un saut.
+    static int ready(Bench& b, Source& s)
+    {
+        const int v = b.mixer.allocateVoice();
+        MixerCommand setup;
+        setup.type = MixerCommand::Type::Setup;
+        setup.voice = v;
+        setup.ring = &s.ring;
+        setup.endOfStream = &s.eos;
+        setup.sourceChannels = s.channels;
+        b.mixer.post(setup);
+        return v;
+    }
+    static void handover(Bench& b, int from, int to, std::uint32_t frames)
+    {
+        MixerCommand h;
+        h.type = MixerCommand::Type::Handover;
+        h.voice = from;
+        h.target = to;
+        h.frames = frames;
+        b.mixer.post(h);
+    }
+    static std::vector<float> ramp(float base, size_t n)
+    {
+        std::vector<float> r(n);
+        for (size_t i = 0; i < n; ++i)
+            r[i] = base + float(i);
+        return r;
+    }
+
+    void handoverIsContinuousAndSampleExact()
+    {
+        // A (rampe 0, 1, 2…) cède à B (rampe 100 000, 100 001…) : A baisse sur 240 trames, B
+        // commence à la trame exacte où A se tait et monte sur 240 trames ; ensuite B pur ; A ne
+        // lit pas au-delà de sa baisse.
+        Bench b(1);
+        Source a(1), c(1);
+        a.push(ramp(0.0f, 20000));
+        c.push(ramp(100000.0f, 20000));
+        const int va = b.add(a);
+        b.render(1000);
+        (void)b.events();
+        const int vc = ready(b, c);
+        handover(b, va, vc, 240);
+        b.render(1000);
+        for (std::uint32_t f = 0; f < 240; ++f) {
+            const float gain = 1.0f - float(f + 1) / 240.0f; // rampe linéaire vers 0
+            QVERIFY2(near(b.at(f, 0), float(1000 + f) * gain, 0.05f), qPrintable(QStringLiteral("A, trame %1 : %2").arg(f).arg(b.at(f, 0))));
+        }
+        for (std::uint32_t f = 240; f < 480; ++f) {
+            const float gain = float(f - 240 + 1) / 240.0f;
+            QVERIFY2(near(b.at(f, 0), float(100000 + f - 240) * gain, 1.0f), qPrintable(QStringLiteral("B, trame %1 : %2").arg(f).arg(b.at(f, 0))));
+        }
+        for (std::uint32_t f = 480; f < 1000; ++f)
+            QVERIFY(near(b.at(f, 0), float(100000 + f - 240)));
+        QCOMPARE(a.ring.readable(), size_t(20000 - 1000 - 240)); // A : rien lu après la baisse
+        const auto e = b.events();
+        QCOMPARE(e.size(), size_t(2));
+        bool stoppedA = false, startedB = false;
+        for (const MixerEvent& x : e) {
+            stoppedA = stoppedA || (x.voice == va && x.type == MixerEvent::Type::Stopped && x.frame == 1240);
+            startedB = startedB || (x.voice == vc && x.type == MixerEvent::Type::Started && x.frame == 1240);
+        }
+        QVERIFY(stoppedA && startedB);
+    }
+
+    void handoverKeepsLevelBalanceAndFadeIn()
+    {
+        // A : niveau 0,5, balance à droite (0,5), fondu d'entrée linéaire de 2 000 trames, à mi-
+        // chemin au moment du saut. B continue exactement : même niveau, même balance, le fondu
+        // reprend où il en était (et non de zéro).
+        Bench b(2);
+        Source a(2), c(2);
+        a.pushConstant(1.0f, 20000);
+        c.pushConstant(1.0f, 20000);
+        const int va = b.add(a, 0, 2000);
+        b.post(MixerCommand::Type::Level, va, 0, 0.5f);
+        b.post(MixerCommand::Type::Balance, va, 0, 0.5f);
+        b.render(1000);
+        const int vc = ready(b, c);
+        handover(b, va, vc, 240);
+        b.render(1000);
+        // Trame 1500 du mixeur = trame 260 du tampon (B seul, sa montée finie à 480 → on regarde
+        // après 480) : trame 1600, fondu d'entrée à 1600/2000.
+        const float fade = 1600.0f / 2000.0f;
+        QVERIFY2(near(b.at(600, 0), 0.5f * fade * 0.5f, 1e-3f), qPrintable(QString::number(b.at(600, 0))));
+        QVERIFY2(near(b.at(600, 1), 0.5f * fade, 1e-3f), qPrintable(QString::number(b.at(600, 1))));
+    }
+
+    void handoverWhilePausedWaitsSilently()
+    {
+        // En pause : B attend en pause ; aucun son ; RESUME part de la nouvelle position, avec son
+        // micro-fondu. Pendant le micro-fondu de pause : il va à son terme, puis A se tait.
+        Bench b(1);
+        Source a(1), c(1);
+        a.push(ramp(0.0f, 20000));
+        c.push(ramp(100000.0f, 20000));
+        const int va = b.add(a);
+        b.render(1000);
+        b.post(MixerCommand::Type::Pause, va);
+        b.render(1000);
+        (void)b.events();
+        const int vc = ready(b, c);
+        handover(b, va, vc, 240);
+        b.render(1000);
+        for (std::uint32_t f = 0; f < 1000; ++f)
+            QVERIFY(near(b.at(f, 0), 0.0f));
+        QCOMPARE(c.ring.readable(), size_t(20000)); // rien consommé en pause
+        b.post(MixerCommand::Type::Resume, vc);
+        b.render(1000);
+        const std::uint32_t fade = std::uint32_t(std::lround(kPauseFadeSeconds * kRate));
+        QVERIFY(near(b.at(fade + 5, 0), float(100000 + fade + 5)));
+
+        // Saut pendant le micro-fondu de pause : la voix qui cède finit son fondu (aucun clic),
+        // l'autre attend en pause.
+        Bench b2(1);
+        Source a2(1), c2(1);
+        a2.pushConstant(1.0f, 20000);
+        c2.pushConstant(1.0f, 20000);
+        const int va2 = b2.add(a2);
+        b2.render(1000);
+        b2.post(MixerCommand::Type::Pause, va2);
+        const int vc2 = ready(b2, c2);
+        handover(b2, va2, vc2, 240);
+        b2.render(1000);
+        QVERIFY(b2.at(0, 0) > 0.9f);          // le fondu de pause commence
+        QVERIFY(near(b2.at(fade + 1, 0), 0.0f)); // et finit
+        QVERIFY(near(b2.at(999, 0), 0.0f));
+        QCOMPARE(c2.ring.readable(), size_t(20000));
+    }
+
+    void handoverDuringStopOrAfterEnd()
+    {
+        // STOP avec fondu en cours : la voix qui reprend ne joue pas (Stopped), l'arrêt continue.
+        Bench b(1);
+        Source a(1), c(1);
+        a.pushConstant(1.0f, 20000);
+        c.pushConstant(1.0f, 20000);
+        const int va = b.add(a);
+        b.render(500);
+        b.post(MixerCommand::Type::Stop, va, 480);
+        const int vc = ready(b, c);
+        handover(b, va, vc, 240);
+        b.render(1000);
+        QVERIFY(near(b.at(999, 0), 0.0f));
+        QCOMPARE(c.ring.readable(), size_t(20000));
+        bool stoppedC = false;
+        for (const MixerEvent& x : b.events())
+            stoppedC = stoppedC || (x.voice == vc && x.type == MixerEvent::Type::Stopped);
+        QVERIFY(stoppedC);
+
+        // A finie juste avant le saut (fin pas encore connue du moteur) : B part tout de suite,
+        // avec la seule montée du saut.
+        Bench b2(1);
+        Source a2(1), c2(1);
+        a2.pushConstant(1.0f, 300);
+        a2.eos = true;
+        c2.pushConstant(1.0f, 20000);
+        const int va2 = b2.add(a2);
+        b2.render(500);
+        const int vc2 = ready(b2, c2);
+        handover(b2, va2, vc2, 240);
+        b2.render(500);
+        QVERIFY(near(b2.at(0, 0), 1.0f / 240.0f, 1e-4f));
+        QVERIFY(near(b2.at(300, 0), 1.0f));
+    }
+
     void renderNeverAllocates()
     {
         // N3 : toutes les fonctions actives (8 voix, fondus, rampes, routage, pause, arrêts, fins),
         // aucune allocation pendant render().
-        Bench b(8);
+        Bench b(8, 10); // 8 voix jouent, 2 de plus pour les sauts
         std::vector<std::unique_ptr<Source>> sources;
         for (int i = 0; i < 8; ++i) {
             sources.push_back(std::make_unique<Source>(2));
@@ -406,6 +575,8 @@ private slots:
         }
         const float matrix[16] = {1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
         std::vector<float> out(8192 * 8);
+        std::vector<std::unique_ptr<Source>> handoverSources;
+        handoverSources.reserve(2);
         g_allocations = 0;
         for (int round = 0; round < 50; ++round) {
             MixerCommand c;
@@ -423,6 +594,26 @@ private slots:
                 sources[0]->eos = true;
                 b.post(MixerCommand::Type::Stop, 1, 100);
             }
+            if (round == 20 || round == 30) { // saut : une voix cède à une voix prête (Handover)
+                const int v = handoverSources.size() < 2 ? b.mixer.allocateVoice() : -1;
+                if (v >= 0) {
+                    handoverSources.push_back(std::make_unique<Source>(2));
+                    handoverSources.back()->pushConstant(0.2f, 30000);
+                    MixerCommand setup;
+                    setup.type = MixerCommand::Type::Setup;
+                    setup.voice = v;
+                    setup.ring = &handoverSources.back()->ring;
+                    setup.endOfStream = &handoverSources.back()->eos;
+                    setup.sourceChannels = 2;
+                    b.mixer.post(setup);
+                    MixerCommand h;
+                    h.type = MixerCommand::Type::Handover;
+                    h.voice = round == 20 ? 2 : 3;
+                    h.target = v;
+                    h.frames = 240;
+                    b.mixer.post(h);
+                }
+            }
             g_counting = true;
             b.mixer.render(out.data(), 512);
             g_counting = false;
@@ -431,6 +622,11 @@ private slots:
             }
         }
         QCOMPARE(g_allocations.load(), std::uint64_t(0));
+        QCOMPARE(handoverSources.size(), size_t(2)); // les deux sauts ont eu lieu pendant le décompte
+        // La voix 2 était en pause au premier saut (la voix qui reprend attend en pause, rien de
+        // consommé) ; la voix 3 jouait au second : la voix qui a repris a joué.
+        QCOMPARE(handoverSources[0]->ring.readable(), size_t(60000));
+        QVERIFY(handoverSources[1]->ring.readable() < size_t(60000));
     }
 };
 

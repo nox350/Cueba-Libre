@@ -27,6 +27,7 @@ struct ToneSpec {
     long frames = 48000;
     std::vector<double> frequencies; // une par canal
     double amplitude = 0.5;
+    double sweep = 0.0; // balayage : phase 2π(f·t + sweep·t²) (0 : sinusoïde ; sinon chaque instant est unique)
 };
 
 // Écrit le fichier ; renvoie un message d'erreur vide en cas de succès.
@@ -84,8 +85,8 @@ inline QString writeTones(const ToneSpec& s)
             av_frame_get_buffer(f, 0);
             for (int i = 0; i < n; ++i)
                 for (int ch = 0; ch < s.channels; ++ch) {
-                    const double x = s.amplitude * std::sin(2.0 * M_PI * s.frequencies[static_cast<size_t>(ch)] *
-                                                            static_cast<double>(pos + i) / s.rate);
+                    const double t = static_cast<double>(pos + i) / s.rate;
+                    const double x = s.amplitude * std::sin(2.0 * M_PI * (s.frequencies[static_cast<size_t>(ch)] * t + s.sweep * t * t));
                     const int idx = planar ? i : i * s.channels + ch;
                     uint8_t* plane = f->extended_data[planar ? ch : 0];
                     switch (av_get_packed_sample_fmt(c->sample_fmt)) {

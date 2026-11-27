@@ -80,6 +80,9 @@ public:
     void setRegion(MediaTime in, std::optional<MediaTime> out, int loops);
     // Repart de « position » (dans la zone), boucle en cours conservée.
     Result<void> seek(MediaTime position);
+    // Passe en cours (0 = première), à régler avant seek() : un saut dans une cue en boucle garde
+    // sa passe et le nombre de passes restantes (étape 6b).
+    void setLoopIndex(int index) { m_loopIndex = index < 0 ? 0 : index; }
 
     // Écrit au plus « frames » trames entrelacées (channels() canaux) ; renvoie le nombre écrit.
     // 0 : fin de la lecture (dernière boucle terminée) ou erreur (voir error()).
@@ -97,6 +100,7 @@ public:
 private:
     struct Impl;
     bool decodeMore();
+    int seekStream(std::int64_t target);
     void endOfRegion();
     std::unique_ptr<Impl> d;
     std::vector<float> m_pending; // trames converties pas encore lues
