@@ -1303,6 +1303,91 @@ private slots:
         QVERIFY(!r.bar()->isLocked());
     }
 
+    void transportTimeFieldsAcceptPointAndComma()
+    {
+        // Étape 8 : « Aller à », « Lancer à… » et « secondes avant » acceptent 0,5 et 0.5 (clavier
+        // AZERTY ou pavé), avec ou sans minutes, et refusent clairement le reste (rien n'est fait).
+        SeekRig r;
+        const QStringList refused = {QStringLiteral("0;5"), QStringLiteral("0,"), QStringLiteral("0.5.1"), QStringLiteral("trente"),
+                                     QStringLiteral("1:75"), QStringLiteral("-0,5")};
+        r.go(r.a);
+        for (const QString& text : {QStringLiteral("0,5"), QStringLiteral("0.5"), QStringLiteral("0:00,5"), QStringLiteral("0:00.5")}) {
+            r.w->goToTarget(r.a, text);
+            r.w->engine().sync();
+            QCOMPARE(r.played(r.a).seeks.back(), MediaTime(500000));
+        }
+        const size_t seeks = r.played(r.a).seeks.size();
+        for (const QString& text : refused) {
+            r.w->goToTarget(r.a, text);
+            r.w->engine().sync();
+            QVERIFY2(r.status().startsWith(QStringLiteral("Aller à : ")), qPrintable(text + QStringLiteral(" → ") + r.status()));
+        }
+        QCOMPARE(r.played(r.a).seeks.size(), seeks);
+        r.w->engine().stopAll();
+        r.w->engine().sync();
+        QTRY_VERIFY(!r.w->engine().hasActiveCues());
+
+        // « Lancer à… » : virgule, point ; refus.
+        for (const QString& text : {QStringLiteral("0,5"), QStringLiteral("0.5")}) {
+            r.w->setStartAtPrompt([text](const QString&) -> std::optional<QString> { return text; });
+            r.w->selectCue(r.a);
+            r.w->setTransportTargetForTest({});
+            r.w->updateActionsForTest();
+            action(*r.w, "actionStartAt")->trigger();
+            r.w->engine().sync();
+            QTRY_VERIFY(r.w->engine().state(r.a) == CueRunState::Running);
+            QCOMPARE(r.audio->played.back()->spec.startAt, std::optional<MediaTime>(MediaTime(500000)));
+            r.w->engine().stopAll();
+            r.w->engine().sync();
+            QTRY_VERIFY(!r.w->engine().hasActiveCues());
+        }
+        const size_t plays = r.audio->played.size();
+        for (const QString& text : refused) {
+            r.w->setStartAtPrompt([text](const QString&) -> std::optional<QString> { return text; });
+            r.w->updateActionsForTest();
+            action(*r.w, "actionStartAt")->trigger();
+            r.w->engine().sync();
+            QVERIFY2(r.status().startsWith(QStringLiteral("Lancer à : ")), qPrintable(text + QStringLiteral(" → ") + r.status()));
+        }
+        QCOMPARE(r.audio->played.size(), plays);
+
+        // « Reprendre N secondes avant » : virgule, point ; refus.
+        const auto failAt = [&](std::int64_t us) {
+            r.w->setStartAtPrompt([](const QString&) -> std::optional<QString> { return QStringLiteral("0"); });
+            r.w->setTransportTargetForTest({});
+            r.w->selectCue(r.a);
+            r.w->updateActionsForTest();
+            action(*r.w, "actionStartAt")->trigger();
+            r.w->engine().sync();
+            QTRY_VERIFY(r.w->engine().state(r.a) == CueRunState::Running);
+            r.played(r.a).positionUs = us;
+            r.played(r.a).state = PlaybackState::Error;
+            QTRY_VERIFY(r.w->engine().status().failures.count(r.a));
+            r.w->updateActionsForTest();
+        };
+        for (const QString& text : {QStringLiteral("0,2"), QStringLiteral("0.2")}) {
+            failAt(1'000'000);
+            r.w->setRestartPrompt([text](const QString&) -> std::optional<QString> { return text; });
+            action(*r.w, "actionRestartAtFailure")->trigger();
+            r.w->engine().sync();
+            QTRY_VERIFY(!r.w->engine().status().failures.count(r.a));
+            QCOMPARE(r.audio->played.back()->spec.startAt, std::optional<MediaTime>(MediaTime(800000)));
+            r.w->engine().stopAll();
+            r.w->engine().sync();
+            QTRY_VERIFY(!r.w->engine().hasActiveCues());
+        }
+        failAt(1'000'000);
+        const size_t before = r.audio->played.size();
+        for (const QString& text : refused) {
+            r.w->setRestartPrompt([text](const QString&) -> std::optional<QString> { return text; });
+            action(*r.w, "actionRestartAtFailure")->trigger();
+            r.w->engine().sync();
+            QVERIFY2(r.status().startsWith(QStringLiteral("Relancer à : ")), qPrintable(text + QStringLiteral(" → ") + r.status()));
+        }
+        QCOMPARE(r.audio->played.size(), before);
+        QVERIFY(r.w->engine().status().failures.count(r.a)); // toujours relançable
+    }
+
     void startAtAndRestartAtFailureNeverChangeTheProject()
     {
         SeekRig r;

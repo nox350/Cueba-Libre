@@ -1,6 +1,10 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Corrigé (étape 8.b : saisie des nombres décimaux)
+- **Niveau (dB) de l'inspecteur** : la case suivait le format français et ignorait le point (« -6.5 » devenait **-65 dB**). Elle accepte désormais la virgule et le point (`DecimalSpinBox`), quel que soit le format du système.
+- Vérifié champ par champ, avec un test chacun : Début, Fin, fondus d'entrée et de sortie, pré- et post-attente, durée d'une Attente, « Aller à », « Lancer à… », « reprendre N secondes avant » acceptent `30.5`, `30,5`, `1:02,5`, `1:02.75`, et refusent clairement (message, rien d'enregistré, champ remis) `30;5`, `30,`, `30.5.1`, `30,5,1`, `trente`, `3O,5`, `1:75`, `-30,5`. Le gain de la grille de routage acceptait déjà les deux.
+
 ### Corrigé (P3-9)
 - « Relancer à… » : la case « secondes avant » suivait le format français et ignorait le point (« 2.0 » devenait 20 s) ; elle accepte désormais, comme les autres temps, secondes ou m:ss avec point ou virgule, et refuse un texte illisible au lieu de le deviner.
 - L'annulation d'un glissement sur la barre de saut (Échap) est notée au journal.

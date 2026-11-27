@@ -13,6 +13,7 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QDoubleSpinBox>
 #include <QtTest>
 
 using namespace cueba;
@@ -151,6 +152,115 @@ private slots:
         QCOMPARE(b.field<QLineEdit>("inspectorNumber")->text(), QStringLiteral("2"));
         QCOMPARE(b.field<QLineEdit>("inspectorPreWait")->text(), QStringLiteral("0"));
         QVERIFY(!b.dispatcher->canUndo());
+    }
+
+    void timeFieldsAcceptPointAndCommaAndRefuseTheRest()
+    {
+        // Étape 8 (P3-9 : « 2.0 » ignoré dans une case) : chaque champ de temps de l'inspecteur
+        // accepte la virgule et le point décimaux (clavier AZERTY : 30,5 ; pavé : 30.5), avec ou
+        // sans minutes, et refuse clairement le reste (message, champ remis, rien d'enregistré).
+        auto types = createBuiltinCueTypeRegistry();
+        const AudioOutputDef out{AudioOutputDefId::generate(), QStringLiteral("Principale"), 2};
+        ProjectBuilder pb(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(pb.addCueList(list, QStringLiteral("L")).ok() && pb.addAudioOutput(out).ok());
+        Cue c = makeCue(*types, cuetype::Audio, "1", "Pluie");
+        c.media = MediaRef{QStringLiteral("/media/pluie.wav"), std::nullopt, std::nullopt};
+        c.paramsAs<AudioParams>()->output = out.id;
+        const CueId audio = addCue(pb, std::move(c), ContainerRef::list(list));
+        const CueId wait = addCue(pb, makeCue(*types, cuetype::Wait, "2"), ContainerRef::list(list));
+        CommandDispatcher d(std::move(pb).build());
+        auto sections = std::make_shared<InspectorSectionRegistry>();
+        registerBuiltinSections(*sections);
+        Inspector inspector(d, sections);
+        QSignalSpy failed(&inspector, &Inspector::editFailed);
+        const auto type = [&](const char* name, const QString& text) {
+            auto* e = inspector.findChild<QLineEdit*>(QString::fromLatin1(name));
+            if (!e)
+                qFatal("champ %s introuvable", name);
+            e->setText(text);
+            e->setModified(true);
+            emit e->editingFinished();
+            return e;
+        };
+        const auto& p = [&]() -> const AudioParams& { return *d.project().findCue(audio)->paramsAs<AudioParams>(); };
+        struct Field {
+            const char* name;
+            CueId cue;
+            std::function<Duration()> value;
+        };
+        // Début et Fin se contraignent l'un l'autre (Fin après le Début) : l'autre est remis à
+        // zéro (Début) ou vidé (Fin = fin du fichier) avant chaque série.
+        const auto resetZone = [&] {
+            type("inspectorAudioOut", QString());
+            type("inspectorAudioIn", QStringLiteral("0"));
+        };
+        const std::vector<Field> fields = {
+            {"inspectorAudioIn", audio, [&] { return p().in; }},
+            {"inspectorAudioOut", audio, [&] { return p().out.value_or(Duration(-1)); }},
+            {"inspectorAudioFadeIn", audio, [&] { return p().fadeIn; }},
+            {"inspectorAudioFadeOut", audio, [&] { return p().fadeOut; }},
+            {"inspectorPreWait", audio, [&] { return d.project().findCue(audio)->preWait; }},
+            {"inspectorPostWait", audio, [&] { return d.project().findCue(audio)->postWait; }},
+            {"inspectorWaitDuration", wait, [&] { return d.project().findCue(wait)->paramsAs<WaitParams>()->duration; }},
+        };
+        const QStringList refused = {QStringLiteral("30;5"), QStringLiteral("30,"), QStringLiteral("30.5.1"), QStringLiteral("30,5,1"),
+                                     QStringLiteral("trente"), QStringLiteral("3O,5"), QStringLiteral("1:75"), QStringLiteral("-30,5")};
+        for (const Field& f : fields) {
+            inspector.showCues({audio}, audio);
+            resetZone();
+            inspector.showCues({f.cue}, f.cue);
+            // Fin : au-delà du Début (0) ; le Début ne peut pas dépasser une Fin : aucune n'est réglée.
+            for (const auto& [text, want] : {std::pair{QStringLiteral("30.5"), Duration(30500000)}, std::pair{QStringLiteral("12,25"), Duration(12250000)},
+                                             std::pair{QStringLiteral("1:02,5"), Duration(62500000)}, std::pair{QStringLiteral("1:02.75"), Duration(62750000)},
+                                             std::pair{QStringLiteral("30,5"), Duration(30500000)}}) {
+                const qsizetype before = failed.count();
+                type(f.name, text);
+                QVERIFY2(failed.count() == before, qPrintable(QStringLiteral("%1 : « %2 » refusé").arg(QLatin1String(f.name), text)));
+                QVERIFY2(f.value() == want, qPrintable(QStringLiteral("%1 : « %2 » → %3 µs").arg(QLatin1String(f.name), text).arg(f.value().count())));
+            }
+            for (const QString& text : refused) {
+                const qsizetype before = failed.count();
+                auto* e = type(f.name, text);
+                QVERIFY2(failed.count() == before + 1, qPrintable(QStringLiteral("%1 : « %2 » accepté").arg(QLatin1String(f.name), text)));
+                QVERIFY(!failed.last().at(0).toString().isEmpty());
+                QCOMPARE(f.value(), Duration(30500000)); // inchangé
+                QVERIFY2(e->text() != text, qPrintable(QLatin1String(f.name))); // champ remis
+            }
+        }
+    }
+
+    void levelAcceptsPointAndComma()
+    {
+        // Niveau (dB) : case numérique ; au clavier français, la virgule et le point décimaux.
+        const QLocale previous;
+        QLocale::setDefault(QLocale(QLocale::French, QLocale::France));
+        auto types = createBuiltinCueTypeRegistry();
+        const AudioOutputDef out{AudioOutputDefId::generate(), QStringLiteral("Principale"), 2};
+        ProjectBuilder pb(ProjectId::generate(), QStringLiteral("P"), types);
+        const CueListId list = CueListId::generate();
+        QVERIFY(pb.addCueList(list, QStringLiteral("L")).ok() && pb.addAudioOutput(out).ok());
+        Cue c = makeCue(*types, cuetype::Audio, "1", "Pluie");
+        c.media = MediaRef{QStringLiteral("/media/pluie.wav"), std::nullopt, std::nullopt};
+        c.paramsAs<AudioParams>()->output = out.id;
+        const CueId audio = addCue(pb, std::move(c), ContainerRef::list(list));
+        CommandDispatcher d(std::move(pb).build());
+        auto sections = std::make_shared<InspectorSectionRegistry>();
+        registerBuiltinSections(*sections);
+        Inspector inspector(d, sections);
+        inspector.showCues({audio}, audio);
+        auto* level = inspector.findChild<QDoubleSpinBox*>(QStringLiteral("inspectorAudioLevel"));
+        QVERIFY(level);
+        for (const auto& [text, want] : {std::pair{QStringLiteral("-6.5"), -6.5}, std::pair{QStringLiteral("-3,5"), -3.5}}) {
+            auto* edit = level->findChild<QLineEdit*>();
+            QVERIFY(edit);
+            edit->selectAll();
+            QTest::keyClicks(level, text);
+            emit level->editingFinished();
+            QVERIFY2(std::fabs(d.project().findCue(audio)->paramsAs<AudioParams>()->levelDb - want) < 1e-9,
+                     qPrintable(QStringLiteral("« %1 » → %2 dB").arg(text).arg(d.project().findCue(audio)->paramsAs<AudioParams>()->levelDb)));
+        }
+        QLocale::setDefault(previous);
     }
 
     void typeSections()

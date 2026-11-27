@@ -11,6 +11,8 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include "DecimalSpinBox.h"
+
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -177,7 +179,7 @@ public:
         auto* fileRow = new QHBoxLayout;
         fileRow->addWidget(m_file, 1);
         fileRow->addWidget(choose);
-        m_level = new QDoubleSpinBox(this);
+        m_level = new DecimalSpinBox(this); // virgule ou point décimal
         m_level->setObjectName(QStringLiteral("inspectorAudioLevel"));
         m_level->setRange(-96.0, 12.0);
         m_level->setSingleStep(0.5);
