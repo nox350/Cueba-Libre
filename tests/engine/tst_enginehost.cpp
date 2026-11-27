@@ -1,4 +1,5 @@
 #include "engine/EngineHost.h"
+#include "support/FakeAudioEngine.h"
 #include "support/ModelHelpers.h"
 
 #include <QElapsedTimer>
@@ -100,6 +101,47 @@ private slots:
         b.host.sync();
         QVERIFY(!b.host.hasActiveCues());
         QCOMPARE(b.count(EngineEvent::Type::Stopped, w2), 1);
+    }
+
+    void transportCommandsOfStep6bGoThroughTheHost()
+    {
+        // Étape 6b : déplacement, « Lancer à… » et relance après un échec passent par l'hôte ; un
+        // refus arrive par operationFailed ; les positions d'échec sont publiées dans l'état.
+        auto types = createBuiltinCueTypeRegistry();
+        auto audio = std::make_shared<FakeAudio>();
+        EngineHost host{createBuiltinExecutorRegistry(audio)};
+        ProjectBuilder builder{ProjectId::generate(), QStringLiteral("P"), types};
+        const CueListId list = CueListId::generate();
+        const AudioOutputDefId out = AudioOutputDefId::generate();
+        QVERIFY(builder.addCueList(list, QStringLiteral("L")).ok());
+        QVERIFY(builder.addAudioOutput({out, QStringLiteral("Principale"), 2}).ok());
+        Cue c = makeCue(*types, cuetype::Audio, QStringLiteral("1"));
+        c.media = MediaRef{QStringLiteral("/media/son.wav"), std::nullopt, std::nullopt};
+        c.paramsAs<AudioParams>()->output = out;
+        const CueId a = addCue(builder, std::move(c), ContainerRef::list(list));
+        host.setProject(std::make_shared<const Project>(builder.project()));
+        QSignalSpy failed(&host, &EngineHost::operationFailed);
+        host.seek(a, 1s);
+        host.sync();
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.at(0).at(0).toString(), QStringLiteral("La cue « 1 » ne joue pas : pas de déplacement."));
+        host.startAt(a, {Duration(20s), 0});
+        host.sync();
+        QTRY_COMPARE(host.state(a), CueRunState::Running);
+        std::shared_ptr<Played> played;
+        {
+            std::lock_guard lock(audio->mutex);
+            played = audio->played.back();
+        }
+        QCOMPARE(played->spec.startAt, std::optional<MediaTime>(MediaTime(20'000'000)));
+        host.seek(a, 40s);
+        host.sync();
+        QCOMPARE(played->seeks, std::vector<MediaTime>{MediaTime(40'000'000)});
+        host.restartAtFailure(a, 0s); // aucune position d'échec : refus
+        host.sync();
+        QTRY_COMPARE(failed.size(), 2);
+        QCOMPARE(failed.at(1).at(0).toString(), QStringLiteral("Aucune position d'échec connue pour « 1 »."));
+        QVERIFY(host.status().failures.empty());
     }
 
     void destructionWithRunningCuesIsClean()

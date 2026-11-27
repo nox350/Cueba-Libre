@@ -1,6 +1,14 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6b.2 : commandes du moteur de cues)
+- `CueEngine::seek` : déplacement dans une cue en cours ou en pause (la vraie instance, jamais une copie) ; refus clairs (cue qui ne joue pas, en pré-attente, qui se termine, sans média), avec le nom de la cue.
+- `CueEngine::startAt` (« Lancer à… ») : déclenche une cue Audio arrêtée à une position, sans modifier le projet ni son Début ; pré-attente et continuation comme un déclenchement ordinaire ; la tête de lecture ne bouge pas ; même sortie, même matrice, et jamais de repli si la sortie n'est pas reliée.
+- Position d'un échec : quand une cue Audio échoue (sortie perdue…), la position remise au périphérique à cet instant (passe comprise) est retenue pour la session ; `CueEngine::restartAtFailure` la relance de là, moins N secondes (borné au Début), **jamais automatiquement**. Oubliée quand la cue est relancée, modifiée ou supprimée, ou quand un autre projet est chargé. Ce qui a été réellement entendu est un peu avant (latence du périphérique et tampons).
+- Journal (`cueba.engine`) : position de chaque cue Audio qui joue toutes les 5 s (« position 01:23.4 / 05:00.0, passe 2/3 »), position à la pause, à l'échec, au lancement à une position, et chaque déplacement (de, à).
+- `EngineHost` : `seek`, `startAt`, `restartAtFailure` (un refus arrive par `operationFailed`) ; l'état publié contient les positions d'échec.
+- `formatClock` (mm:ss.t) déplacé de l'interface vers `core` : le journal des moteurs et l'interface écrivent les temps au même format.
+
 ### Ajouté (étape 6b.1 : déplacement dans une cue en cours, moteur audio)
 - Le moteur audio sait déplacer une cue **pendant la lecture ou en pause** (jusqu'ici : seulement avant le démarrage). Une source neuve est préparée à la position demandée, sur le même périphérique, avec la même sortie, la même matrice, le même niveau et la même balance ; le mixeur lui passe la main (commande temps réel `Handover`) : l'ancienne voix baisse en 5 ms, la nouvelle commence à la trame exacte où l'autre se tait et monte en 5 ms. Mesuré : silence le plus long au passage 3 trames (0,06 ms), aucun clic, puis le fichier à l'échantillon près. Le fondu d'entrée en cours et les rampes de niveau continuent dans le temps ; la passe en cours d'une boucle est gardée.
 - En pause : la position change tout de suite, rien ne joue ; la reprise part de là.

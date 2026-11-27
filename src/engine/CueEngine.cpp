@@ -1,5 +1,7 @@
 #include "engine/CueEngine.h"
 
+#include "core/ClockText.h"
+#include "model/BuiltinCueTypes.h"
 #include "model/Validation.h"
 
 #include <map>
@@ -62,6 +64,13 @@ public:
             failure = message;
         engine.requestEnd(id, EngineEvent::Type::Error);
     }
+    void failAt(const QString& message, MediaPoint where) override
+    {
+        if (!failedAt)
+            failedAt = where;
+        fail(message);
+    }
+    std::optional<MediaPoint> startPoint() const override { return start; }
 
     CueEngine& engine;
     const RunId id;
@@ -85,6 +94,8 @@ public:
     bool paused = false;
     CueRunState stateBeforePause = CueRunState::Running;
     QString failure; // message d'un échec (RunContext::fail)
+    std::optional<MediaPoint> failedAt; // position de l'échec (RunContext::failAt)
+    std::optional<MediaPoint> start;    // « Lancer à… » / relance après un échec
     bool finishing = false;
     bool ending = false;
     ContinueMode continuation = ContinueMode::DoNotContinue; // continuation effective (voir trigger)
@@ -100,7 +111,81 @@ CueEngine::CueEngine(const IClock& clock, std::shared_ptr<const ExecutorRegistry
 
 CueEngine::~CueEngine() = default;
 
-void CueEngine::setProject(std::shared_ptr<const Project> project) { m_project = std::move(project); }
+void CueEngine::setProject(std::shared_ptr<const Project> project)
+{
+    // Positions d'échec : oubliées pour un autre projet, une cue supprimée ou modifiée.
+    if (!project || !m_project || project->id() != m_project->id()) {
+        m_failures.clear();
+    } else {
+        std::erase_if(m_failures, [&](const auto& entry) {
+            const Cue* before = m_project->findCue(entry.first);
+            const Cue* after = project->findCue(entry.first);
+            return !before || !after || !(*before == *after);
+        });
+    }
+    m_project = std::move(project);
+}
+
+QString CueEngine::labelOf(CueId cue) const
+{
+    const Cue* c = m_project ? m_project->findCue(cue) : nullptr;
+    return c ? cueLabel(*c) : cue.toString();
+}
+
+Result<void> CueEngine::seek(CueId cue, Duration position)
+{
+    pump();
+    const auto it = m_byCue.find(cue);
+    if (it == m_byCue.end())
+        return Error{ErrorCode::InvalidState, QStringLiteral("La cue « %1 » ne joue pas : pas de déplacement.").arg(labelOf(cue))};
+    Record* rec = find(it->second);
+    if (rec->state == CueRunState::PreWait || (rec->paused && rec->stateBeforePause == CueRunState::PreWait))
+        return Error{ErrorCode::InvalidState,
+                     QStringLiteral("La cue « %1 » n'a pas encore commencé (pré-attente) : pas de déplacement.").arg(labelOf(cue))};
+    if (!rec->run || rec->ending || rec->finishing || rec->state == CueRunState::PostWait)
+        return Error{ErrorCode::InvalidState, QStringLiteral("La cue « %1 » se termine : pas de déplacement.").arg(labelOf(cue))};
+    auto r = rec->run->seek(position);
+    pump();
+    return r;
+}
+
+Result<void> CueEngine::startAt(CueId cue, MediaPoint at)
+{
+    pump();
+    const Cue* c = m_project ? m_project->findCue(cue) : nullptr;
+    if (!c)
+        return Error{ErrorCode::NotFound, QStringLiteral("Cue introuvable : rien n'est lancé.")};
+    const auto* params = c->paramsAs<AudioParams>();
+    if (!params)
+        return Error{ErrorCode::InvalidArgument,
+                     QStringLiteral("« Lancer à… » ne concerne que les cues Audio (« %1 »).").arg(cueLabel(*c))};
+    if (m_byCue.count(cue))
+        return Error{ErrorCode::InvalidState,
+                     QStringLiteral("La cue « %1 » est déjà en cours : utilisez « Aller à ».").arg(cueLabel(*c))};
+    if (at.position < Duration(0))
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Position avant le Début : rien n'est lancé.")};
+    if (params->out && at.position >= *params->out - params->in)
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Position au-delà de la Fin (%1) : rien n'est lancé.")
+                                                     .arg(formatClock(*params->out - params->in))};
+    at.pass = std::max(at.pass, 0);
+    if (params->loop.count > 0)
+        at.pass = std::min(at.pass, params->loop.count - 1);
+    const bool started = trigger(cue, m_project, 0, at);
+    pump();
+    if (!started)
+        return Error{ErrorCode::InvalidState, QStringLiteral("La cue « %1 » n'a pas été lancée (voir le journal).").arg(cueLabel(*c))};
+    return {};
+}
+
+Result<void> CueEngine::restartAtFailure(CueId cue, Duration before)
+{
+    const auto it = m_failures.find(cue);
+    if (it == m_failures.end())
+        return Error{ErrorCode::NotFound, QStringLiteral("Aucune position d'échec connue pour « %1 ».").arg(labelOf(cue))};
+    MediaPoint at = it->second;
+    at.position = std::max(at.position - std::max(before, Duration(0)), Duration(0)); // borné au Début
+    return startAt(cue, at);
+}
 void CueEngine::setEventHandler(std::function<void(const EngineEvent&)> handler) { m_handler = std::move(handler); }
 void CueEngine::setPlayhead(CueId cue)
 {
@@ -325,7 +410,8 @@ void CueEngine::pump()
     m_now = std::max(m_now, now);
 }
 
-bool CueEngine::trigger(CueId cueId, const std::shared_ptr<const Project>& project, RunId parent)
+bool CueEngine::trigger(CueId cueId, const std::shared_ptr<const Project>& project, RunId parent,
+                        std::optional<MediaPoint> start)
 {
     const Cue* cue = project->findCue(cueId);
     if (!cue) {
@@ -379,6 +465,8 @@ bool CueEngine::trigger(CueId cueId, const std::shared_ptr<const Project>& proje
     m_runs.emplace(id, std::make_unique<Record>(*this, id, parent, project, *cue));
     m_byCue.emplace(cueId, id);
     find(id)->continuation = continuation;
+    find(id)->start = start;
+    m_failures.erase(cueId); // relancée : l'ancienne position d'échec est oubliée
     if (parentRecord)
         ++parentRecord->children;
     if (cue->preWait > Duration(0)) {
@@ -503,6 +591,8 @@ void CueEngine::removeRun(RunId id, ChildOutcome outcome, std::optional<EngineEv
     const CueId cue = rec->cueRef.id();
     const RunId parent = rec->parent;
     const QString failure = rec->failure;
+    if (event == EngineEvent::Type::Error && rec->failedAt)
+        m_failures[cue] = *rec->failedAt;
     std::unique_ptr<Record> owned = std::move(m_runs.at(id));
     m_runs.erase(id);
     m_byCue.erase(cue);

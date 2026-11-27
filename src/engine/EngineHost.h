@@ -14,6 +14,7 @@ namespace cueba {
 struct EngineStatus {
     CueId playhead;
     std::unordered_map<CueId, CueRunState> active;
+    std::unordered_map<CueId, MediaPoint> failures; // positions d'échec (« Relancer à… », 6b)
     friend bool operator==(const EngineStatus&, const EngineStatus&) = default;
 };
 
@@ -43,6 +44,10 @@ public:
     void pauseAll();
     void resumeAll();
     void restart(CueId cue);
+    // Étape 6b (voir CueEngine) ; un refus arrive par operationFailed.
+    void seek(CueId cue, Duration position);
+    void startAt(CueId cue, MediaPoint at);
+    void restartAtFailure(CueId cue, Duration before);
 
     // Dernier état reçu du thread moteur.
     const EngineStatus& status() const { return m_status; }
@@ -64,6 +69,7 @@ signals:
 
 private:
     void post(std::function<void(CueEngine&)> operation);
+    void postChecked(std::function<Result<void>(CueEngine&)> operation); // refus → operationFailed
 
     QThread m_thread;
     Worker* m_worker = nullptr; // appartient au thread moteur, détruit à sa fin

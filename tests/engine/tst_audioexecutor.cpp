@@ -196,6 +196,181 @@ private slots:
         QVERIFY(v.audio->played.empty());
     }
 
+    // --- Étape 6b ---
+
+    void seekGoesToTheRealInstanceAndIsLogged()
+    {
+        // Le déplacement vise l'instance qui joue (pas une copie), en lecture comme en pause ;
+        // le journal note de où à où ; les refus du moteur audio reviennent avec le nom de la cue.
+        Rig r;
+        const CueId a = r.audioCue("1", [](Cue& c) { c.paramsAs<AudioParams>()->loop.count = 0; });
+        r.build();
+        LogCapture log;
+        QCOMPARE(r.engine->seek(a, 1s).error().message, QStringLiteral("La cue « 1 » ne joue pas : pas de déplacement."));
+        r.engine->start(a);
+        auto& played = *r.audio->played.back();
+        played.positionUs = 12'300'000;
+        played.loopIndex = 1;
+        QVERIFY(r.engine->seek(a, 90s).ok());
+        QCOMPARE(played.seeks, std::vector<MediaTime>{MediaTime(90'000'000)});
+        QVERIFY2(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("Cue « 1 » : déplacée de 00:12.3 à 01:30.0, passe 2/∞")),
+                 qPrintable(log.lines().join(QLatin1Char('\n'))));
+        r.engine->pause(a);
+        QVERIFY(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("Cue « 1 » : en pause à 01:30.0, passe 2/∞")));
+        QVERIFY(r.engine->seek(a, 10s).ok());
+        QVERIFY(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("déplacée de 01:30.0 à 00:10.0, passe 2/∞, en pause")));
+        QCOMPARE(r.engine->state(a), CueRunState::Paused);
+        played.refuseSeek = Error{ErrorCode::InvalidArgument, QStringLiteral("Position au-delà de la Fin (02:00.0) : pas de déplacement.")};
+        QCOMPARE(r.engine->seek(a, 200s).error().message,
+                 QStringLiteral("« 1 » : Position au-delà de la Fin (02:00.0) : pas de déplacement."));
+        // Une cue sans média : refus clair. Une cue en pré-attente : pas encore commencée.
+        Rig m;
+        const CueId memo = m.memo("2");
+        const CueId waiting = m.audioCue("3", [](Cue& c) { c.preWait = Duration(5s); });
+        m.build();
+        m.engine->start(memo);
+        m.engine->start(waiting);
+        QCOMPARE(m.engine->seek(waiting, 1s).error().message,
+                 QStringLiteral("La cue « 3 » n'a pas encore commencé (pré-attente) : pas de déplacement."));
+        QVERIFY(m.audio->played.empty());
+    }
+
+    void positionIsLoggedEveryFiveSecondsWhilePlaying()
+    {
+        Rig r;
+        const CueId a = r.audioCue("1", [](Cue& c) { c.paramsAs<AudioParams>()->loop.count = 3; });
+        r.build();
+        LogCapture log;
+        r.engine->start(a);
+        auto& played = *r.audio->played.back();
+        const auto positions = [&] {
+            int n = 0;
+            for (const QString& l : log.lines())
+                n += l.contains(QStringLiteral("Cue « 1 » : position ")) ? 1 : 0;
+            return n;
+        };
+        for (int i = 0; i < 499; ++i) // 4,99 s : rien encore
+            r.advance(10ms);
+        QCOMPARE(positions(), 0);
+        played.positionUs = 5'000'000;
+        r.advance(10ms);
+        QCOMPARE(positions(), 1);
+        QVERIFY(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("Cue « 1 » : position 00:05.0, passe 1/3")));
+        for (int i = 0; i < 1000; ++i)
+            r.advance(10ms);
+        QCOMPARE(positions(), 3);
+        // En pause : rien n'est noté (les relevés sont suspendus).
+        r.engine->pause(a);
+        for (int i = 0; i < 1000; ++i)
+            r.advance(10ms);
+        QCOMPARE(positions(), 3);
+    }
+
+    void startAtNeverChangesTheProjectAndKeepsTheOutput()
+    {
+        // « Lancer à… » : instance neuve chargée à la position (spec.startAt), même sortie et même
+        // matrice que la cue ; le projet (et donc le Début) est inchangé ; la tête de lecture ne
+        // bouge pas ; refus clairs.
+        Rig r;
+        const CueId a = r.audioCue("1", [&](Cue& c) {
+            auto* p = c.paramsAs<AudioParams>();
+            p->in = Duration(2s);
+            p->out = Duration(62s);
+            p->routing = {{1, 2, -6.0}};
+        });
+        const CueId memo = r.memo("2");
+        r.build();
+        const Project before = *std::make_shared<const Project>(r.builder.project());
+        r.engine->setPlayhead(memo);
+        LogCapture log;
+        QVERIFY(r.engine->startAt(a, {Duration(30s), 0}).ok());
+        const AudioSourceSpec& spec = r.audio->played.back()->spec;
+        QCOMPARE(spec.startAt, std::optional<MediaTime>(MediaTime(30'000'000)));
+        QCOMPARE(spec.in, MediaTime(2'000'000)); // Début inchangé
+        QCOMPARE(spec.output.value, r.retours.toString());
+        QCOMPARE(spec.routing.size(), size_t(1));
+        QCOMPARE(spec.routing[0].outputChannel, 1);
+        QCOMPARE(r.engine->playhead(), memo);
+        QCOMPARE(r.engine->state(a), CueRunState::Running);
+        QVERIFY(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("Cue « 1 » : lancée à 00:30.0 (Début enregistré inchangé)")));
+        QCOMPARE(r.builder.project(), before);
+        QCOMPARE(r.engine->startAt(a, {Duration(1s), 0}).error().message,
+                 QStringLiteral("La cue « 1 » est déjà en cours : utilisez « Aller à »."));
+        r.engine->stop(a);
+        QCOMPARE(r.engine->startAt(a, {Duration(60s), 0}).error().message,
+                 QStringLiteral("Position au-delà de la Fin (01:00.0) : rien n'est lancé."));
+        QCOMPARE(r.engine->startAt(a, {Duration(-1), 0}).error().message, QStringLiteral("Position avant le Début : rien n'est lancé."));
+        QVERIFY(r.engine->startAt(memo, {Duration(1s), 0}).error().message.contains(QStringLiteral("ne concerne que les cues Audio")));
+        // Une sortie non reliée : échec comme au GO, jamais de repli, rien n'a été joué.
+        r.audio->refuse = Error{ErrorCode::NotFound, QStringLiteral("non reliée")};
+        QVERIFY(r.engine->startAt(a, {Duration(1s), 0}).ok()); // déclenchée…
+        QCOMPARE(r.message(EngineEvent::Type::Error, a), QStringLiteral("Sortie « Retours » non reliée sur cette machine : rien n'a été joué."));
+    }
+
+    void failurePositionIsKeptAndRestartIsNeverAutomatic()
+    {
+        // Échec (sortie perdue) : la position remise au périphérique est retenue ; rien ne repart
+        // de soi-même ; « Relancer à… » repart de là, moins N secondes, borné au Début ; la
+        // position est oubliée quand la cue est relancée ou modifiée.
+        Rig r;
+        const CueId a = r.audioCue("1", [](Cue& c) { c.paramsAs<AudioParams>()->loop.count = 3; });
+        r.build();
+        LogCapture log;
+        QCOMPARE(r.engine->restartAtFailure(a).error().message, QStringLiteral("Aucune position d'échec connue pour « 1 »."));
+        r.engine->start(a);
+        auto& first = *r.audio->played.back();
+        first.positionUs = 83'400'000;
+        first.loopIndex = 1;
+        first.state = PlaybackState::Error;
+        first.error = Error{ErrorCode::IoError, QStringLiteral("Sortie « Razer » perdue (débranchée ou retirée).")};
+        r.advance(10ms);
+        QCOMPARE(r.engine->state(a), CueRunState::Idle);
+        QVERIFY(log.contains(QStringLiteral("cueba.engine"), QStringLiteral("Cue « 1 » : échec à 01:23.4, passe 2/3 (position remise au périphérique)")));
+        QCOMPARE(r.engine->failurePoints().at(a), (MediaPoint{Duration(83'400'000), 1}));
+        for (int i = 0; i < 300; ++i)
+            r.advance(10ms);
+        QCOMPARE(r.audio->played.size(), size_t(1)); // jamais de relance automatique
+        QVERIFY(r.engine->restartAtFailure(a, Duration(3s)).ok());
+        QCOMPARE(r.audio->played.size(), size_t(2));
+        QCOMPARE(r.audio->played.back()->spec.startAt, std::optional<MediaTime>(MediaTime(80'400'000)));
+        QCOMPARE(r.audio->played.back()->spec.startPass, 1); // même passe : pas de passe en plus
+        QVERIFY(r.engine->failurePoints().empty());          // relancée : oubliée
+        // Borné au Début.
+        auto& second = *r.audio->played.back();
+        second.positionUs = 2'000'000;
+        second.state = PlaybackState::Error;
+        r.advance(10ms);
+        QVERIFY(r.engine->restartAtFailure(a, Duration(10s)).ok());
+        QCOMPARE(r.audio->played.back()->spec.startAt, std::optional<MediaTime>(MediaTime(0)));
+        // Cue modifiée : la position est oubliée ; autre projet : aussi.
+        r.audio->played.back()->state = PlaybackState::Error;
+        r.advance(10ms);
+        QVERIFY(r.engine->failurePoints().count(a));
+        // Même projet reconstruit (même identifiant), la cue identique puis modifiée.
+        const auto rebuilt = [&](double level) {
+            ProjectBuilder b{r.builder.project().id(), QStringLiteral("P"), r.types};
+            if (!b.addCueList(r.list, QStringLiteral("L")).ok() || !b.addAudioOutput({r.retours, QStringLiteral("Retours"), 2}).ok())
+                qFatal("liste");
+            Cue c = *r.builder.project().findCue(a);
+            c.paramsAs<AudioParams>()->levelDb = level;
+            if (!b.addCue(c, ContainerRef::list(r.list)).ok())
+                qFatal("cue");
+            return std::make_shared<const Project>(std::move(b).build());
+        };
+        r.engine->setProject(rebuilt(-3.0)); // cue identique : gardée
+        QVERIFY(r.engine->failurePoints().count(a));
+        r.engine->setProject(rebuilt(-10.0)); // cue modifiée : oubliée
+        QVERIFY(r.engine->failurePoints().empty());
+        r.engine->start(a);
+        r.audio->played.back()->state = PlaybackState::Error;
+        r.advance(10ms);
+        QVERIFY(r.engine->failurePoints().count(a));
+        Rig other; // autre projet : oubliée
+        other.build();
+        r.engine->setProject(std::make_shared<const Project>(other.builder.project()));
+        QVERIFY(r.engine->failurePoints().empty());
+    }
+
     void playheadPreloadsAndGoReusesIt()
     {
         Rig r;

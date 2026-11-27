@@ -5,6 +5,7 @@
 // sans durée réelle sondée, le restant est « inconnu ».
 
 #include "core/Clock.h"
+#include "core/ClockText.h"
 #include "media_api/IMediaProbe.h"
 #include "model/BuiltinCueTypes.h"
 
@@ -14,8 +15,7 @@
 
 namespace cueba::ui {
 
-// « mm:ss.t » (dixième de seconde, arrondi vers le bas) ; « h:mm:ss.t » à partir d'une heure.
-QString formatClock(Duration d);
+using cueba::formatClock; // « mm:ss.t » (core/ClockText.h, commun avec le journal des moteurs)
 
 // Longueur d'une passe de la cue : zone [début, fin[ bornée par la durée réelle du fichier.
 // Vide si le fichier n'est pas (encore) sondé ou n'est pas lisible.

@@ -63,6 +63,10 @@ struct AudioSourceSpec {
     Duration fadeIn{0};
     Duration fadeOut{0};          // fondu appliqué par un STOP en mode Fade sans durée explicite
     FadeShape fadeShape = FadeShape::EqualPower;
+    // « Lancer à… » (étape 6b) : la lecture commence à cette position de la zone (à partir de
+    // « in »), dans la passe startPass ; vide : au début de la zone.
+    std::optional<MediaTime> startAt;
+    int startPass = 0;
 };
 
 struct AudioDeviceDiagnostics {

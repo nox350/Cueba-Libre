@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 
 #include "SourceReader.h"
+#include "core/ClockText.h"
 #include "log/Log.h"
 #include "rt/Mixer.h"
 
@@ -28,13 +29,6 @@ FadeCurve toCurve(FadeShape s)
     case FadeShape::SCurve: return FadeCurve::SCurve;
     }
     return FadeCurve::EqualPower;
-}
-
-// m:ss.t (dixièmes, tronqués), pour les messages.
-QString timeText(MediaTime t)
-{
-    const std::int64_t tenths = std::max<std::int64_t>(t.count(), 0) / 100000;
-    return QStringLiteral("%1:%2.%3").arg(tenths / 600).arg(tenths / 10 % 60, 2, 10, QLatin1Char('0')).arg(tenths % 10);
 }
 
 } // namespace
@@ -341,7 +335,7 @@ struct AudioEngine::Impl {
                 const double ms = e.frame > *s->seekFrame ? double(e.frame - *s->seekFrame) * 1000.0 / config.sampleRate : 0.0;
                 qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2 : premier échantillon remis à « %3 » %4 ms après "
                                                             "la demande (latence du périphérique en plus)")
-                                                 .arg(timeText(s->seekFrom), timeText(s->seekTo), s->device->description)
+                                                 .arg(formatClock(s->seekFrom), formatClock(s->seekTo), s->device->description)
                                                  .arg(ms, 0, 'f', 1);
                 s->seekFrame.reset();
             }
@@ -504,7 +498,21 @@ public:
         m_e.checkOwner();
         if (m_s->state != PlaybackState::Unloaded)
             return {};
-        return prepare(*m_s, std::nullopt, 0, m_e.config.sampleRate / 2);
+        return prepare(*m_s, m_s->spec.startAt, m_s->spec.startPass, m_e.config.sampleRate / 2);
+    }
+
+    // Bornes d'une position dans la zone : de 0 (le Début) à la Fin, ou à la fin réelle du
+    // fichier, exclue. Message sans conclusion (« : pas de déplacement », « : rien n'a été joué »).
+    static std::optional<QString> outOfBounds(const Source& s, MediaTime position)
+    {
+        if (position < MediaTime(0))
+            return QStringLiteral("Position avant le Début");
+        std::optional<MediaTime> end = s.spec.out;
+        if (s.duration && (!end || *end > *s.duration))
+            end = *s.duration;
+        if (end && position >= *end - s.spec.in)
+            return QStringLiteral("Position au-delà de la Fin (%1)").arg(formatClock(*end - s.spec.in));
+        return std::nullopt;
     }
 
     // Ouvre le fichier, remplit l'anneau (« preload » trames au moins), réserve et prépare la
@@ -521,6 +529,12 @@ public:
         s.duration = info.value().duration;
         s.sourceChannels = s.reader->channels();
         s.reader->setRegion(s.spec.in, s.spec.out, s.spec.loop.count);
+        if (at)
+            if (const auto bad = outOfBounds(s, *at)) {
+                const Error e{ErrorCode::InvalidArgument, *bad + QStringLiteral(" : rien n'a été joué.")};
+                s.fail(e);
+                return e;
+            }
         if (at) {
             s.reader->setLoopIndex(loop);
             if (auto r = s.reader->seek(*at); !r.ok()) {
@@ -651,17 +665,8 @@ public:
             return Error{ErrorCode::InvalidState, QStringLiteral("La cue s'arrête : pas de déplacement.")};
         if (st != PlaybackState::Ready && st != PlaybackState::Running && st != PlaybackState::Paused)
             return Error{ErrorCode::InvalidState, QStringLiteral("La cue ne joue pas : pas de déplacement.")};
-        // Bornes : de 0 (le Début) à la Fin, ou à la fin réelle du fichier, exclue.
-        if (position < MediaTime(0))
-            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position avant le Début : pas de déplacement.")};
-        std::optional<MediaTime> end = m_s->spec.out;
-        if (!end && m_s->duration)
-            end = *m_s->duration;
-        if (m_s->duration && end && *end > *m_s->duration)
-            end = *m_s->duration;
-        if (end && position >= *end - m_s->spec.in)
-            return Error{ErrorCode::InvalidArgument, QStringLiteral("Position au-delà de la Fin (%1) : pas de déplacement.")
-                                                         .arg(timeText(*end - m_s->spec.in))};
+        if (const auto bad = outOfBounds(*m_s, position))
+            return Error{ErrorCode::InvalidArgument, *bad + QStringLiteral(" : pas de déplacement.")};
         if (st == PlaybackState::Ready)
             return seekBeforeStart(position);
         return seekWhilePlaying(position, st == PlaybackState::Paused);
@@ -744,7 +749,7 @@ private:
         if (paused) {
             n->seekFrame.reset(); // aucun son avant RESUME
             qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2, en pause (rien n'est joué avant la reprise)")
-                                             .arg(timeText(before.position), timeText(position));
+                                             .arg(formatClock(before.position), formatClock(position));
         }
         m_s = std::move(n);
         m_e.queueEvent(PlaybackEvent::Type::StateChanged, *m_s);

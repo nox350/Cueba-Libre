@@ -25,6 +25,8 @@ struct Played {
     // Position dans la passe et passe jouée, pilotées par le test (registre active()).
     std::atomic<std::int64_t> positionUs{0};
     std::atomic<int> loopIndex{0};
+    std::vector<MediaTime> seeks;     // déplacements demandés (étape 6b)
+    std::optional<Error> refuseSeek;  // refus à renvoyer au prochain déplacement
 };
 
 class FakeInstance final : public IPlaybackInstance {
@@ -51,10 +53,27 @@ public:
         m_p->state = PlaybackState::Running;
         return {};
     }
-    void pause() override { ++m_p->pauses; }
-    void resume() override { ++m_p->resumes; }
+    void pause() override
+    {
+        ++m_p->pauses;
+        if (m_p->state == PlaybackState::Running) // comme le vrai moteur
+            m_p->state = PlaybackState::Paused;
+    }
+    void resume() override
+    {
+        ++m_p->resumes;
+        if (m_p->state == PlaybackState::Paused)
+            m_p->state = PlaybackState::Running;
+    }
     void stop(StopMode mode, Duration fade) override { m_p->stops.emplace_back(mode, fade); }
-    Result<void> seek(MediaTime) override { return {}; }
+    Result<void> seek(MediaTime position) override
+    {
+        if (m_p->refuseSeek)
+            return *std::exchange(m_p->refuseSeek, std::nullopt);
+        m_p->seeks.push_back(position);
+        m_p->positionUs = position.count();
+        return {};
+    }
     void setLevel(double, Duration) override {}
     void setLoop(PlaybackLoop) override {}
     PlaybackSnapshot snapshot() const override
@@ -62,6 +81,8 @@ public:
         PlaybackSnapshot s;
         s.state = m_p->state;
         s.error = m_p->error;
+        s.position = MediaTime(m_p->positionUs.load());
+        s.loopIndex = m_p->loopIndex.load();
         return s;
     }
 

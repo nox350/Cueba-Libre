@@ -77,6 +77,19 @@ public:
     void resumeAll();
     // Redémarre une cue depuis le début : arrêt (s'il y a lieu) puis nouveau déclenchement.
     void restart(CueId cue);
+    // Étape 6b. Actions d'exploitation, comme GO ou STOP : le projet n'est pas modifié (le Début
+    // enregistré non plus) et elles restent permises en Mode Spectacle.
+    // Déplacement dans une cue en cours ou en pause (position à partir du Début, passe en cours).
+    Result<void> seek(CueId cue, Duration position);
+    // « Lancer à… » : déclenche une cue Audio arrêtée à une position (pré-attente et continuation
+    // comme un déclenchement ordinaire ; la tête de lecture ne bouge pas).
+    Result<void> startAt(CueId cue, MediaPoint at);
+    // Relance une cue en échec à la position notée lors de l'échec, moins « before » (borné au
+    // Début). Jamais automatique.
+    Result<void> restartAtFailure(CueId cue, Duration before = Duration(0));
+    // Position notée au dernier échec de chaque cue (session seulement) ; oubliée quand la cue
+    // est relancée, modifiée ou supprimée, ou quand un autre projet est chargé.
+    const std::unordered_map<CueId, MediaPoint>& failurePoints() const { return m_failures; }
     // Procédure d'urgence : arrête immédiatement toutes les cues et retire toutes les tâches
     // programmées (continuations, arrêts différés…). À partir de la phase 3, elle coupera aussi
     // les moteurs média. Événement Panic.
@@ -97,7 +110,9 @@ private:
     class Record;
     friend class Record;
 
-    bool trigger(CueId cue, const std::shared_ptr<const Project>& project, RunId parent);
+    bool trigger(CueId cue, const std::shared_ptr<const Project>& project, RunId parent,
+                 std::optional<MediaPoint> start = std::nullopt);
+    QString labelOf(CueId cue) const;
     void beginAction(RunId id);
     void requestEnd(RunId id, EngineEvent::Type outcome);
     void endRun(RunId id, EngineEvent::Type outcome);
@@ -120,6 +135,7 @@ private:
     std::map<RunId, std::unique_ptr<Record>> m_runs;
     std::unordered_map<CueId, RunId> m_byCue;
     CueId m_playhead;
+    std::unordered_map<CueId, MediaPoint> m_failures;
     ClockTime m_now{};
     RunId m_nextRun = 1;
     int m_depth = 0;

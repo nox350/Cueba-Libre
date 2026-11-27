@@ -32,6 +32,7 @@ public:
 
     static constexpr size_t kMaxPrepared = 4;
     static constexpr Duration kPollInterval{10000}; // relevé de l'état de la lecture : 10 ms
+    static constexpr Duration kPositionLogInterval{5000000}; // position au journal : toutes les 5 s (6b)
 
 private:
     struct Prepared {

@@ -1,4 +1,5 @@
 #include "engine/AudioExecutor.h"
+#include "core/ClockText.h"
 #include "log/Log.h"
 
 namespace cueba {
@@ -46,9 +47,17 @@ public:
             m_c.fail(QStringLiteral("Paramètres de cue Audio illisibles."));
             return;
         }
-        m_instance = m_e.takePrepared(m_c.cue());
+        const std::optional<MediaPoint> at = m_c.startPoint();
+        // « Lancer à… » : une instance neuve, chargée directement à la position (l'instance
+        // préparée pour le GO reste disponible pour lui).
+        m_instance = at ? nullptr : m_e.takePrepared(m_c.cue());
         if (!m_instance) {
-            auto created = audio->createInstance(audioSpecFor(m_c.cue(), *params));
+            AudioSourceSpec spec = audioSpecFor(m_c.cue(), *params);
+            if (at) {
+                spec.startAt = MediaTime(at->position.count());
+                spec.startPass = at->pass;
+            }
+            auto created = audio->createInstance(spec);
             if (!created.ok()) {
                 // Le moteur ne connaît que l'identifiant : le message nomme la sortie.
                 m_c.fail(created.error().code == ErrorCode::NotFound
@@ -70,13 +79,36 @@ public:
                                                params->loop.count == 0 ? QStringLiteral("∞") : QString::number(params->loop.count),
                                                QString::number(params->levelDb, 'f', 1),
                                                outputLabel(m_c.project(), params->output));
+        if (at)
+            qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : lancée à %2%3 (Début enregistré inchangé)")
+                                              .arg(cueLabel(m_c.cue()), formatClock(at->position), passText(at->pass));
+        m_lastLog = m_c.now();
         poll();
     }
 
     void pause() override
     {
-        if (m_instance)
+        if (m_instance) {
             m_instance->pause();
+            const PlaybackSnapshot s = m_instance->snapshot();
+            qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : en pause à %2%3")
+                                              .arg(cueLabel(m_c.cue()), formatClock(Duration(s.position.count())), passText(s.loopIndex));
+        }
+    }
+
+    Result<void> seek(Duration position) override
+    {
+        if (!m_instance || m_done)
+            return Error{ErrorCode::InvalidState, QStringLiteral("La cue « %1 » ne joue pas : pas de déplacement.").arg(cueLabel(m_c.cue()))};
+        const PlaybackSnapshot before = m_instance->snapshot();
+        if (auto r = m_instance->seek(MediaTime(position.count())); !r.ok())
+            return Error{r.error().code, QStringLiteral("« %1 » : %2").arg(cueLabel(m_c.cue()), r.error().message)};
+        qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : déplacée de %2 à %3%4%5")
+                                          .arg(cueLabel(m_c.cue()), formatClock(Duration(before.position.count())),
+                                               formatClock(position), passText(before.loopIndex),
+                                               before.state == PlaybackState::Paused ? QStringLiteral(", en pause") : QString());
+        m_lastLog = m_c.now();
+        return {};
     }
     void resume() override
     {
@@ -94,22 +126,59 @@ private:
             m_done = true;
             m_c.finish();
             return;
-        case PlaybackState::Error:
+        case PlaybackState::Error: {
             m_done = true;
-            m_c.fail(s.error ? s.error->message : QStringLiteral("Erreur de lecture audio."));
+            // Position remise au périphérique au moment de l'échec, retenue pour « Relancer à… » ;
+            // ce qui a été réellement entendu est un peu avant (latence du périphérique, tampons).
+            const MediaPoint where{Duration(s.position.count()), s.loopIndex};
+            qCWarning(lcEngine).noquote() << QStringLiteral("Cue « %1 » : échec à %2%3 (position remise au périphérique)")
+                                                 .arg(cueLabel(m_c.cue()), formatClock(where.position), passText(where.pass));
+            m_c.failAt(s.error ? s.error->message : QStringLiteral("Erreur de lecture audio."), where);
             return;
+        }
         case PlaybackState::Stopped:
             m_done = true; // arrêtée par le moteur audio (PANIC) : la cue s'arrête aussi
             m_c.interrupt();
             return;
-        default: m_c.schedule(AudioExecutor::kPollInterval, [this] { poll(); }); return;
+        default:
+            // Position au journal toutes les 5 s pendant la lecture (pour relire après coup).
+            if (s.state == PlaybackState::Running && m_c.now() - m_lastLog >= AudioExecutor::kPositionLogInterval) {
+                m_lastLog = m_c.now();
+                const QString total = s.duration ? QStringLiteral(" / %1").arg(formatClock(passLength(*s.duration))) : QString();
+                qCInfo(lcEngine).noquote() << QStringLiteral("Cue « %1 » : position %2%3%4")
+                                                  .arg(cueLabel(m_c.cue()), formatClock(Duration(s.position.count())), total,
+                                                       passText(s.loopIndex));
+            }
+            m_c.schedule(AudioExecutor::kPollInterval, [this] { poll(); });
+            return;
         }
+    }
+
+    // « , passe 2/3 » (« /∞ » en boucle infinie) ; rien pour une cue jouée une fois.
+    QString passText(int pass) const
+    {
+        const auto* params = m_c.cue().paramsAs<AudioParams>();
+        const int count = params ? params->loop.count : 1;
+        if (count == 1)
+            return {};
+        return QStringLiteral(", passe %1/%2").arg(pass + 1).arg(count == 0 ? QStringLiteral("∞") : QString::number(count));
+    }
+    // Longueur d'une passe : [Début, Fin[ bornée par la durée réelle du fichier.
+    Duration passLength(MediaTime fileDuration) const
+    {
+        const auto* params = m_c.cue().paramsAs<AudioParams>();
+        const Duration file(fileDuration.count());
+        if (!params)
+            return file;
+        const Duration end = params->out ? std::min(*params->out, file) : file;
+        return std::max(end - params->in, Duration(0));
     }
 
     RunContext& m_c;
     const AudioExecutor& m_e;
     std::unique_ptr<IPlaybackInstance> m_instance;
     bool m_done = false;
+    ClockTime m_lastLog{}; // dernière position notée au journal
 };
 
 } // namespace

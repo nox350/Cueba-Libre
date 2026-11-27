@@ -92,6 +92,7 @@ private:
         status.playhead = m_engine.playhead();
         for (const auto& [cue, state] : m_engine.activeStates())
             status.active.emplace(cue, state);
+        status.failures = m_engine.failurePoints();
         // Rien de neuf (relevé périodique d'une cue Audio, par exemple) : rien n'est envoyé à
         // l'interface, qui n'est pas réveillée cent fois par seconde pour rien.
         if (m_pending.empty() && m_published && status == m_lastStatus)
@@ -235,6 +236,34 @@ void EngineHost::resumeAll()
 void EngineHost::restart(CueId cue)
 {
     post([cue](CueEngine& e) { e.restart(cue); });
+}
+
+void EngineHost::seek(CueId cue, Duration position)
+{
+    postChecked([cue, position](CueEngine& e) { return e.seek(cue, position); });
+}
+
+void EngineHost::startAt(CueId cue, MediaPoint at)
+{
+    postChecked([cue, at](CueEngine& e) { return e.startAt(cue, at); });
+}
+
+void EngineHost::restartAtFailure(CueId cue, Duration before)
+{
+    postChecked([cue, before](CueEngine& e) { return e.restartAtFailure(cue, before); });
+}
+
+void EngineHost::postChecked(std::function<Result<void>(CueEngine&)> operation)
+{
+    QMetaObject::invokeMethod(
+        m_worker,
+        [w = m_worker, op = std::move(operation)] {
+            Result<void> result;
+            w->run([&](CueEngine& e) { result = op(e); });
+            if (!result.ok())
+                w->fail(result.error().message);
+        },
+        Qt::QueuedConnection);
 }
 
 CueRunState EngineHost::state(CueId cue) const

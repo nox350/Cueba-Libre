@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Clock.h"
+#include "core/Result.h"
 #include "model/Project.h"
 
 #include <cstdint>
@@ -9,6 +10,14 @@
 #include <unordered_map>
 
 namespace cueba {
+
+// Position dans une cue à média (étape 6b) : dans la passe « pass » (0 = première), à partir du
+// Début de la cue.
+struct MediaPoint {
+    Duration position{0};
+    int pass = 0;
+    friend bool operator==(const MediaPoint&, const MediaPoint&) = default;
+};
 
 // Services offerts par le moteur à une cue en cours d'exécution. « now() » est le temps
 // logique : l'instant prévu de l'événement en cours, pour que les enchaînements ne dérivent pas.
@@ -40,6 +49,17 @@ public:
     // Échec de l'action (fichier illisible, sortie perdue…) : la cue se termine en erreur, avec
     // ce message, de façon différée au même instant logique.
     virtual void fail(const QString& message) = 0;
+    // Échec d'une cue à média, avec la position remise au périphérique à cet instant (ce qui a
+    // été réellement entendu est un peu avant : latence du périphérique et tampons). Le moteur
+    // la retient pour « Relancer à… » (étape 6b).
+    virtual void failAt(const QString& message, MediaPoint where)
+    {
+        (void)where;
+        fail(message);
+    }
+    // « Lancer à… » ou relance après un échec (étape 6b) : position de départ demandée pour cette
+    // exécution (vide : depuis le Début). Le Début enregistré n'est jamais modifié.
+    virtual std::optional<MediaPoint> startPoint() const { return std::nullopt; }
 };
 
 // Issue d'un enfant, telle que vue par son parent.
@@ -72,6 +92,13 @@ public:
     // moteur lui-même, avec leur temps restant). Rien à faire pour une cue sans média.
     virtual void pause() {}
     virtual void resume() {}
+    // Déplacement dans la cue en cours ou en pause (étape 6b), à partir du Début, dans la passe
+    // en cours. Refusé par une cue sans média.
+    virtual Result<void> seek(Duration position)
+    {
+        (void)position;
+        return Error{ErrorCode::InvalidState, QStringLiteral("Cette cue n'a pas de média : pas de déplacement.")};
+    }
 };
 
 class ICueExecutor {

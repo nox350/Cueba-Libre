@@ -552,8 +552,8 @@ private slots:
         const auto snap = p->snapshot();
         QVERIFY2(snap.position >= MediaTime(1500000) && snap.position < MediaTime(1700000), qPrintable(QString::number(snap.position.count())));
         QCOMPARE(r.engine->active().size(), size_t(1));
-        QTRY_VERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Saut de 0:00.")));
-        QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("à 0:01.5 : premier échantillon remis à « Nom lisible de carte-a »")));
+        QTRY_VERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Saut de 00:00.")));
+        QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("à 00:01.5 : premier échantillon remis à « Nom lisible de carte-a »")));
         // Aucune fin ni arrêt annoncé à la cue pour la voix qui a cédé.
         r.engine->deliverPendingEvents();
         for (const PlaybackEvent& e : events)
@@ -637,7 +637,7 @@ private slots:
         QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
         auto beyond = p->seek(MediaTime(2000000));
         QVERIFY(!beyond.ok());
-        QCOMPARE(beyond.error().message, QStringLiteral("Position au-delà de la Fin (0:02.0) : pas de déplacement."));
+        QCOMPARE(beyond.error().message, QStringLiteral("Position au-delà de la Fin (00:02.0) : pas de déplacement."));
         auto before = p->seek(MediaTime(-1));
         QVERIFY(!before.ok());
         QCOMPARE(before.error().message, QStringLiteral("Position avant le Début : pas de déplacement."));

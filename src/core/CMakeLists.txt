@@ -1,6 +1,7 @@
 add_library(cueba_core STATIC
     AtomicFile.h AtomicFile.cpp
     Clock.h Clock.cpp
+    ClockText.h ClockText.cpp
     Id.h
     JsonUtil.h
     Result.h)
