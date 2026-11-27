@@ -267,6 +267,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
             [this](const QString& id) { setTransportTarget(CueId::fromString(id)); });
     connect(m_controlPanel, &ControlPanel::seekRequested, this,
             [this](const QString& id, Duration position) { seekTarget(CueId::fromString(id), position); });
+    connect(m_controlPanel, &ControlPanel::seekCancelled, this,
+            [] { qCInfo(lcUi).noquote() << "Glissement sur la barre de saut annulé : aucun saut"; });
     connect(m_controlPanel, &ControlPanel::goToRequested, this,
             [this](const QString& id, const QString& text) { goToTarget(CueId::fromString(id), text); });
     m_model->setProbing(m_probe != nullptr);

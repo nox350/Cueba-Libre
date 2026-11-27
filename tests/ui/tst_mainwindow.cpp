@@ -1164,8 +1164,15 @@ private slots:
         bar->resize(300, 14);
         QTest::mousePress(bar, Qt::LeftButton, {}, QPoint(30, 7));
         QVERIFY(bar->isDragging() && bar->hasFocus());
-        QTest::keyClick(r.w->windowHandle(), Qt::Key_Escape);
-        QVERIFY(!bar->isDragging());
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false\ncueba.ui.info=true"));
+        {
+            test::LogCapture log;
+            QTest::keyClick(r.w->windowHandle(), Qt::Key_Escape);
+            QVERIFY(!bar->isDragging());
+            // Noté au journal : on peut savoir après coup si un Échap a annulé un glissement.
+            QVERIFY(log.contains(QStringLiteral("cueba.ui"), QStringLiteral("Glissement sur la barre de saut annulé : aucun saut")));
+        }
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
         QTest::mouseRelease(bar, Qt::LeftButton, {}, QPoint(30, 7));
         r.w->engine().sync();
         QCOMPARE(r.played(r.a).seeks.size(), size_t(1));

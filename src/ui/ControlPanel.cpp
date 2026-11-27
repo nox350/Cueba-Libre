@@ -101,7 +101,10 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
         }
         emit seekRequested(cue, position);
     });
-    connect(m_targetBar, &SeekBar::seekCancelled, this, [this] { m_gestureCue.clear(); });
+    connect(m_targetBar, &SeekBar::seekCancelled, this, [this] {
+        m_gestureCue.clear();
+        emit seekCancelled();
+    });
     // Cadenas : une action réelle de la fenêtre (règle I2), cochable, portée par le bouton.
     QAction* unlock = actions.unlockSeekBar ? actions.unlockSeekBar : new QAction(this);
     unlock->setCheckable(true);

@@ -81,6 +81,7 @@ signals:
     // Étape 6b. cueId : la cible au début du geste (clic sur la barre, saisie dans « Aller à »).
     void seekRequested(const QString& cueId, cueba::Duration position);
     void goToRequested(const QString& cueId, const QString& text);
+    void seekCancelled(); // glissement annulé (Échap, ou la cible ne joue plus)
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
