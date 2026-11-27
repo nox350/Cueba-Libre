@@ -1,6 +1,12 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 8.d : compteurs réels pour les mesures P2 et N11)
+- Par sortie ouverte, mesurés sans allocation ni verrou dans le temps réel : appels de rendu, **appels en retard** (plus de 1,5 période après le précédent), **charge maximale** du rendu (durée / période), **sous-alimentations des voix** (décodage en retard), et **fréquence réellement consommée** (compteur de trames contre l'horloge monotone du système, depuis le premier rendu) ; la différence entre deux cartes donne leur dérive (N11). Une ligne « Mesures « … » » au journal par sortie, chaque minute.
+
+### Corrigé (8.d)
+- La colonne « Décrochages » de la fenêtre Périphériques affichait toujours **0** sans rien mesurer (aucun compteur derrière) : elle montre désormais les appels en retard et les sous-alimentations réels.
+
 ### Ajouté (étape 8.c : reliaison par carte physique, K31)
 - Le backend PipeWire donne la **carte physique** de chaque sortie (`device.name` de la carte, par exemple `alsa_card.pci-0000_01_00.1`) ; elle est retenue dans le patch (clé facultative `card`, comme `deviceName` ; aucun changement de version des préférences).
 - Quand le périphérique d'une sortie est absent et qu'un périphérique présent est **sur la même carte**, avec assez de canaux, la fenêtre Périphériques propose « Relier à « … » (même carte) » (cas réel : la HDMI NVIDIA passée de `…hdmi-stereo-extra1` à `…hdmi-stereo`, et de « HDMI 2 » à « HDMI »). À défaut, un périphérique présent **du même nom lisible** sur une autre carte est proposé, avec un avertissement. **Jamais appliqué sans clic** ; refusé en Mode Spectacle (bouton inactif, et refus dans la logique).

@@ -218,7 +218,8 @@ void DevicesWindow::fillDevices()
                 format = QStringLiteral("%1 Hz, tampon de %2 trames").arg(fr.toString(d.sampleRate)).arg(d.bufferFrames);
                 if (d.reportedLatency)
                     format += QStringLiteral(", latence %1 ms").arg(fr.toString(double(d.reportedLatency->count()) / 1000.0, 'f', 1));
-                xruns = QString::number(d.xruns);
+                // Compteurs réels (étape 8) : appels en retard et voix sous-alimentées.
+                xruns = QStringLiteral("%1 en retard · %2 sous-alim.").arg(d.lateRenders).arg(d.voiceUnderruns);
             }
         m_devices->setItem(r, DevFormat, textItem(format));
         m_devices->setItem(r, DevXruns, textItem(xruns));

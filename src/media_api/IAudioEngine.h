@@ -77,7 +77,16 @@ struct AudioDeviceDiagnostics {
     int sampleRate = 0;
     int bufferFrames = 0;
     std::optional<Duration> reportedLatency; // vide si le backend ne la fournit pas
-    std::uint64_t xruns = 0;
+    // Compteurs réels depuis l'ouverture de la sortie (étape 8, mesure P2) :
+    std::uint64_t renders = 0;        // appels de rendu du flux temps réel
+    std::uint64_t lateRenders = 0;    // appels arrivés plus de 1,5 période après le précédent
+    std::uint64_t voiceUnderruns = 0; // rendus où une voix n'avait pas assez d'échantillons (décodage en retard)
+    double maxRenderLoad = 0.0;       // durée maximale d'un rendu / durée d'une période (0 … 1+)
+    // Fréquence réellement consommée, d'après le compteur de trames et l'horloge monotone du
+    // système depuis le premier rendu (vide : moins de 10 s de mesure). La différence entre deux
+    // cartes donne leur dérive relative (N11).
+    std::optional<double> measuredRate;
+    Duration measuredOver{0};
 };
 struct AudioDiagnostics {
     std::vector<AudioDeviceDiagnostics> devices;

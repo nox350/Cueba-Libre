@@ -55,11 +55,20 @@ struct OutputDevice {
     std::array<std::atomic<float>, kMaxChannels> meterPeak{};
     std::array<std::atomic<std::uint64_t>, kMaxChannels> meterClips{};
     std::array<std::uint64_t, kMaxChannels> lastClip{}; // thread de contrôle ; remis à zéro avec un mixeur neuf
+    // Mesures réelles (étape 8, P2 et N11), remises à zéro à chaque ouverture. Écrites par le temps
+    // réel sans verrou (atomiques), lues par le thread de contrôle et l'interface.
+    std::atomic<std::uint64_t> lateRenders{0};
+    std::atomic<std::int64_t> maxRenderUs{0};
+    std::atomic<std::uint64_t> voiceUnderruns{0}; // thread de contrôle
+    std::atomic<std::uint64_t> firstFrame{0};
+    std::atomic<std::int64_t> firstTimeUs{0};     // 0 : aucun rendu encore
 
     struct Renderer final : IRenderer {
         OutputDevice* device = nullptr;
         const IClock* clock = nullptr;
         Mixer* mixer = nullptr; // fixé avant l'ouverture du flux
+        int rate = 48000;
+        std::int64_t lastUs = 0; // temps réel seulement
         void render(float* out, std::uint32_t frames) noexcept override
         {
             const std::int64_t t = std::chrono::duration_cast<std::chrono::microseconds>(clock->now().time_since_epoch()).count();
@@ -68,8 +77,20 @@ struct OutputDevice {
             device->pairFrame.store(frame, std::memory_order_relaxed);
             device->pairTimeUs.store(t, std::memory_order_relaxed);
             device->seq.fetch_add(1, std::memory_order_release);
+            // Mesures (sans allocation ni verrou) : appel en retard, première paire trame/instant.
+            const std::int64_t periodUs = static_cast<std::int64_t>(frames) * 1000000 / rate;
+            if (lastUs != 0 && t - lastUs > periodUs + periodUs / 2)
+                device->lateRenders.fetch_add(1, std::memory_order_relaxed);
+            lastUs = t;
+            if (device->firstTimeUs.load(std::memory_order_relaxed) == 0) {
+                device->firstFrame.store(frame, std::memory_order_relaxed);
+                device->firstTimeUs.store(t, std::memory_order_release);
+            }
             mixer->render(out, frames);
             device->renders.fetch_add(1, std::memory_order_relaxed);
+            const std::int64_t took = std::chrono::duration_cast<std::chrono::microseconds>(clock->now().time_since_epoch()).count() - t;
+            if (took > device->maxRenderUs.load(std::memory_order_relaxed))
+                device->maxRenderUs.store(took, std::memory_order_relaxed);
         }
     };
     Renderer renderer;
@@ -119,6 +140,7 @@ struct Source {
     std::vector<std::pair<int, std::int64_t>> passStarts{{0, 0}};
     int publishedLoop = 0; // thread de décodage seulement
     std::atomic<float> meterPeak{0.0f};       // vumètre de la cue (voir OutputDevice::meterPeak)
+    std::uint64_t seenUnderruns = 0;          // thread de contrôle : sous-alimentations déjà comptées
     std::atomic<std::uint64_t> meterClips{0}; // relevés où la crête de la voix dépassait 0 dBFS
     std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
     std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
@@ -207,6 +229,62 @@ struct AudioEngine::Impl {
         return snap;
     }
 
+    AudioDeviceDiagnostics diagnosticsOf(const OutputDevice& o) const
+    {
+        AudioDeviceDiagnostics x;
+        x.persistentId = o.id;
+        x.sampleRate = config.sampleRate;
+        x.bufferFrames = config.periodFrames;
+        x.renders = o.renders.load(std::memory_order_relaxed);
+        x.lateRenders = o.lateRenders.load(std::memory_order_relaxed);
+        x.voiceUnderruns = o.voiceUnderruns.load(std::memory_order_relaxed);
+        const double periodUs = double(config.periodFrames) * 1e6 / config.sampleRate;
+        x.maxRenderLoad = double(o.maxRenderUs.load(std::memory_order_relaxed)) / periodUs;
+        const std::int64_t t0 = o.firstTimeUs.load(std::memory_order_acquire);
+        if (t0 != 0) {
+            std::uint64_t frame = 0;
+            std::int64_t t = 0;
+            for (int tries = 0; tries < 100; ++tries) {
+                const std::uint64_t a = o.seq.load(std::memory_order_acquire);
+                if (a & 1)
+                    continue;
+                frame = o.pairFrame.load(std::memory_order_relaxed);
+                t = o.pairTimeUs.load(std::memory_order_relaxed);
+                if (o.seq.load(std::memory_order_acquire) == a)
+                    break;
+            }
+            x.measuredOver = Duration(t - t0);
+            if (t - t0 >= 10000000) // 10 s au moins
+                x.measuredRate = double(frame - o.firstFrame.load(std::memory_order_relaxed)) * 1e6 / double(t - t0);
+        }
+        return x;
+    }
+
+    // Journal des mesures (étape 8, P2 et N11), une ligne par sortie ouverte, chaque minute.
+    void logDiagnostics()
+    {
+        std::lock_guard lock(devicesMutex);
+        for (const auto& [id, o] : outputs) {
+            if (o->handle < 0 || o->lost)
+                continue;
+            const AudioDeviceDiagnostics x = diagnosticsOf(*o);
+            const QString rate = x.measuredRate
+                                     ? QStringLiteral("%1 Hz (%2 ppm par rapport à l'horloge du système, sur %3 s)")
+                                           .arg(*x.measuredRate, 0, 'f', 3)
+                                           .arg((*x.measuredRate / config.sampleRate - 1.0) * 1e6, 0, 'f', 2)
+                                           .arg(x.measuredOver.count() / 1000000)
+                                     : QStringLiteral("mesure en cours");
+            qCInfo(lcAudio).noquote() << QStringLiteral("Mesures « %1 » : %2 rendus, %3 en retard (> 1,5 période), charge max %4 %, "
+                                                        "%5 sous-alimentation(s) de voix, fréquence réelle %6")
+                                             .arg(o->description)
+                                             .arg(x.renders)
+                                             .arg(x.lateRenders)
+                                             .arg(x.maxRenderLoad * 100.0, 0, 'f', 1)
+                                             .arg(x.voiceUnderruns)
+                                             .arg(rate);
+        }
+    }
+
     void queueEvent(PlaybackEvent::Type type, const Source& s)
     {
         std::lock_guard lock(eventsMutex);
@@ -233,6 +311,13 @@ struct AudioEngine::Impl {
                 o.description = info.name;
         o.renderer.device = &o;
         o.renderer.clock = &clock;
+        o.renderer.rate = config.sampleRate;
+        o.renderer.lastUs = 0;
+        o.lateRenders = 0;
+        o.maxRenderUs = 0;
+        o.voiceUnderruns = 0;
+        o.firstTimeUs = 0;
+        o.renders = 0;
         o.renderer.mixer = mixer.get();
         o.seq = 0;
         o.pairTimeUs = 0;
@@ -267,6 +352,8 @@ struct AudioEngine::Impl {
             collectMeters();
             if (++tick % 25 == 0) // toutes les 50 ms
                 watchOutputs();
+            if (tick % 30000 == 0) // chaque minute environ
+                logDiagnostics();
             dropFinished();
         }
     }
@@ -301,6 +388,12 @@ struct AudioEngine::Impl {
         for (auto& s : sources) {
             if (!s->mixer || s->voice < 0 || s->voiceDone)
                 continue;
+            // Sous-alimentations de la voix (décodage en retard) : ajoutées au compteur de sa sortie.
+            const std::uint64_t under = s->mixer->underruns(s->voice);
+            if (under > s->seenUnderruns && s->device) {
+                s->device->voiceUnderruns.fetch_add(under - s->seenUnderruns, std::memory_order_relaxed);
+                s->seenUnderruns = under;
+            }
             const float peak = s->mixer->takeVoicePeak(s->voice);
             raise(s->meterPeak, peak);
             if (peak > 1.0f)
@@ -916,17 +1009,14 @@ void AudioEngine::panic(Duration fade)
         }
 }
 
+void AudioEngine::logDiagnosticsForTest() { d->logDiagnostics(); }
+
 AudioDiagnostics AudioEngine::diagnostics() const
 {
     AudioDiagnostics diag;
     std::lock_guard lock(d->devicesMutex);
-    for (const auto& [id, o] : d->outputs) {
-        AudioDeviceDiagnostics x;
-        x.persistentId = id;
-        x.sampleRate = d->config.sampleRate;
-        x.bufferFrames = d->config.periodFrames;
-        diag.devices.push_back(x);
-    }
+    for (const auto& [id, o] : d->outputs)
+        diag.devices.push_back(d->diagnosticsOf(*o));
     return diag;
 }
 

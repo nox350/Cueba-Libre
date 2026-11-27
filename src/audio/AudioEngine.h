@@ -60,6 +60,8 @@ public:
 
     // État d'un flux de sortie ouvert (diagnostic, tests) ; vide si la sortie n'est pas ouverte.
     std::optional<StreamStatus> outputStatus(const QString& deviceId) const;
+    // Écrit tout de suite la ligne de mesures de chaque sortie (sinon : chaque minute). Tests.
+    void logDiagnosticsForTest();
     const Config& config() const;
 
     struct Impl; // public pour l'implémentation des instances (AudioEngine.cpp), opaque ailleurs

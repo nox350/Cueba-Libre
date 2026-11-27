@@ -730,6 +730,61 @@ private slots:
         QVERIFY(again->snapshot().position >= MediaTime(2000000));
     }
 
+    void realCountersForP2AndDrift()
+    {
+        // Étape 8 (P2, N11) : compteurs réels par sortie. Avec l'horloge du test, chaque tampon de
+        // 240 trames dure exactement 5 ms : aucun appel en retard, fréquence mesurée 48 000 Hz.
+        // Un trou de 20 ms entre deux appels : un appel en retard. Un anneau de décodage minuscule
+        // face à de gros tampons : sous-alimentations de la voix, comptées pour sa sortie.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_tone);
+        spec.loop.count = 0;
+        auto p = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        (void)r.renderUntil("carte-a", [] { return false; }, 2400); // 12 s
+        AudioDeviceDiagnostics d = r.engine->diagnostics().devices.at(0);
+        QCOMPARE(d.lateRenders, std::uint64_t(0));
+        QVERIFY(d.renders >= 2400);
+        QVERIFY(d.measuredRate.has_value());
+        QVERIFY2(std::fabs(*d.measuredRate - 48000.0) < 0.01, qPrintable(QString::number(*d.measuredRate, 'f', 4)));
+        QVERIFY(d.measuredOver >= Duration(11000000));
+        {
+            // Journal : une ligne par sortie ouverte (appelée ici directement).
+            test::LogCapture log;
+            r.engine->logDiagnosticsForTest();
+            QVERIFY2(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("Mesures « Nom lisible de carte-a » : ")),
+                     qPrintable(log.lines().join(QLatin1Char('\n'))));
+            QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("0 en retard (> 1,5 période)")));
+            QVERIFY(log.contains(QStringLiteral("cueba.audio"), QStringLiteral("fréquence réelle 48000.000 Hz (0.00 ppm")));
+        }
+        // Un trou de 20 ms : un appel en retard, et la fréquence mesurée baisse (le trou compte :
+        // une mesure de dérive n'est fiable qu'avec 0 appel en retard).
+        r.clock.advance(Duration(20000));
+        (void)r.backend->render(QStringLiteral("carte-a"), 240);
+        d = r.engine->diagnostics().devices.at(0);
+        QCOMPARE(d.lateRenders, std::uint64_t(1));
+        QVERIFY(*d.measuredRate < 48000.0);
+        p.reset();
+
+        // Sous-alimentations : anneau de 10 ms, tampons de 4 096 trames.
+        auto b = std::make_unique<TestBackend>();
+        TestBackend* backend = b.get();
+        backend->list = {device("carte-a", 2)};
+        test::ManualClock clock;
+        AudioEngine::Config config;
+        config.bufferSeconds = 0.01;
+        AudioEngine engine(std::move(b), clock, config);
+        QVERIFY(engine.applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto q = std::move(engine.createInstance(r.spec(m_long))).value();
+        QVERIFY(q->start(clock.now()).ok());
+        for (int i = 0; i < 20; ++i) {
+            (void)backend->render(QStringLiteral("carte-a"), 4096);
+            clock.advance(Duration(85333));
+        }
+        QTRY_VERIFY(engine.diagnostics().devices.at(0).voiceUnderruns > 0);
+    }
+
     void panicAndErrors()
     {
         Rig r;
