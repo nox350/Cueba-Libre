@@ -19,6 +19,9 @@ struct AudioDeviceInfo {
     std::vector<QString> channelNames; // vide si le backend ne les fournit pas
     bool connected = false;
     bool isDefault = false;
+    // Carte physique qui porte cette sortie (PipeWire : « device.name » de la carte, par exemple
+    // alsa_card.pci-0000_01_00.1), stable quand le port ou le profil change (K31). Vide : inconnue.
+    QString card;
 };
 
 // Sortie logique du projet (« Façade », « Retours »…) reliée à un périphérique physique par la

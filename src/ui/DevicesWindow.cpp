@@ -306,10 +306,12 @@ void DevicesWindow::fillOutputs()
         const auto proposal = std::find_if(proposals.begin(), proposals.end(), [&](const PatchProposal& p) { return p.output == id; });
         if (proposal != proposals.end()) {
             const PatchProposal p = *proposal;
-            auto* button = new QPushButton(QStringLiteral("Relier comme dans « %1 »").arg(p.fromProject), m_outputs);
+            auto* button = new QPushButton(p.label(), m_outputs);
             button->setObjectName(QStringLiteral("outputProposal"));
-            button->setToolTip(QStringLiteral("Proposition, appliquée seulement si vous cliquez : périphérique %1, %2.")
-                                   .arg(p.point.device, channelRange(p.point.firstChannel, s.channels)));
+            button->setToolTip(QStringLiteral("Proposition, appliquée seulement si vous cliquez : périphérique %1, %2.%3")
+                                   .arg(p.point.deviceName.isEmpty() ? p.point.device : p.point.deviceName,
+                                        channelRange(p.point.firstChannel, s.channels),
+                                        p.warning.isEmpty() ? QString() : QStringLiteral(" ") + p.warning));
             button->setEnabled(!locked);
             connect(button, &QPushButton::clicked, this, [this, p] { report(m_c.applyProposals({p})); });
             m_outputs->setCellWidget(r, OutProposal, button);

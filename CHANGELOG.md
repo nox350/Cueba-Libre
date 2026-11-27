@@ -1,6 +1,10 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 8.c : reliaison par carte physique, K31)
+- Le backend PipeWire donne la **carte physique** de chaque sortie (`device.name` de la carte, par exemple `alsa_card.pci-0000_01_00.1`) ; elle est retenue dans le patch (clé facultative `card`, comme `deviceName` ; aucun changement de version des préférences).
+- Quand le périphérique d'une sortie est absent et qu'un périphérique présent est **sur la même carte**, avec assez de canaux, la fenêtre Périphériques propose « Relier à « … » (même carte) » (cas réel : la HDMI NVIDIA passée de `…hdmi-stereo-extra1` à `…hdmi-stereo`, et de « HDMI 2 » à « HDMI »). À défaut, un périphérique présent **du même nom lisible** sur une autre carte est proposé, avec un avertissement. **Jamais appliqué sans clic** ; refusé en Mode Spectacle (bouton inactif, et refus dans la logique).
+
 ### Corrigé (étape 8.b : saisie des nombres décimaux)
 - **Niveau (dB) de l'inspecteur** : la case suivait le format français et ignorait le point (« -6.5 » devenait **-65 dB**). Elle accepte désormais la virgule et le point (`DecimalSpinBox`), quel que soit le format du système.
 - Vérifié champ par champ, avec un test chacun : Début, Fin, fondus d'entrée et de sortie, pré- et post-attente, durée d'une Attente, « Aller à », « Lancer à… », « reprendre N secondes avant » acceptent `30.5`, `30,5`, `1:02,5`, `1:02.75`, et refusent clairement (message, rien d'enregistré, champ remis) `30;5`, `30,`, `30.5.1`, `30,5,1`, `trente`, `3O,5`, `1:75`, `-30,5`. Le gain de la grille de routage acceptait déjà les deux.

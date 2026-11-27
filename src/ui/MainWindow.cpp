@@ -352,7 +352,7 @@ void MainWindow::applyAudioPatch()
     const AudioPatch previous = m_patch.engine;
     m_knownDevices = m_audio ? m_audio->devices() : std::vector<AudioDeviceInfo>{};
     // Nom lisible des périphériques présents, retenu pour le montrer pendant une absence (K31).
-    if (Preferences named = withDeviceNamesRemembered(m_prefs, m_knownDevices); named != m_prefs) {
+    if (Preferences named = withDeviceInfoRemembered(m_prefs, m_knownDevices); named != m_prefs) {
         if (auto r = m_prefsStore->save(named); r.ok())
             m_prefs = std::move(named);
         else
@@ -434,7 +434,7 @@ DevicesWindow* MainWindow::openDevicesWindow()
         c.diagnostics = [this] { return m_audio ? m_audio->diagnostics() : AudioDiagnostics{}; };
         c.project = [this]() -> const Project& { return m_dispatcher->project(); };
         c.patch = [this]() -> const PatchResolution& { return m_patch; };
-        c.proposals = [this] { return audioPatchProposals(m_dispatcher->project(), m_prefs); };
+        c.proposals = [this] { return audioPatchProposals(m_dispatcher->project(), m_prefs, m_knownDevices); };
         c.locked = [this] { return m_dispatcher->mode() == AppMode::Show; };
         c.setPoint = [this](AudioOutputDefId id, std::optional<AudioPatchPoint> point) { return setAudioPatchPoint(id, std::move(point)); };
         c.applyProposals = [this](const std::vector<PatchProposal>& p) { return applyPatchProposals(p); };

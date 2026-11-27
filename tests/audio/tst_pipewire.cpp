@@ -66,6 +66,15 @@ private slots:
                 QCOMPARE(d.name, QStringLiteral("Cueba-Test-Moteur"));
             }
         QVERIFY(found);
+        // K31 (étape 8.c) : chaque sortie ALSA réelle donne sa carte physique (« device.name » de
+        // la carte PipeWire) ; la sortie virtuelle n'en a pas (aucune carte).
+        for (const auto& d : backend->devices()) {
+            if (d.persistentId.startsWith(QLatin1String("alsa_output.")))
+                QVERIFY2(d.card.startsWith(QLatin1String("alsa_card.")), qPrintable(d.persistentId + QStringLiteral(" → ") + d.card));
+            if (d.persistentId == QLatin1String(kSink))
+                QVERIFY(d.card.isEmpty());
+            qInfo().noquote() << "Sortie" << d.persistentId << "carte" << (d.card.isEmpty() ? QStringLiteral("(aucune)") : d.card);
+        }
 
         SteadyClock clock;
         AudioEngine engine(std::move(backend), clock);

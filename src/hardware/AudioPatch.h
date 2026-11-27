@@ -43,13 +43,22 @@ struct PatchResolution {
     QStringList unusableNames() const;     // non reliées, ou canaux insuffisants
 };
 
-// Proposition, jamais appliquée d'elle-même : une sortie non reliée de ce projet porte le même nom
-// (casse confondue) qu'une sortie reliée d'un autre projet de cette machine.
+// Proposition, jamais appliquée d'elle-même (un clic de l'opérateur, refusé en Mode Spectacle) :
+//  - OtherProject : une sortie non reliée de ce projet porte le même nom (casse confondue) qu'une
+//    sortie reliée d'un autre projet de cette machine ;
+//  - SameCard (K31) : le périphérique d'une sortie est absent, mais un périphérique présent est sur
+//    la même carte physique, avec assez de canaux (port ou profil changé : HDMI…) ;
+//  - SameName (K31) : à défaut, un périphérique présent porte le même nom lisible, sur une autre
+//    carte (ou une carte inconnue) : proposé avec un avertissement.
 struct PatchProposal {
+    enum class Reason { OtherProject, SameCard, SameName };
     AudioOutputDefId output;
     QString outputName;
     AudioPatchPoint point;
     QString fromProject;
+    Reason reason = Reason::OtherProject;
+    QString warning = {}; // vide : aucun
+    QString label() const; // texte du bouton, en français
 };
 
 // État de chaque sortie et patch du moteur. legacyAllowed : le projet a été lu dans un format
@@ -59,16 +68,20 @@ struct PatchProposal {
 PatchResolution resolveAudioPatch(const Project& project, const Preferences& prefs, bool legacyAllowed,
                                   const std::vector<AudioDeviceInfo>& devices);
 
-std::vector<PatchProposal> audioPatchProposals(const Project& project, const Preferences& prefs);
+// devices : liste réelle du moteur (propositions « même carte » / « même nom » pour les sorties dont
+// le périphérique est absent) ; vide : seulement les propositions venant des autres projets.
+std::vector<PatchProposal> audioPatchProposals(const Project& project, const Preferences& prefs,
+                                               const std::vector<AudioDeviceInfo>& devices = {});
 
 // Après l'enregistrement d'un projet migré au format 3 : les sorties reliées par l'ancien réglage
 // reçoivent ce réglage dans leur patch propre (rien ne change de sortie). L'ancien réglage reste.
 Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& project);
 
-// Retient le nom lisible des périphériques reliés présents (tous projets), pour le montrer pendant
-// une absence au lieu de l'identifiant PipeWire (K31). Ce n'est pas une modification du patch :
-// aucun verrou. Renvoie les préférences inchangées si aucun nom n'a changé.
-Preferences withDeviceNamesRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices);
+// Retient le nom lisible et la carte physique des périphériques reliés présents (tous projets) :
+// le nom est montré pendant une absence au lieu de l'identifiant PipeWire, la carte sert à
+// proposer une reliaison (K31). Ce n'est pas une modification du patch : aucun verrou. Renvoie les
+// préférences inchangées si rien n'a changé.
+Preferences withDeviceInfoRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices);
 
 // Nom montré dans les propositions, mis à jour (par exemple après le premier enregistrement). Ce
 // n'est pas une modification du patch : aucun verrou.

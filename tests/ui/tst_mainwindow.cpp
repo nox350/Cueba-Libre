@@ -2193,6 +2193,43 @@ private slots:
         return -1;
     }
 
+    void devicesWindowProposesTheSameCardAfterAPortChange()
+    {
+        // K31 (étape 8.c) : la sortie HDMI change de nœud sur la même carte ; la fenêtre propose
+        // « Relier à « … » (même carte) », rien ne change sans clic, bouton inactif en Spectacle.
+        auto audio = std::make_shared<test::FakeAudio>();
+        AudioDeviceInfo oldHdmi = realDevice("alsa_output.pci-0000_01_00.1.hdmi-stereo-extra1", "Digital Stereo (HDMI 2)", 2);
+        oldHdmi.card = QStringLiteral("alsa_card.pci-0000_01_00.1");
+        AudioDeviceInfo newHdmi = realDevice("alsa_output.pci-0000_01_00.1.hdmi-stereo", "Stéréo numérique (HDMI)", 2);
+        newHdmi.card = oldHdmi.card;
+        audio->deviceList = {oldHdmi};
+        QTemporaryDir dir;
+        MainWindow w(nullptr, dir.filePath(QStringLiteral("prefs.json")), audioServices(audio));
+        w.setShowModeConfirm([](const QString&) { return true; });
+        const AudioOutputDef output = w.dispatcher().project().audioOutputs().front();
+        QVERIFY(w.setAudioPatchPoint(output.id, AudioPatchPoint{oldHdmi.persistentId, 1, {}}).ok());
+        QCOMPARE(w.preferences().audioPatch.begin()->second.outputs.begin()->second.card, oldHdmi.card); // carte retenue
+        DevicesWindow* win = w.openDevicesWindow();
+        audio->deviceList = {newHdmi};
+        w.checkAudioDevices();
+        QTRY_VERIFY(win->outputsTable()->cellWidget(0, 5) && qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5)));
+        auto* button = qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5));
+        QCOMPARE(button->text(), QStringLiteral("Relier à « Stéréo numérique (HDMI) » (même carte)"));
+        QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::DeviceAbsent); // rien sans clic
+        QCOMPARE(audio->patches.back()[0].devicePersistentId, oldHdmi.persistentId);
+        // Spectacle : bouton inactif, et la logique refuse.
+        w.enterShowMode();
+        QTRY_VERIFY(qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5)) &&
+                    !win->outputsTable()->cellWidget(0, 5)->isEnabled());
+        QCOMPARE(w.applyPatchProposals(audioPatchProposals(w.dispatcher().project(), w.preferences(), audio->deviceList)).error().code,
+                 ErrorCode::LockedInShowMode);
+        QVERIFY(w.leaveShowMode().ok());
+        QTRY_VERIFY(qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5)) && win->outputsTable()->cellWidget(0, 5)->isEnabled());
+        qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5))->click();
+        QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
+        QCOMPARE(audio->patches.back()[0].devicePersistentId, newHdmi.persistentId);
+    }
+
     void devicesWindowPatchesAndIndicator()
     {
         auto audio = std::make_shared<test::FakeAudio>();

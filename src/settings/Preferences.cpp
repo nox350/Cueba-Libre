@@ -97,6 +97,8 @@ QByteArray serializePreferences(const Preferences& prefs)
                               {QStringLiteral("outputName"), point.outputName}};
                 if (!point.deviceName.isEmpty()) // facultatif : absent des fichiers écrits avant K31
                     o.insert(QStringLiteral("deviceName"), point.deviceName);
+                if (!point.card.isEmpty()) // facultatif (étape 8)
+                    o.insert(QStringLiteral("card"), point.card);
                 outputs.insert(outputId, o);
             }
             projects.insert(projectId, QJsonObject{{QStringLiteral("projectName"), patch.projectName},
@@ -183,7 +185,8 @@ Result<Preferences> parsePreferences(const QByteArray& data)
                     return invalid(QStringLiteral("patch audio de la sortie « %1 »").arg(o.key()));
                 project.outputs.emplace(o.key(), AudioPatchPoint{oo.value(u"device").toString(), static_cast<int>(*first),
                                                                  oo.value(u"outputName").toString(),
-                                                                 oo.value(u"deviceName").toString()});
+                                                                 oo.value(u"deviceName").toString(),
+                                                                 oo.value(u"card").toString()});
             }
             prefs.audioPatch.emplace(p.key(), std::move(project));
         }

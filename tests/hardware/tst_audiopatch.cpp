@@ -170,11 +170,11 @@ private slots:
         QVERIFY(prefs.audioPatch.at(p.id().toString()).outputs.at(r.principale.id.toString()).deviceName.isEmpty());
 
         // Présents : noms retenus (le HDMI, débranché dans la liste, n'apprend rien).
-        const Preferences named = withDeviceNamesRemembered(prefs, r.devices);
+        const Preferences named = withDeviceInfoRemembered(prefs, r.devices);
         const auto& outputs = named.audioPatch.at(p.id().toString()).outputs;
         QCOMPARE(outputs.at(r.principale.id.toString()).deviceName, QStringLiteral("Razer BlackShark"));
         QVERIFY(outputs.at(r.retours.id.toString()).deviceName.isEmpty());
-        QCOMPARE(withDeviceNamesRemembered(named, r.devices), named); // rien de nouveau : inchangé
+        QCOMPARE(withDeviceInfoRemembered(named, r.devices), named); // rien de nouveau : inchangé
 
         // Razer débranché (disparu de la liste) : nom lisible, jamais l'identifiant.
         const std::vector<AudioDeviceInfo> unplugged{r.devices[1], r.devices[2]};
@@ -184,15 +184,83 @@ private slots:
         QCOMPARE(s.deviceName, QStringLiteral("Razer BlackShark"));
         QVERIFY2(s.describe().contains(QStringLiteral("→ Razer BlackShark : périphérique absent")), qPrintable(s.describe()));
         QVERIFY(!s.describe().contains(QStringLiteral("razer :")));
-        QCOMPARE(withDeviceNamesRemembered(named, unplugged), named); // une absence n'efface pas le nom
+        QCOMPARE(withDeviceInfoRemembered(named, unplugged), named); // une absence n'efface pas le nom
         // Aucun nom connu (patch écrit avant K31, périphérique absent) : l'identifiant, faute de mieux.
         QCOMPARE(statusOf(resolveAudioPatch(p, prefs, false, unplugged), r.principale.id).deviceName, QString());
         QVERIFY(statusOf(resolveAudioPatch(p, prefs, false, unplugged), r.principale.id).describe().contains(QStringLiteral("→ razer")));
         // Le périphérique change de nom lisible : le nouveau nom est retenu.
         std::vector<AudioDeviceInfo> renamed = r.devices;
         renamed[0].name = QStringLiteral("Razer (renommé)");
-        QCOMPARE(withDeviceNamesRemembered(named, renamed).audioPatch.at(p.id().toString()).outputs.at(r.principale.id.toString()).deviceName,
+        QCOMPARE(withDeviceInfoRemembered(named, renamed).audioPatch.at(p.id().toString()).outputs.at(r.principale.id.toString()).deviceName,
                  QStringLiteral("Razer (renommé)"));
+    }
+
+    void sameCardProposalAfterAPortOrProfileChange()
+    {
+        // K31, cas réel du 27 novembre : la HDMI NVIDIA a changé de nœud (…hdmi-stereo-extra1 →
+        // …hdmi-stereo) et de nom lisible (« HDMI 2 » → « HDMI »), sur la même carte. La sortie
+        // passe « absente » ; une reliaison au nouveau nœud est proposée (même carte), jamais
+        // appliquée d'elle-même, refusée en Mode Spectacle.
+        Rig r;
+        const Project p = r.project();
+        const auto card = [](AudioDeviceInfo d, const char* c) {
+            d.card = QString::fromLatin1(c);
+            return d;
+        };
+        const AudioDeviceInfo before = card(device("alsa_output.pci-0000_01_00.1.hdmi-stereo-extra1", "Digital Stereo (HDMI 2)", 2), "alsa_card.pci-0000_01_00.1");
+        const AudioDeviceInfo after = card(device("alsa_output.pci-0000_01_00.1.hdmi-stereo", "Stéréo numérique (HDMI)", 2), "alsa_card.pci-0000_01_00.1");
+        bool show = false;
+        AudioPatchManager manager([&] { return show; });
+        Preferences prefs = manager.withPoint({}, p, r.retours.id, AudioPatchPoint{before.persistentId, 1, {}}).value();
+        prefs = withDeviceInfoRemembered(prefs, {before});
+        const AudioPatchPoint& kept = prefs.audioPatch.at(p.id().toString()).outputs.at(r.retours.id.toString());
+        QCOMPARE(kept.card, QStringLiteral("alsa_card.pci-0000_01_00.1"));
+        QCOMPARE(kept.deviceName, QStringLiteral("Digital Stereo (HDMI 2)"));
+        // Présent : aucune proposition pour cette sortie.
+        for (const PatchProposal& x : audioPatchProposals(p, prefs, {before}))
+            QVERIFY(x.output != r.retours.id);
+
+        // Port ou profil changé.
+        const std::vector<AudioDeviceInfo> now{r.devices[0], after};
+        QCOMPARE(statusOf(resolveAudioPatch(p, prefs, false, now), r.retours.id).state, OutputPatchState::DeviceAbsent);
+        std::vector<PatchProposal> proposals = audioPatchProposals(p, prefs, now);
+        const auto it = std::find_if(proposals.begin(), proposals.end(), [&](const PatchProposal& x) { return x.output == r.retours.id; });
+        QVERIFY(it != proposals.end());
+        QCOMPARE(it->reason, PatchProposal::Reason::SameCard);
+        QCOMPARE(it->point.device, after.persistentId);
+        QCOMPARE(it->point.firstChannel, 1);
+        QCOMPARE(it->label(), QStringLiteral("Relier à « Stéréo numérique (HDMI) » (même carte)"));
+        QVERIFY(it->warning.isEmpty());
+        // Rien n'est appliqué sans clic : le patch reste l'ancien.
+        QCOMPARE(prefs.audioPatch.at(p.id().toString()).outputs.at(r.retours.id.toString()).device, before.persistentId);
+        // Mode Spectacle : refusé dans la logique.
+        show = true;
+        QCOMPARE(manager.withProposals(prefs, p, {*it}).error().code, ErrorCode::LockedInShowMode);
+        show = false;
+        const Preferences applied = manager.withProposals(prefs, p, {*it}).value();
+        QCOMPARE(statusOf(resolveAudioPatch(p, applied, false, now), r.retours.id).state, OutputPatchState::Patched);
+        QCOMPARE(applied.audioPatch.at(p.id().toString()).outputs.at(r.retours.id.toString()).card, after.card);
+
+        // Pas assez de canaux sur la même carte : aucune proposition.
+        AudioDeviceInfo mono = after;
+        mono.maxOutputChannels = 1;
+        for (const PatchProposal& x : audioPatchProposals(p, prefs, {r.devices[0], mono}))
+            QVERIFY(x.output != r.retours.id);
+        // Même nom lisible sur une autre carte : proposé, avec un avertissement.
+        const AudioDeviceInfo lookalike = card(device("alsa_output.usb-autre", "Digital Stereo (HDMI 2)", 2), "alsa_card.usb-autre");
+        proposals = audioPatchProposals(p, prefs, {r.devices[0], lookalike});
+        const auto same = std::find_if(proposals.begin(), proposals.end(), [&](const PatchProposal& x) { return x.output == r.retours.id; });
+        QVERIFY(same != proposals.end());
+        QCOMPARE(same->reason, PatchProposal::Reason::SameName);
+        QVERIFY(same->label().contains(QStringLiteral("autre carte : à vérifier")));
+        QVERIFY(same->warning.contains(QStringLiteral("vérifiez que c'est le bon appareil")));
+        // La même carte l'emporte sur le même nom.
+        proposals = audioPatchProposals(p, prefs, {lookalike, after});
+        QCOMPARE(std::find_if(proposals.begin(), proposals.end(), [&](const PatchProposal& x) { return x.output == r.retours.id; })->reason,
+                 PatchProposal::Reason::SameCard);
+        // Sans liste de périphériques : seulement les propositions des autres projets (comme avant).
+        for (const PatchProposal& x : audioPatchProposals(p, prefs))
+            QCOMPARE(x.reason, PatchProposal::Reason::OtherProject);
     }
 
     void managerRefusesInShowModeAndChecksItsInput()

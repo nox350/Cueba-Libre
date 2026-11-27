@@ -90,14 +90,43 @@ PatchResolution resolveAudioPatch(const Project& project, const Preferences& pre
     return r;
 }
 
-std::vector<PatchProposal> audioPatchProposals(const Project& project, const Preferences& prefs)
+std::vector<PatchProposal> audioPatchProposals(const Project& project, const Preferences& prefs,
+                                               const std::vector<AudioDeviceInfo>& devices)
 {
     std::vector<PatchProposal> proposals;
     const QString self = project.id().toString();
     const auto own = prefs.audioPatch.find(self);
     for (const AudioOutputDef& output : project.audioOutputs()) {
-        if (own != prefs.audioPatch.end() && own->second.outputs.count(output.id.toString()))
-            continue; // déjà reliée
+        if (own != prefs.audioPatch.end())
+            if (const auto it = own->second.outputs.find(output.id.toString()); it != own->second.outputs.end()) {
+                // Reliée : une proposition seulement si son périphérique est absent (K31).
+                const AudioPatchPoint& was = it->second;
+                const AudioDeviceInfo* current = findDevice(devices, was.device);
+                if (devices.empty() || (current && current->connected))
+                    continue;
+                const auto fits = [&](const AudioDeviceInfo& d) {
+                    return d.connected && d.persistentId != was.device && was.firstChannel >= 1
+                           && was.firstChannel - 1 + output.channels <= d.maxOutputChannels;
+                };
+                const auto make = [&](const AudioDeviceInfo& d, PatchProposal::Reason reason, QString warning) {
+                    AudioPatchPoint point{d.persistentId, was.firstChannel, output.name, d.name.isEmpty() ? d.persistentId : d.name, d.card};
+                    proposals.push_back({output.id, output.name, point, QString(), reason, std::move(warning)});
+                };
+                const auto sameCard = std::find_if(devices.begin(), devices.end(), [&](const AudioDeviceInfo& d) {
+                    return fits(d) && !was.card.isEmpty() && d.card == was.card;
+                });
+                if (sameCard != devices.end()) {
+                    make(*sameCard, PatchProposal::Reason::SameCard, {});
+                    continue;
+                }
+                const auto sameName = std::find_if(devices.begin(), devices.end(), [&](const AudioDeviceInfo& d) {
+                    return fits(d) && !was.deviceName.isEmpty() && d.name == was.deviceName;
+                });
+                if (sameName != devices.end())
+                    make(*sameName, PatchProposal::Reason::SameName,
+                         QStringLiteral("Autre carte que celle d'origine : vérifiez que c'est le bon appareil avant de relier."));
+                continue; // déjà reliée
+            }
         for (const auto& [projectId, patch] : prefs.audioPatch) {
             if (projectId == self)
                 continue;
@@ -130,14 +159,28 @@ Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& pr
     return next;
 }
 
-Preferences withDeviceNamesRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices)
+Preferences withDeviceInfoRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices)
 {
     Preferences next = prefs;
     for (auto& [projectId, patch] : next.audioPatch)
         for (auto& [outputId, point] : patch.outputs)
-            if (const AudioDeviceInfo* d = findDevice(devices, point.device); d && d->connected && !d->name.isEmpty())
-                point.deviceName = d->name;
+            if (const AudioDeviceInfo* d = findDevice(devices, point.device); d && d->connected) {
+                if (!d->name.isEmpty())
+                    point.deviceName = d->name;
+                if (!d->card.isEmpty())
+                    point.card = d->card;
+            }
     return next;
+}
+
+QString PatchProposal::label() const
+{
+    switch (reason) {
+    case Reason::OtherProject: return QStringLiteral("Relier comme dans « %1 »").arg(fromProject);
+    case Reason::SameCard: return QStringLiteral("Relier à « %1 » (même carte)").arg(point.deviceName);
+    case Reason::SameName: return QStringLiteral("Relier à « %1 » (même nom, autre carte : à vérifier)").arg(point.deviceName);
+    }
+    return {};
 }
 
 Preferences withPatchLabel(const Preferences& prefs, const Project& project, const QString& projectLabel)

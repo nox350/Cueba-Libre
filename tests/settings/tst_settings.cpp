@@ -39,7 +39,7 @@ private slots:
             ProjectAudioPatch{QStringLiteral("Le Songe"),
                               {{QStringLiteral("a7e0c1d2-0000-4000-8000-000000000001"),
                                 AudioPatchPoint{QStringLiteral("alsa_output.pci-0000_00_1f.3.analog-surround-71"), 3, QStringLiteral("Retours"),
-                                                QStringLiteral("Carte mère Surround 7.1")}},
+                                                QStringLiteral("Carte mère Surround 7.1"), QStringLiteral("alsa_card.pci-0000_00_1f.3")}},
                                {QStringLiteral("a7e0c1d2-0000-4000-8000-000000000002"), // écrit avant K31 : sans nom lisible
                                 AudioPatchPoint{QStringLiteral("alsa_output.hdmi"), 1, QStringLiteral("Écran")}}}};
         p.windowGeometry = QByteArray("\x01\x02géo", 6);

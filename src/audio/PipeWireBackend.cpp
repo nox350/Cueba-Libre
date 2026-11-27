@@ -60,6 +60,7 @@ QStringList parsePositions(const char* text)
 
 struct Node {
     std::uint32_t id = 0;
+    std::uint32_t deviceId = 0; // carte PipeWire du nœud (« device.id ») ; 0 : inconnue
     AudioDeviceInfo info;
     // Proxy lié au nœud : ses informations complètes (canaux, positions, fréquence) ne sont pas
     // dans l'annonce du registre.
@@ -111,6 +112,7 @@ struct PipeWireBackend::Impl {
     pw_core* core = nullptr;
     pw_registry* registry = nullptr;
     spa_hook coreListener{}, registryListener{};
+    std::map<std::uint32_t, QString> cards; // cartes PipeWire : identifiant → « device.name » (K31)
     std::map<std::uint32_t, std::unique_ptr<Node>> nodes; // sorties audio présentes (verrou de la boucle)
     std::vector<DeviceEvent> events;              // verrou de la boucle
     std::map<int, std::unique_ptr<Stream>> streams;
@@ -166,6 +168,13 @@ struct PipeWireBackend::Impl {
     static void onGlobal(void* data, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props)
     {
         auto* d = static_cast<Impl*>(data);
+        if (props && std::strcmp(type, PW_TYPE_INTERFACE_Device) == 0) {
+            // Cartes : leur nom stable, pour reconnaître une sortie dont le port ou le profil a
+            // changé (K31). Elles peuvent être annoncées avant ou après leurs nœuds.
+            if (const char* name = spa_dict_lookup(props, PW_KEY_DEVICE_NAME))
+                d->cards[id] = QString::fromUtf8(name);
+            return;
+        }
         if (std::strcmp(type, PW_TYPE_INTERFACE_Node) != 0 || !props)
             return;
         const char* cls = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
@@ -179,6 +188,8 @@ struct PipeWireBackend::Impl {
         n->info.name = QString::fromUtf8(desc ? desc : (name ? name : ""));
         n->info.backend = QStringLiteral("pipewire");
         n->info.connected = true;
+        if (const char* dev = spa_dict_lookup(props, PW_KEY_DEVICE_ID))
+            n->deviceId = static_cast<std::uint32_t>(std::strtoul(dev, nullptr, 10));
         readAudioProps(props, n->info);
         n->proxy = static_cast<pw_proxy*>(pw_registry_bind(d->registry, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
         if (n->proxy) {
@@ -200,6 +211,7 @@ struct PipeWireBackend::Impl {
     static void onGlobalRemove(void* data, uint32_t id)
     {
         auto* d = static_cast<Impl*>(data);
+        d->cards.erase(id);
         const auto it = d->nodes.find(id);
         if (it == d->nodes.end())
             return;
@@ -294,8 +306,11 @@ std::vector<AudioDeviceInfo> PipeWireBackend::devices()
 {
     std::vector<AudioDeviceInfo> list;
     pw_thread_loop_lock(d->loop);
-    for (const auto& [id, n] : d->nodes)
+    for (const auto& [id, n] : d->nodes) {
         list.push_back(n->info);
+        if (const auto card = d->cards.find(n->deviceId); n->deviceId && card != d->cards.end())
+            list.back().card = card->second;
+    }
     pw_thread_loop_unlock(d->loop);
     return list;
 }
