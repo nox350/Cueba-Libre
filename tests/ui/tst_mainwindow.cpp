@@ -1872,12 +1872,16 @@ private slots:
             audio->deviceList = {hdmi};
             w.checkAudioDevices();
             QTRY_COMPARE(win->outputsTable()->item(0, 4)->text(), QStringLiteral("Périphérique absent"));
-            const int gone = rowOf(win->devicesTable(), 0, razer.persistentId);
-            QVERIFY(gone >= 0); // toujours montré, car relié
+            const int gone = rowOf(win->devicesTable(), 0, QStringLiteral("Razer BlackShark"));
+            QVERIFY(gone >= 0); // toujours montré, car relié, sous son dernier nom lisible (K31)
+            QCOMPARE(win->devicesTable()->item(gone, 0)->text(), QStringLiteral("Razer BlackShark"));
+            QCOMPARE(win->devicesTable()->item(gone, 0)->toolTip(), razer.persistentId);
+            QVERIFY(w.audioPatch().outputs[0].describe().contains(QStringLiteral("→ Razer BlackShark : périphérique absent")));
+            QVERIFY(!indicator->toolTip().contains(razer.persistentId) && !indicator->text().contains(razer.persistentId));
             QCOMPARE(win->devicesTable()->item(gone, 1)->text(), QStringLiteral("Absent — utilisé"));
             QCOMPARE(win->devicesTable()->item(gone, 2)->text(), QStringLiteral("?"));
             auto* absentCombo = qobject_cast<QComboBox*>(win->outputsTable()->cellWidget(0, 2));
-            QVERIFY(absentCombo->currentText().contains(QStringLiteral("(absent)")));
+            QCOMPARE(absentCombo->currentText(), QStringLiteral("Razer BlackShark (absent)"));
             QVERIFY(indicator->isVisibleTo(&w));
             QVERIFY(indicator->text().contains(QStringLiteral("absent")));
             QCOMPARE(audio->patches.back()[0].devicePersistentId, razer.persistentId); // le moteur le rouvrira à son retour

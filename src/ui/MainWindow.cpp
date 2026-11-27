@@ -337,6 +337,13 @@ void MainWindow::applyAudioPatch()
     const bool first = !m_patchApplied;
     const AudioPatch previous = m_patch.engine;
     m_knownDevices = m_audio ? m_audio->devices() : std::vector<AudioDeviceInfo>{};
+    // Nom lisible des périphériques présents, retenu pour le montrer pendant une absence (K31).
+    if (Preferences named = withDeviceNamesRemembered(m_prefs, m_knownDevices); named != m_prefs) {
+        if (auto r = m_prefsStore->save(named); r.ok())
+            m_prefs = std::move(named);
+        else
+            qCWarning(lcUi).noquote() << "Noms des périphériques non retenus :" << r.error().message;
+    }
     m_patch = resolveAudioPatch(project, m_prefs, legacyAudioPatchAllowed(), m_knownDevices);
     updatePatchIndicator();
     if (m_audio) { // sans moteur audio, les cues échouent déjà avec leur propre message (K22)

@@ -75,8 +75,7 @@ PatchResolution resolveAudioPatch(const Project& project, const Preferences& pre
             s.state = OutputPatchState::Unpatched;
         } else {
             const AudioDeviceInfo* device = findDevice(devices, s.point->device);
-            if (device)
-                s.deviceName = device->name;
+            s.deviceName = device && !device->name.isEmpty() ? device->name : s.point->deviceName; // absent : dernier nom connu
             if (!device || !device->connected)
                 s.state = OutputPatchState::DeviceAbsent; // transmise : le moteur la rouvrira à son retour
             else if (s.point->firstChannel < 1 || s.point->firstChannel - 1 + output.channels > device->maxOutputChannels)
@@ -128,6 +127,16 @@ Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& pr
         next.audioPatch.erase(project.id().toString());
     else if (patch.projectName.isEmpty())
         patch.projectName = project.name();
+    return next;
+}
+
+Preferences withDeviceNamesRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices)
+{
+    Preferences next = prefs;
+    for (auto& [projectId, patch] : next.audioPatch)
+        for (auto& [outputId, point] : patch.outputs)
+            if (const AudioDeviceInfo* d = findDevice(devices, point.device); d && d->connected && !d->name.isEmpty())
+                point.deviceName = d->name;
     return next;
 }
 

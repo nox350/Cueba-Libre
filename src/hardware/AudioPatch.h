@@ -65,6 +65,11 @@ std::vector<PatchProposal> audioPatchProposals(const Project& project, const Pre
 // reçoivent ce réglage dans leur patch propre (rien ne change de sortie). L'ancien réglage reste.
 Preferences withLegacyPatchCommitted(const Preferences& prefs, const Project& project);
 
+// Retient le nom lisible des périphériques reliés présents (tous projets), pour le montrer pendant
+// une absence au lieu de l'identifiant PipeWire (K31). Ce n'est pas une modification du patch :
+// aucun verrou. Renvoie les préférences inchangées si aucun nom n'a changé.
+Preferences withDeviceNamesRemembered(const Preferences& prefs, const std::vector<AudioDeviceInfo>& devices);
+
 // Nom montré dans les propositions, mis à jour (par exemple après le premier enregistrement). Ce
 // n'est pas une modification du patch : aucun verrou.
 Preferences withPatchLabel(const Preferences& prefs, const Project& project, const QString& projectLabel);

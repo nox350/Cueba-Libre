@@ -1,6 +1,9 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Corrigé (K31, vu pendant P3-7)
+- Pendant l'absence d'un périphérique relié, son état (journal, témoin, liste des cues, fenêtre Périphériques) citait l'identifiant PipeWire (`alsa_output.usb-…`) au lieu de son nom lisible. Le nom lisible des périphériques reliés présents est désormais retenu dans le patch des préférences (clé facultative `deviceName`, sans changement de version ; les fichiers écrits avant restent lisibles et l'apprennent au premier passage du périphérique) et montré pendant une absence. L'identifiant reste dans l'infobulle. Faute de nom connu (périphérique jamais vu présent depuis), l'identifiant est montré.
+
 ### Corrigé (P3-7, mesure sur 8 canaux)
 - **Canaux posés au mauvais endroit sur un périphérique multicanal** (défaut présent depuis l'étape 4) : le flux PipeWire annonçait ses canaux comme un 7.1 fixe (FL, FR, FC, LFE, RL, RR, SL, SR) et PipeWire les replaçait selon les positions du périphérique : sur un périphérique rangé autrement, le canal 3 d'une sortie arrivait sur le canal physique 5. Le flux prend désormais les positions du périphérique, dans son ordre : le canal n est le canal physique n (mesuré : 8 canaux, −∞ sur les autres). Sorties stéréo ordinaires inchangées.
 - Test d'intégration PipeWire : il comptait sur l'ancien repli vers la première sortie ; sortie désormais explicite.

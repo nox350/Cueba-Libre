@@ -26,6 +26,7 @@ struct AudioPatchPoint {
     QString device;       // identifiant persistant du périphérique (nœud PipeWire)
     int firstChannel = 1; // premier canal physique, à partir de 1 ; la sortie occupe un bloc contigu
     QString outputName;   // nom de la sortie au moment du réglage (propositions entre projets)
+    QString deviceName = {}; // nom lisible du périphérique, retenu tant qu'il est présent (montré pendant une absence)
     friend bool operator==(const AudioPatchPoint&, const AudioPatchPoint&) = default;
 };
 struct ProjectAudioPatch {

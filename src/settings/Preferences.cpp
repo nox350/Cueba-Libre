@@ -90,10 +90,14 @@ QByteArray serializePreferences(const Preferences& prefs)
         QJsonObject projects;
         for (const auto& [projectId, patch] : prefs.audioPatch) {
             QJsonObject outputs;
-            for (const auto& [outputId, point] : patch.outputs)
-                outputs.insert(outputId, QJsonObject{{QStringLiteral("device"), point.device},
-                                                     {QStringLiteral("firstChannel"), point.firstChannel},
-                                                     {QStringLiteral("outputName"), point.outputName}});
+            for (const auto& [outputId, point] : patch.outputs) {
+                QJsonObject o{{QStringLiteral("device"), point.device},
+                              {QStringLiteral("firstChannel"), point.firstChannel},
+                              {QStringLiteral("outputName"), point.outputName}};
+                if (!point.deviceName.isEmpty()) // facultatif : absent des fichiers écrits avant K31
+                    o.insert(QStringLiteral("deviceName"), point.deviceName);
+                outputs.insert(outputId, o);
+            }
             projects.insert(projectId, QJsonObject{{QStringLiteral("projectName"), patch.projectName},
                                                    {QStringLiteral("outputs"), outputs}});
         }
@@ -177,7 +181,8 @@ Result<Preferences> parsePreferences(const QByteArray& data)
                     !first || *first < 1 || *first > 1024)
                     return invalid(QStringLiteral("patch audio de la sortie « %1 »").arg(o.key()));
                 project.outputs.emplace(o.key(), AudioPatchPoint{oo.value(u"device").toString(), static_cast<int>(*first),
-                                                                 oo.value(u"outputName").toString()});
+                                                                 oo.value(u"outputName").toString(),
+                                                                 oo.value(u"deviceName").toString()});
             }
             prefs.audioPatch.emplace(p.key(), std::move(project));
         }

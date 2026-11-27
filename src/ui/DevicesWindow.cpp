@@ -195,7 +195,11 @@ void DevicesWindow::fillDevices()
         auto* stateItem = textItem(state);
         if (!present)
             stateItem->setForeground(QColor(0xb9, 0x1c, 0x1c));
-        m_devices->setItem(r, DevName, textItem(row.info && !row.info->name.isEmpty() ? row.info->name : row.id, row.id));
+        QString name = row.info && !row.info->name.isEmpty() ? row.info->name : QString();
+        for (const OutputPatchStatus& s : patch.outputs) // absent : dernier nom lisible connu (K31)
+            if (name.isEmpty() && s.point && s.point->device == row.id && !s.deviceName.isEmpty())
+                name = s.deviceName;
+        m_devices->setItem(r, DevName, textItem(name.isEmpty() ? row.id : name, row.id));
         m_devices->setItem(r, DevState, stateItem);
         m_devices->setItem(r, DevChannels, textItem(row.info ? QString::number(row.info->maxOutputChannels) : QStringLiteral("?")));
         m_devices->setItem(r, DevChannelNames,
@@ -276,7 +280,7 @@ void DevicesWindow::fillOutputs()
             found = found || (s.point && d.persistentId == s.point->device);
         }
         if (!found) // choisi auparavant, absent aujourd'hui : gardé et signalé
-            device->addItem(QStringLiteral("%1 (absent)").arg(s.point->device), s.point->device);
+            device->addItem(QStringLiteral("%1 (absent)").arg(s.deviceName.isEmpty() ? s.point->device : s.deviceName), s.point->device);
         device->setCurrentIndex(std::max(0, device->findData(s.point ? s.point->device : QString())));
         device->setEnabled(!locked);
         connect(device, &QComboBox::activated, this, [this, id, device, first] {

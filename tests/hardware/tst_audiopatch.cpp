@@ -159,6 +159,42 @@ private slots:
         QVERIFY(withLegacyPatchCommitted(Preferences{}, p).audioPatch.empty());
     }
 
+    void absentDeviceKeepsItsReadableName()
+    {
+        // K31 : pendant une absence, l'état cite le dernier nom lisible connu, pas l'identifiant PipeWire.
+        Rig r;
+        const Project p = r.project();
+        AudioPatchManager manager([] { return false; });
+        Preferences prefs = manager.withPoint({}, p, r.principale.id, AudioPatchPoint{QStringLiteral("razer"), 1, {}}).value();
+        prefs = manager.withPoint(prefs, p, r.retours.id, AudioPatchPoint{QStringLiteral("hdmi"), 1, {}}).value();
+        QVERIFY(prefs.audioPatch.at(p.id().toString()).outputs.at(r.principale.id.toString()).deviceName.isEmpty());
+
+        // Présents : noms retenus (le HDMI, débranché dans la liste, n'apprend rien).
+        const Preferences named = withDeviceNamesRemembered(prefs, r.devices);
+        const auto& outputs = named.audioPatch.at(p.id().toString()).outputs;
+        QCOMPARE(outputs.at(r.principale.id.toString()).deviceName, QStringLiteral("Razer BlackShark"));
+        QVERIFY(outputs.at(r.retours.id.toString()).deviceName.isEmpty());
+        QCOMPARE(withDeviceNamesRemembered(named, r.devices), named); // rien de nouveau : inchangé
+
+        // Razer débranché (disparu de la liste) : nom lisible, jamais l'identifiant.
+        const std::vector<AudioDeviceInfo> unplugged{r.devices[1], r.devices[2]};
+        const PatchResolution res = resolveAudioPatch(p, named, false, unplugged);
+        const OutputPatchStatus& s = statusOf(res, r.principale.id);
+        QCOMPARE(s.state, OutputPatchState::DeviceAbsent);
+        QCOMPARE(s.deviceName, QStringLiteral("Razer BlackShark"));
+        QVERIFY2(s.describe().contains(QStringLiteral("→ Razer BlackShark : périphérique absent")), qPrintable(s.describe()));
+        QVERIFY(!s.describe().contains(QStringLiteral("razer :")));
+        QCOMPARE(withDeviceNamesRemembered(named, unplugged), named); // une absence n'efface pas le nom
+        // Aucun nom connu (patch écrit avant K31, périphérique absent) : l'identifiant, faute de mieux.
+        QCOMPARE(statusOf(resolveAudioPatch(p, prefs, false, unplugged), r.principale.id).deviceName, QString());
+        QVERIFY(statusOf(resolveAudioPatch(p, prefs, false, unplugged), r.principale.id).describe().contains(QStringLiteral("→ razer")));
+        // Le périphérique change de nom lisible : le nouveau nom est retenu.
+        std::vector<AudioDeviceInfo> renamed = r.devices;
+        renamed[0].name = QStringLiteral("Razer (renommé)");
+        QCOMPARE(withDeviceNamesRemembered(named, renamed).audioPatch.at(p.id().toString()).outputs.at(r.principale.id.toString()).deviceName,
+                 QStringLiteral("Razer (renommé)"));
+    }
+
     void managerRefusesInShowModeAndChecksItsInput()
     {
         Rig r;
