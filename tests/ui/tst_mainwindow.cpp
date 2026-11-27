@@ -7,6 +7,7 @@
 #include "TimeText.h"
 #include "media_library/MediaProbeService.h"
 #include "project/ProjectFormat.h"
+#include "settings/Preferences.h"
 #include "support/FakeAudioEngine.h"
 #include "support/LargeProject.h"
 #include "support/LogCapture.h"
@@ -27,7 +28,7 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QSpinBox>
-#include <QProgressBar>
+#include "SeekBar.h"
 #include <QDataStream>
 #include <QDirIterator>
 #include <QTimer>
@@ -174,6 +175,58 @@ std::vector<CueId> childrenOf(MainWindow& w, CueId group) { return w.dispatcher(
 
 } // namespace
 
+// Étape 6b.3 : fenêtre avec un faux moteur audio, deux cues Audio de 1,5 s (durée sondée).
+struct SeekRig {
+    QTemporaryDir dir;
+    std::shared_ptr<test::FakeAudio> audio = std::make_shared<test::FakeAudio>();
+    std::unique_ptr<MainWindow> w;
+    CueId a, b;
+    explicit SeekRig(bool lockSeekBar = false)
+    {
+        const QString wav = dir.filePath(QStringLiteral("ton.wav"));
+        if (!writeSilentWav(wav, 72000)) // 1,5 s
+            qFatal("wav");
+        const QString prefs = dir.filePath(QStringLiteral("prefs.json"));
+        Preferences p;
+        p.lockSeekBarInShowMode = lockSeekBar;
+        if (!PreferencesStore(prefs).save(p).ok())
+            qFatal("prefs");
+        auto services = audioServices(audio);
+        services.probe = std::make_shared<media::MediaProbeService>();
+        w = std::make_unique<MainWindow>(nullptr, prefs, services);
+        w->setShowModeConfirm([](const QString&) { return true; });
+        const auto addAudio = [&]() -> CueId {
+            action(*w, "actionNew_audio")->trigger();
+            const CueId id = w->currentCue();
+            if (!w->dispatcher().execute(edit::audioFile(w->dispatcher().project(), id, wav).value()).ok())
+                qFatal("cue Audio");
+            return id;
+        };
+        a = addAudio();
+        b = addAudio();
+        QTRY_COMPARE(w->cueModel()->indexOf(a, CueTreeModel::Length).data().toString(), QStringLiteral("00:01.5"));
+    }
+    test::Played& played(CueId id)
+    {
+        for (auto it = audio->played.rbegin(); it != audio->played.rend(); ++it)
+            if ((*it)->spec.cue == id && (*it)->starts > 0)
+                return **it;
+        qFatal("pas de lecture");
+    }
+    void go(CueId id)
+    {
+        w->selectCue(id);
+        w->engine().sync();
+        action(*w, "actionGo")->trigger();
+        w->engine().sync();
+        QTRY_VERIFY(w->engine().state(id) == CueRunState::Running);
+        w->refreshPlayback();
+    }
+    SeekBar* bar() const { return w->findChild<SeekBar*>(QStringLiteral("transportProgress")); }
+    QString status() const { return w->statusBar()->currentMessage(); }
+};
+
+
 class TstMainWindow : public QObject {
     Q_OBJECT
 private slots:
@@ -221,9 +274,9 @@ private slots:
             visit(menuAction->menu());
         }
         // Fichier 6 (Regrouper pour l'export depuis l'étape 7b), Édition 9, Cue 15 (Rechercher les
-        // fichiers manquants depuis l'étape 7) + 7 couleurs, Exécution 12 (Réinitialiser les crêtes
-        // depuis l'étape 6a), Mode 3, Affichage 4, Fenêtre 1 (Périphériques depuis la 6c.3)
-        QCOMPARE(count, 57);
+        // fichiers manquants depuis l'étape 7) + 7 couleurs, Exécution 15 (Réinitialiser les crêtes
+        // depuis l'étape 6a ; Aller à, Lancer à, Relancer à depuis la 6b.3), Mode 3, Affichage 4, Fenêtre 1 (Périphériques depuis la 6c.3)
+        QCOMPARE(count, 60);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -1086,6 +1139,183 @@ private slots:
         QVERIFY(!sleep->pending);
     }
 
+    // --- Étape 6b.3 : se déplacer dans la cible, « Lancer à… », « Relancer à… » ---
+
+    void seekBarAndGoToMoveTheRealTarget()
+    {
+        SeekRig r;
+        r.go(r.a);
+        QCOMPARE(r.w->transportTarget(), r.a);
+        SeekBar* bar = r.bar();
+        QVERIFY(bar->isSeekable());
+        QVERIFY(action(*r.w, "actionGoTo")->isEnabled());
+        // Clic à mi-barre : un seul saut, au relâchement, à la moitié de la passe (0,75 s).
+        bar->resize(300, 14);
+        QTest::mousePress(bar, Qt::LeftButton, {}, QPoint(150, 7));
+        QTest::mouseMove(bar, QPoint(200, 7));
+        QVERIFY(r.played(r.a).seeks.empty()); // rien avant le relâchement
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, QPoint(150, 7));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks, std::vector<MediaTime>{MediaTime(750000)});
+        // Échap pendant le glissement : annulé, et « Tout arrêter » (Échap) n'est pas déclenché.
+        // La touche passe par la fenêtre, comme un vrai clavier (raccourcis compris).
+        r.w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(r.w.get()));
+        bar->resize(300, 14);
+        QTest::mousePress(bar, Qt::LeftButton, {}, QPoint(30, 7));
+        QVERIFY(bar->isDragging() && bar->hasFocus());
+        QTest::keyClick(r.w->windowHandle(), Qt::Key_Escape);
+        QVERIFY(!bar->isDragging());
+        QTest::mouseRelease(bar, Qt::LeftButton, {}, QPoint(30, 7));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(1));
+        QCOMPARE(r.w->engine().state(r.a), CueRunState::Running);
+        // Hors glissement, Échap garde son rôle (« Tout arrêter ») : vérifié plus bas, après les
+        // autres gestes.
+        // « Aller à » : saisie mm:ss.t, Entrée.
+        QLineEdit* field = r.w->findChild<QLineEdit*>(QStringLiteral("transportGoTo"));
+        QVERIFY(field && field->isEnabled());
+        action(*r.w, "actionGoTo")->trigger(); // le champ reçoit le focus : la cible est notée
+        QTest::keyClicks(field, QStringLiteral("00:01.2"));
+        QTest::keyClick(field, Qt::Key_Return);
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks.back(), MediaTime(1200000));
+        // Saisie illisible : message clair, rien n'est fait.
+        r.w->goToTarget(r.a, QStringLiteral("une minute"));
+        QVERIFY2(r.status().startsWith(QStringLiteral("Aller à : Durée « une minute » invalide")), qPrintable(r.status()));
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(2));
+        // Au-delà de la Fin : refus du moteur, avec le nom de la cue (le faux moteur refuse).
+        r.played(r.a).refuseSeek = Error{ErrorCode::InvalidArgument, QStringLiteral("Position au-delà de la Fin (00:01.5) : pas de déplacement.")};
+        r.w->goToTarget(r.a, QStringLiteral("5"));
+        r.w->engine().sync();
+        QTRY_VERIFY2(r.status().contains(QStringLiteral("au-delà de la Fin")), qPrintable(r.status()));
+
+        // La cible change pendant la saisie : refus, rien n'est fait.
+        r.go(r.b);
+        QCOMPARE(r.w->transportTarget(), r.a); // A joue encore : la cible ne change pas d'elle-même
+        action(*r.w, "actionGoTo")->trigger();
+        QTest::keyClicks(field, QStringLiteral("0.5"));
+        r.w->setTransportTargetForTest(r.b);
+        QTest::keyClick(field, Qt::Key_Return);
+        r.w->engine().sync();
+        QVERIFY2(r.status().startsWith(QStringLiteral("La cible a changé pendant le geste")), qPrintable(r.status()));
+        QVERIFY(r.played(r.b).seeks.empty());
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(2));
+
+        // Mode Spectacle : le déplacement reste permis (exploitation).
+        r.w->enterShowMode();
+        QCOMPARE(r.w->dispatcher().mode(), AppMode::Show);
+        r.w->refreshPlayback();
+        QVERIFY(r.bar()->isSeekable()); // préférence de verrou non cochée
+        r.w->goToTarget(r.b, QStringLiteral("00:00.3"));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.b).seeks, std::vector<MediaTime>{MediaTime(300000)});
+        // Échap hors glissement : « Tout arrêter », comme avant.
+        r.bar()->setFocus();
+        QTest::keyClick(r.w->windowHandle(), Qt::Key_Escape);
+        r.w->engine().sync();
+        QTRY_VERIFY(!r.w->engine().hasActiveCues());
+    }
+
+    void seekBarLockInShowModeNeedsAnExplicitGesture()
+    {
+        SeekRig r(true);
+        r.go(r.a);
+        auto* unlock = r.w->findChild<QToolButton*>(QStringLiteral("transportSeekUnlock"));
+        QVERIFY(unlock && !unlock->isVisibleTo(r.w.get())); // en Édition : pas de verrou
+        QVERIFY(r.bar()->isSeekable());
+        r.w->enterShowMode();
+        r.w->refreshPlayback();
+        QVERIFY(unlock->isVisibleTo(r.w.get()));
+        SeekBar* bar = r.bar();
+        QVERIFY(bar->isLocked() && !bar->isSeekable());
+        bar->resize(300, 14);
+        QTest::mouseClick(bar, Qt::LeftButton, {}, QPoint(150, 7)); // verrouillée : rien
+        r.w->engine().sync();
+        QVERIFY(r.played(r.a).seeks.empty());
+        // « Aller à » n'est pas concerné par le verrou.
+        r.w->goToTarget(r.a, QStringLiteral("0.4"));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(1));
+        // Cadenas : un seul saut, puis verrouillée de nouveau.
+        QCOMPARE(unlock->text(), QStringLiteral("Barre verrouillée"));
+        unlock->defaultAction()->trigger();
+        QVERIFY(bar->isSeekable());
+        QCOMPARE(unlock->text(), QStringLiteral("Déverrouillée (1 saut)"));
+        QTest::mouseClick(bar, Qt::LeftButton, {}, QPoint(150, 7));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(2));
+        QVERIFY(bar->isLocked());
+        QTest::mouseClick(bar, Qt::LeftButton, {}, QPoint(60, 7));
+        r.w->engine().sync();
+        QCOMPARE(r.played(r.a).seeks.size(), size_t(2));
+        // Retour en Édition : plus de verrou.
+        QVERIFY(r.w->leaveShowMode().ok());
+        QVERIFY(!bar->isLocked());
+    }
+
+    void startAtAndRestartAtFailureNeverChangeTheProject()
+    {
+        SeekRig r;
+        const Project before = r.w->dispatcher().project();
+        const bool couldUndo = r.w->dispatcher().canUndo();
+        QString asked;
+        r.w->setStartAtPrompt([&](const QString& q) -> std::optional<QString> {
+            asked = q;
+            return QStringLiteral("00:00.5");
+        });
+        r.w->selectCue(r.a);
+        r.w->engine().sync();
+        r.w->updateActionsForTest();
+        QAction* startAt = action(*r.w, "actionStartAt");
+        QVERIFY(startAt->isEnabled());
+        startAt->trigger();
+        r.w->engine().sync();
+        QTRY_VERIFY(r.w->engine().state(r.a) == CueRunState::Running);
+        QVERIFY(asked.contains(QStringLiteral("le Début enregistré ne change pas")));
+        QCOMPARE(r.played(r.a).spec.startAt, std::optional<MediaTime>(MediaTime(500000)));
+        QCOMPARE(r.played(r.a).spec.in, MediaTime(0));
+        QCOMPARE(r.w->transportTarget(), r.a);
+        QVERIFY(r.w->dispatcher().project() == before); // le projet (et le Début) inchangé
+        QCOMPARE(r.w->dispatcher().canUndo(), couldUndo);
+        QVERIFY(!startAt->isEnabled()); // la cible joue : « Aller à »
+
+        // Échec (sortie perdue) à 00:00.7 : « Relancer à 00:00.7… » proposé, jamais automatique.
+        r.played(r.a).positionUs = 700000;
+        r.played(r.a).state = PlaybackState::Error;
+        r.played(r.a).error = Error{ErrorCode::IoError, QStringLiteral("Sortie « Razer » perdue (débranchée ou retirée).")};
+        QTRY_VERIFY(r.w->engine().status().failures.count(r.a));
+        r.w->updateActionsForTest();
+        QAction* restart = action(*r.w, "actionRestartAtFailure");
+        QVERIFY(restart->isEnabled());
+        QCOMPARE(restart->text(), QStringLiteral("Relancer à 00:00.7…"));
+        QVERIFY(restart->toolTip().contains(QStringLiteral("ce qui a été réellement entendu est un peu avant")));
+        // Le panneau donne la même position que « Relancer à… » (celle notée par le moteur).
+        QTRY_COMPARE(r.w->findChild<QLabel*>(QStringLiteral("transportTimesLabel"))->text(), QStringLiteral("échec à 00:00.7"));
+        auto* button = r.w->findChild<QToolButton*>(QStringLiteral("transportRestartButton"));
+        QVERIFY(button->isVisibleTo(r.w.get()));
+        const size_t plays = r.audio->played.size();
+        QTest::qWait(100);
+        QCOMPARE(r.audio->played.size(), plays);
+        r.w->setRestartPrompt([](const QString&) -> std::optional<double> { return 0.2; });
+        r.w->enterShowMode(); // permis en Spectacle aussi
+        restart->trigger();
+        r.w->engine().sync();
+        QTRY_COMPARE(r.audio->played.size(), plays + 1);
+        QCOMPARE(r.audio->played.back()->spec.startAt, std::optional<MediaTime>(MediaTime(500000)));
+        QVERIFY(r.w->dispatcher().project() == before);
+        QTRY_VERIFY(!r.w->engine().status().failures.count(r.a)); // relancée : oubliée
+        // Annulé : rien.
+        r.w->setStartAtPrompt([](const QString&) -> std::optional<QString> { return std::nullopt; });
+        r.w->selectCue(r.b);
+        r.w->setTransportTargetForTest({});
+        r.w->updateActionsForTest();
+        const size_t now = r.audio->played.size();
+        action(*r.w, "actionStartAt")->trigger();
+        r.w->engine().sync();
+        QCOMPARE(r.audio->played.size(), now);
+    }
+
     void durationProgressAndTransportTarget()
     {
         // Étape 6a : colonne Durée (sondage réel en arrière-plan), temps et progression dans la
@@ -1124,7 +1354,7 @@ private slots:
         auto* caption = w.findChild<QLabel*>(QStringLiteral("transportCaptionLabel"));
         auto* title = w.findChild<QLabel*>(QStringLiteral("transportTargetLabel"));
         auto* times = w.findChild<QLabel*>(QStringLiteral("transportTimesLabel"));
-        auto* bar = w.findChild<QProgressBar*>(QStringLiteral("transportProgress"));
+        auto* bar = w.findChild<SeekBar*>(QStringLiteral("transportProgress"));
         auto* choice = w.findChild<QComboBox*>(QStringLiteral("transportTargetChoice"));
         QVERIFY(caption && title && times && bar && choice);
         const auto label = [&](CueId id) { return cueLabel(*w.dispatcher().project().findCue(id)); };
@@ -1164,8 +1394,10 @@ private slots:
         QVERIFY(state(a, CueTreeModel::TargetRole).toBool());
         QCOMPARE(title->text(), label(a));
         QCOMPARE(times->text(), QStringLiteral("00:02.0 / −00:02.5 · passage 2/3"));
-        QCOMPARE(bar->value(), 444);
+        // La barre montre la passe en cours (6b : c'est là que le saut se fait) : 0,5 / 1,5.
+        QVERIFY(std::fabs(bar->fraction() - 1.0 / 3.0) < 1e-9);
         QVERIFY(bar->isEnabled());
+        QVERIFY(bar->isSeekable());
         // La sélection a suivi la tête de lecture (cue suivante) : la cible ne change pas.
         QVERIFY(w.currentCue() != a);
         QCOMPARE(w.transportTarget(), a);
@@ -1178,7 +1410,8 @@ private slots:
         QCOMPARE(caption->text(), QStringLiteral("Cible :"));
         QCOMPARE(title->text(), label(a));
         QVERIFY(!bar->isEnabled());
-        QCOMPARE(bar->value(), 444);
+        QVERIFY(!bar->isSeekable());
+        QVERIFY(std::fabs(bar->fraction() - 1.0 / 3.0) < 1e-9);
         // Clic sur la ligne déjà sélectionnée (la sélection avait suivi la tête de lecture) :
         // geste explicite sans changement de sélection ; retour à la sélection, neutre.
         const CueId followed = w.currentCue();
@@ -1203,7 +1436,7 @@ private slots:
         playedOf(d).state = PlaybackState::Ended;
         QTRY_VERIFY(w.engine().state(d) == CueRunState::Idle);
         QTRY_COMPARE(times->text(), QStringLiteral("terminée"));
-        QCOMPARE(bar->value(), 1000);
+        QCOMPARE(bar->fraction(), 1.0);
 
         // 3c. Échec (sortie perdue) : « échec à 00:00.7 ».
         w.engine().start(a);
@@ -2876,7 +3109,7 @@ private slots:
         auto* panel = w.findChild<QWidget*>(QStringLiteral("controlPanel"));
         QVERIFY(panel);
         const auto buttons = panel->findChildren<QToolButton*>();
-        QCOMPARE(buttons.size(), 7); // dont « Réinitialiser les crêtes » (étape 6a)
+        QCOMPARE(buttons.size(), 9); // dont « Réinitialiser les crêtes » (6a), le cadenas et « Relancer à… » (6b)
         const QMetaMethod triggered = QMetaMethod::fromSignal(&QAction::triggered);
         for (QToolButton* b : buttons) {
             QVERIFY2(b->defaultAction(), qPrintable(b->objectName()));
@@ -2886,6 +3119,8 @@ private slots:
         QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("goButton"))->defaultAction(), action(w, "actionGo"));
         QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("panicButton"))->defaultAction(), action(w, "actionPanic"));
         QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("resetPeaksButton"))->defaultAction(), action(w, "actionResetPeaks"));
+        QCOMPARE(panel->findChild<QToolButton*>(QStringLiteral("transportRestartButton"))->defaultAction(),
+                 action(w, "actionRestartAtFailure"));
     }
 
     void previousNextSkipDisabledCues()

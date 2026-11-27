@@ -12,6 +12,7 @@ add_library(cueba_ui STATIC
     ShortcutCatalog.h ShortcutCatalog.cpp
     PlaybackText.h PlaybackText.cpp
     FileDropDialog.h FileDropDialog.cpp
-    TimeText.h TimeText.cpp)
+    TimeText.h TimeText.cpp
+    SeekBar.h SeekBar.cpp)
 target_include_directories(cueba_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(cueba_ui PUBLIC cueba_commands cueba_engine cueba_settings cueba_hardware cueba_platform cueba_media_api Qt6::Widgets PRIVATE cueba_project cueba_log)

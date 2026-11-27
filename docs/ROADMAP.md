@@ -137,7 +137,7 @@ Plan validé le 2026-11-22 (avec vos ajustements). Étapes :
 6. Routage, matériel et interface, découpée en 6a, 6b et 6c. **Ordre validé le 2026-11-23 : 6a, puis 7, puis 6c, puis 6b, puis 8.**
    - **6a** (faite) : saisie en cours, nom automatique, journal, veille, durée réelle et progression, Début / Fin, vumètres.
    - **6c** (après l'étape 7) : sorties logiques du projet, patch machine, fenêtre Périphériques, matrice de routage par cue, verrou en Spectacle (N10), deux cartes (N8a) et multicanal (N8b). **Plan validé le 2026-11-26** (sorties par identifiant, patch par projet dans les préférences, une sortie par cue, aucun repli vers une autre sortie). Sous-étapes : 6c.1 modèle et format 3 (**faite**), 6c.2 patch et moteur (**faite**, contrôle Razer réussi), puis arrêt ; 6c.3 fenêtre Périphériques (**faite**), 6c.4 inspecteur et matrice (**faite**), puis arrêt ; 6c.5 documentation et procédures P3-7 (P3-8 exFAT facultative).
-   - **6b** (après la 6c ; **gardée, voulue par l'utilisateur**) :
+   - **6b** (après la 6c ; **gardée, voulue par l'utilisateur**) : **plan accepté le 2026-11-27 ; 6b.1 moteur audio (fait), 6b.2 moteur de cues (fait), 6b.3 interface (fait) ; procédure P3-9 à exécuter** :
      - repositionnement dans une cue en cours ou en pause : clic sur la barre du panneau, saisie d'un temps mm:ss.t ; précis, sans clic, silence de 30 ms au plus ;
      - « Lancer à… » une position, sans jamais modifier le Début enregistré ;
      - relance d'une cue en échec à la position de l'échec ;

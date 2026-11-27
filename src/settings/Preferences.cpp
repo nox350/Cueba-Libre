@@ -78,6 +78,7 @@ QByteArray serializePreferences(const Preferences& prefs)
          QJsonObject{{QStringLiteral("geometry"), QString::fromLatin1(prefs.windowGeometry.toBase64())},
                      {QStringLiteral("state"), QString::fromLatin1(prefs.windowState.toBase64())}}},
         {QStringLiteral("confirmDelete"), prefs.confirmDelete},
+        {QStringLiteral("lockSeekBarInShowMode"), prefs.lockSeekBarInShowMode},
         {QStringLiteral("numberIncrement"), prefs.numberIncrement},
     };
     if (!prefs.legacyAudioOutputs.empty()) {
@@ -192,6 +193,12 @@ Result<Preferences> parsePreferences(const QByteArray& data)
         if (!confirm.isBool())
             return invalid(QStringLiteral("confirmDelete"));
         prefs.confirmDelete = confirm.toBool();
+    }
+    const QJsonValue lockSeek = root.value(u"lockSeekBarInShowMode"); // facultatif (6b)
+    if (!lockSeek.isUndefined()) {
+        if (!lockSeek.isBool())
+            return invalid(QStringLiteral("lockSeekBarInShowMode"));
+        prefs.lockSeekBarInShowMode = lockSeek.toBool();
     }
     const QJsonValue increment = root.value(u"numberIncrement");
     if (!increment.isUndefined()) {

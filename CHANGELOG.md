@@ -1,6 +1,16 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+### Ajouté (étape 6b.3 : interface du déplacement)
+- **Barre de saut** dans le panneau des commandes : clic ou glissement sur la barre de la cible, le saut n'a lieu qu'**au relâchement** (un seul saut) ; une infobulle montre le temps visé ; **Échap pendant le glissement annule** le saut et ne déclenche pas « Tout arrêter » (testé avec la touche passée par la fenêtre). La barre montre désormais la **passe en cours** (celle où l'on se déplace) ; les temps affichés à côté restent ceux de toute la cue (« passage 2/3 »).
+- Champ **« Aller à »** (mm:ss.t, ou secondes) et bouton « Aller » ; action Exécution › « Aller à… (dans la cible) » qui y place le curseur.
+- Exécution › **« Lancer « … » à… »** : la cible arrêtée (ou la sélection quand rien ne joue) part à la position saisie ; le Début enregistré ne change pas ; rien dans l'historique d'annulation.
+- Exécution › **« Relancer à 01:23.4… »**, et un bouton dans le panneau après un échec : demande combien de secondes reprendre avant (0 par défaut) ; rappelle que la position notée est celle remise à la sortie, ce qui a été entendu étant un peu avant ; jamais automatique.
+- **La cible est notée au début du geste** (clic sur la barre, saisie dans « Aller à », boîte « Lancer à… » ou « Relancer à… ») : si elle a changé à la validation, rien n'est fait et un message le dit.
+- Préférences › Général › **« Verrouiller la barre de saut en Mode Spectacle »** (non coché par défaut) : en Spectacle, la barre ne répond qu'après un clic sur son cadenas (« Barre verrouillée » → « Déverrouillée (1 saut) »), pour un seul saut ; « Aller à » n'est pas concerné.
+- Raccourcis configurables, sans touche par défaut : « Aller à… », « Lancer à… », « Relancer à la position de l'échec… ». Toutes ces commandes restent actives en Mode Spectacle.
+- Après un échec, « échec à … » dans le panneau donne la position notée par le moteur (la même que « Relancer à… »).
+
 ### Ajouté (étape 6b.2 : commandes du moteur de cues)
 - `CueEngine::seek` : déplacement dans une cue en cours ou en pause (la vraie instance, jamais une copie) ; refus clairs (cue qui ne joue pas, en pré-attente, qui se termine, sans média), avec le nom de la cue.
 - `CueEngine::startAt` (« Lancer à… ») : déclenche une cue Audio arrêtée à une position, sans modifier le projet ni son Début ; pré-attente et continuation comme un déclenchement ordinaire ; la tête de lecture ne bouge pas ; même sortie, même matrice, et jamais de repli si la sortie n'est pas reliée.

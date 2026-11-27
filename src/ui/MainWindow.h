@@ -153,6 +153,19 @@ public:
     // Confirmation avant le Mode Spectacle quand des sorties sont inutilisables (tests : réponse
     // donnée sans boîte de dialogue).
     void setShowModeConfirm(std::function<bool(const QString&)> confirm) { m_showModeConfirm = std::move(confirm); }
+    // Étape 6b, réponses données sans boîte de dialogue (tests). « Lancer à… » : texte saisi
+    // (vide : annulé) ; « Relancer à… » : secondes à reprendre avant (vide : annulé).
+    void setStartAtPrompt(std::function<std::optional<QString>(const QString& question)> prompt) { m_startAtPrompt = std::move(prompt); }
+    void setRestartPrompt(std::function<std::optional<double>(const QString& question)> prompt) { m_restartPrompt = std::move(prompt); }
+    // Étape 6b : déplacement dans la cible (cueId : la cible au début du geste ; refusé si elle a
+    // changé). Action d'exploitation : permise en Mode Spectacle.
+    void seekTarget(CueId gestureTarget, Duration position);
+    void goToTarget(CueId gestureTarget, const QString& text);
+    // Cue visée par « Lancer à… » et « Relancer à… » : la cible si elle ne joue plus, sinon la
+    // sélection quand rien ne joue ; nulle si la cible joue (« Aller à »).
+    CueId launchCandidate() const;
+    void setTransportTargetForTest(CueId cue) { setTransportTarget(cue); }
+    void updateActionsForTest() { updateActions(); }
     // Propositions validées par l'opérateur (fenêtre Périphériques) : même porte, même verrou.
     Result<void> applyPatchProposals(const std::vector<PatchProposal>& accepted);
     // Fenêtre Périphériques (non modale, une seule), créée au besoin.
@@ -293,6 +306,9 @@ private:
     void actPauseAll();
     void actResumeAll();
     void actRestart();
+    void actGoTo();
+    void actStartAt();
+    void actRestartAtFailure();
     void actResetPeaks();
     void actStopAll();
     void actPanic();
@@ -327,6 +343,8 @@ private:
     QLabel* m_sleepIndicator = nullptr;
     QPushButton* m_patchIndicator = nullptr;
     std::function<bool(const QString&)> m_showModeConfirm;
+    std::function<std::optional<QString>(const QString&)> m_startAtPrompt;
+    std::function<std::optional<double>(const QString&)> m_restartPrompt;
     QTimer* m_deviceWatch = nullptr;
     QPointer<DevicesWindow> m_devicesWindow;
     std::vector<AudioDeviceInfo> m_knownDevices; // liste lors du dernier calcul du patch
@@ -349,6 +367,7 @@ private:
     std::vector<std::pair<QString, QString>> m_targetChoices;
     std::optional<PlaybackTimes> m_lastTargetTimes; // derniers temps de la cible en lecture
     QString m_targetOutcome;                        // issue de la cible (arrêt, fin, échec) ; vide : aucune
+    double m_lastPassFraction = -1.0;               // dernière avancée dans la passe (barre du panneau, 6b)
     void explicitlySelected(CueId cue);             // geste de l'opérateur sur une ligne
     std::unordered_set<QString> m_requestedFiles;
     // Dépôts de fichiers en cours d'examen (contenu lu en arrière-plan).
@@ -462,6 +481,9 @@ private:
     QAction* m_pauseAll = nullptr;
     QAction* m_resumeAll = nullptr;
     QAction* m_restart = nullptr;
+    QAction* m_goTo = nullptr;
+    QAction* m_startAt = nullptr;
+    QAction* m_restartAtFailure = nullptr;
     ControlPanel* m_controlPanel = nullptr;
     Inspector* m_inspector = nullptr;
     QString m_lastError;

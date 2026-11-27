@@ -67,6 +67,12 @@ void PreferencesDialog::buildGeneral(QTabWidget* tabs)
     m_increment->setRange(1, 1000);
     m_increment->setValue(m_original.numberIncrement);
     form->addRow(QStringLiteral("Écart entre les numéros des nouvelles cues :"), m_increment);
+    m_lockSeekBar = new QCheckBox(QStringLiteral("Verrouiller la barre de saut en Mode Spectacle"), page);
+    m_lockSeekBar->setObjectName(QStringLiteral("prefLockSeekBar"));
+    m_lockSeekBar->setChecked(m_original.lockSeekBarInShowMode);
+    m_lockSeekBar->setToolTip(QStringLiteral("Contre les sauts accidentels : la barre du panneau ne répond qu'après un clic "
+                                             "sur son cadenas, pour un seul saut. Le champ « Aller à » reste actif."));
+    form->addRow(m_lockSeekBar);
     tabs->addTab(page, QStringLiteral("Général"));
 }
 
@@ -209,6 +215,7 @@ Preferences PreferencesDialog::preferences() const
 {
     Preferences p = m_original;
     p.confirmDelete = m_confirmDelete->isChecked();
+    p.lockSeekBarInShowMode = m_lockSeekBar->isChecked();
     p.numberIncrement = m_increment->value();
     p.shortcuts = storeShortcuts(m_shortcuts, m_original.shortcuts);
     return p;

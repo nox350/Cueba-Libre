@@ -67,6 +67,14 @@ private slots:
         QCOMPARE(rec.calls, 1);
         QCOMPARE(rec.prefs, prefs);
         QVERIFY(!rec.password);
+
+        // Étape 6b : verrou de la barre de saut en Mode Spectacle, non coché par défaut.
+        QVERIFY(!field<QCheckBox>(d, "prefLockSeekBar")->isChecked());
+        Recorder rec2;
+        PreferencesDialog d2(prefs, resolveShortcuts(prefs.shortcuts), rec2.apply());
+        field<QCheckBox>(d2, "prefLockSeekBar")->setChecked(true);
+        d2.accept();
+        QVERIFY(rec2.prefs.lockSeekBarInShowMode);
     }
 
     void keyCaptureAndConflicts()

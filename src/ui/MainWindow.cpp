@@ -3,6 +3,7 @@
 #include "ControlPanel.h"
 #include "CueIcons.h"
 #include "PlaybackText.h"
+#include "TimeText.h"
 #include "CueFilter.h"
 #include "CueTreeModel.h"
 #include "Inspector.h"
@@ -148,7 +149,11 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
 
     buildMenus();
 
-    m_controlPanel = new ControlPanel({m_go, m_stop, m_stopAll, m_panic, m_previous, m_next, m_resetPeaks}, this);
+    auto* unlockSeek = new QAction(this);
+    unlockSeek->setObjectName(QStringLiteral("actionUnlockSeekBar"));
+    onTriggered(unlockSeek, [] {}); // le panneau (dé)verrouille sa barre ; ici : la saisie en cours d'abord
+    m_controlPanel = new ControlPanel(
+        {m_go, m_stop, m_stopAll, m_panic, m_previous, m_next, m_resetPeaks, m_restartAtFailure, unlockSeek}, this);
     auto* controlDock = new QDockWidget(QStringLiteral("Commandes générales"), this);
     controlDock->setObjectName(QStringLiteral("controlDock"));
     controlDock->setWidget(m_controlPanel);
@@ -260,6 +265,10 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     connect(m_playbackTimer, &QTimer::timeout, this, &MainWindow::refreshPlayback);
     connect(m_controlPanel, &ControlPanel::targetChosen, this,
             [this](const QString& id) { setTransportTarget(CueId::fromString(id)); });
+    connect(m_controlPanel, &ControlPanel::seekRequested, this,
+            [this](const QString& id, Duration position) { seekTarget(CueId::fromString(id), position); });
+    connect(m_controlPanel, &ControlPanel::goToRequested, this,
+            [this](const QString& id, const QString& text) { goToTarget(CueId::fromString(id), text); });
     m_model->setProbing(m_probe != nullptr);
     if (m_probe) {
         // Résultats livrés dans le fil de sondage : renvoyés vers l'interface (abandonnés si la
@@ -636,6 +645,15 @@ void MainWindow::buildMenus()
     m_restart = addAction(run, QStringLiteral("actionRestart"), QStringLiteral("Redémarrer la sélection"),
                           QStringLiteral("restart"), &MainWindow::actRestart);
     run->addSeparator();
+    // Étape 6b : déplacement et lancement à une position (exploitation : actifs en Mode Spectacle).
+    m_goTo = addAction(run, QStringLiteral("actionGoTo"), QStringLiteral("Aller à… (dans la cible)"), QStringLiteral("goTo"),
+                       &MainWindow::actGoTo);
+    m_startAt = addAction(run, QStringLiteral("actionStartAt"), QStringLiteral("Lancer à…"), QStringLiteral("startAt"),
+                          &MainWindow::actStartAt);
+    m_restartAtFailure = addAction(run, QStringLiteral("actionRestartAtFailure"),
+                                   QStringLiteral("Relancer à la position de l'échec…"), QStringLiteral("restartAtFailure"),
+                                   &MainWindow::actRestartAtFailure);
+    run->addSeparator();
     // Exploitation (jamais dans la pile d'annulation) : active aussi en Mode Spectacle.
     m_resetPeaks = addAction(run, QStringLiteral("actionResetPeaks"), QStringLiteral("Réinitialiser les crêtes"), {},
                              &MainWindow::actResetPeaks);
@@ -796,6 +814,24 @@ void MainWindow::updateActions()
     m_pauseAll->setEnabled(m_engine->hasActiveCues());
     m_resumeAll->setEnabled(anyPaused);
     m_restart->setEnabled(!selection.empty());
+    // Étape 6b : actions d'exploitation, actives aussi en Mode Spectacle.
+    {
+        const Cue* target = p.findCue(m_target);
+        const bool targetPlays = target && m_engine->status().active.count(m_target);
+        m_goTo->setEnabled(targetPlays && target->paramsAs<AudioParams>());
+        const Cue* candidate = p.findCue(launchCandidate());
+        m_startAt->setEnabled(candidate && candidate->paramsAs<AudioParams>());
+        m_startAt->setText(candidate ? QStringLiteral("Lancer « %1 » à…").arg(cueLabel(*candidate)) : QStringLiteral("Lancer à…"));
+        const auto failure = candidate ? m_engine->status().failures.find(candidate->id()) : m_engine->status().failures.end();
+        const bool canRestart = failure != m_engine->status().failures.end();
+        m_restartAtFailure->setEnabled(canRestart);
+        m_restartAtFailure->setText(canRestart ? QStringLiteral("Relancer à %1…").arg(formatClock(failure->second.position))
+                                               : QStringLiteral("Relancer à la position de l'échec…"));
+        m_restartAtFailure->setToolTip(
+            QStringLiteral("Position remise à la sortie au moment de l'échec : ce qui a été réellement entendu est un peu "
+                           "avant (latence du périphérique et tampons)."));
+        m_controlPanel->setSeekLock(!editing && m_prefs.lockSeekBarInShowMode);
+    }
     // PANIC reste toujours disponible : en urgence, on ne vérifie pas l'état d'abord.
 
     const CueId current = currentCue();
@@ -1043,9 +1079,13 @@ void MainWindow::onEngineEvent(const EngineEvent& event)
         case EngineEvent::Type::Stopped:
             m_targetOutcome = at.isEmpty() ? QStringLiteral("arrêtée") : QStringLiteral("arrêtée à %1").arg(at);
             break;
-        case EngineEvent::Type::Error:
-            m_targetOutcome = at.isEmpty() ? QStringLiteral("échec") : QStringLiteral("échec à %1").arg(at);
+        case EngineEvent::Type::Error: {
+            // Position notée par le moteur (la même que « Relancer à… ») quand il en a une.
+            const auto failure = m_engine->status().failures.find(event.cue);
+            const QString where = failure != m_engine->status().failures.end() ? formatClock(failure->second.position) : at;
+            m_targetOutcome = where.isEmpty() ? QStringLiteral("échec") : QStringLiteral("échec à %1").arg(where);
             break;
+        }
         default: break;
         }
     }
@@ -1097,6 +1137,7 @@ void MainWindow::setTransportTarget(CueId cue)
         return;
     m_target = cue;
     m_lastTargetTimes.reset();
+    m_lastPassFraction = -1.0;
     m_targetOutcome.clear();
     m_model->setTarget(cue);
     if (const Cue* c = m_dispatcher->project().findCue(cue))
@@ -1147,12 +1188,20 @@ void MainWindow::refreshPlayback()
         // Cible en lecture (ou qui démarre : pas encore d'instantané, temps à zéro).
         ControlPanel::TargetView view;
         view.title = cueLabel(*target);
+        view.cueId = m_target.toString();
         view.times = formatClock(Duration(0));
         if (const auto* a = target->paramsAs<AudioParams>(); a && m_playing.count(m_target)) {
-            const PlaybackTimes t = playbackTimes(*a, passLength(*a, m_model->mediaInfo(mediaPath(*target))), m_playing.at(m_target));
+            const std::optional<Duration> pass = passLength(*a, m_model->mediaInfo(mediaPath(*target)));
+            const PlaybackSnapshot& snap = m_playing.at(m_target);
+            const PlaybackTimes t = playbackTimes(*a, pass, snap);
             view.times = t.text();
             view.fraction = t.fraction;
             m_lastTargetTimes = t;
+            // Déplacement (6b) : dans la passe en cours, de 0 (le Début) à sa longueur réelle.
+            view.passLength = pass;
+            if (pass && pass->count() > 0)
+                view.passFraction = std::clamp(double(snap.position.count()) / double(pass->count()), 0.0, 1.0);
+            m_lastPassFraction = view.passFraction;
         }
         const auto state = m_engine->status().active.find(m_target);
         view.paused = state != m_engine->status().active.end() && state->second == CueRunState::Paused;
@@ -1165,6 +1214,7 @@ void MainWindow::refreshPlayback()
         if (m_lastTargetTimes) {
             view.times = m_lastTargetTimes->text();
             view.fraction = m_targetOutcome == QStringLiteral("terminée") ? 1.0 : m_lastTargetTimes->fraction;
+            view.passFraction = m_targetOutcome == QStringLiteral("terminée") ? 1.0 : m_lastPassFraction;
         }
         m_controlPanel->setTarget(view);
     } else if (m_engine->status().active.empty() && m_playing.empty()) {
@@ -1821,6 +1871,118 @@ void MainWindow::actRestart()
 {
     for (const CueId& id : selectedCues())
         m_engine->restart(id);
+}
+
+CueId MainWindow::launchCandidate() const
+{
+    const auto& active = m_engine->status().active;
+    if (!m_target.isNull() && m_dispatcher->project().findCue(m_target))
+        return active.count(m_target) ? CueId() : m_target; // la cible joue : « Aller à »
+    const CueId selected = currentCue();
+    return active.count(selected) ? CueId() : selected;
+}
+
+void MainWindow::seekTarget(CueId gestureTarget, Duration position)
+{
+    const Project& p = m_dispatcher->project();
+    const Cue* target = p.findCue(m_target);
+    if (gestureTarget.isNull() || gestureTarget != m_target || !target) {
+        const Cue* before = p.findCue(gestureTarget);
+        showError(QStringLiteral("La cible a changé pendant le geste (%1 → %2) : rien n'a été fait.")
+                      .arg(before ? QStringLiteral("« %1 »").arg(cueLabel(*before)) : QStringLiteral("aucune"),
+                           target ? QStringLiteral("« %1 »").arg(cueLabel(*target)) : QStringLiteral("aucune")));
+        return;
+    }
+    qCInfo(lcUi).noquote() << QStringLiteral("Aller à %1 dans « %2 »").arg(formatClock(position), cueLabel(*target));
+    m_engine->seek(m_target, position); // refus éventuel : operationFailed
+}
+
+void MainWindow::goToTarget(CueId gestureTarget, const QString& text)
+{
+    const auto position = parseDuration(text);
+    if (!position.ok()) {
+        showError(QStringLiteral("Aller à : %1").arg(position.error().message));
+        return;
+    }
+    seekTarget(gestureTarget, position.value());
+}
+
+void MainWindow::actGoTo()
+{
+    // Le champ « Aller à » du panneau reçoit le focus : la cible est notée à ce moment.
+    m_controlPanel->goToField()->setFocus(Qt::ShortcutFocusReason);
+    m_controlPanel->goToField()->selectAll();
+}
+
+void MainWindow::actStartAt()
+{
+    const CueId cue = launchCandidate();
+    const Cue* c = m_dispatcher->project().findCue(cue);
+    if (!c || !c->paramsAs<AudioParams>()) {
+        showError(QStringLiteral("« Lancer à… » : aucune cue Audio arrêtée n'est visée (la cible joue : utilisez « Aller à »)."));
+        return;
+    }
+    const QString question = QStringLiteral("Lancer « %1 » à (mm:ss.t, à partir du Début ; le Début enregistré ne change pas) :")
+                                 .arg(cueLabel(*c));
+    std::optional<QString> text;
+    if (m_startAtPrompt) {
+        text = m_startAtPrompt(question);
+    } else {
+        bool ok = false;
+        const QString t = QInputDialog::getText(this, QStringLiteral("Lancer à…"), question, QLineEdit::Normal, QString(), &ok);
+        if (ok)
+            text = t;
+    }
+    if (!text)
+        return;
+    const auto position = parseDuration(*text);
+    if (!position.ok()) {
+        showError(QStringLiteral("Lancer à : %1").arg(position.error().message));
+        return;
+    }
+    if (launchCandidate() != cue) { // la cible a changé pendant la saisie
+        showError(QStringLiteral("La cible a changé pendant la saisie : « %1 » n'a pas été lancée.").arg(cueLabel(*c)));
+        return;
+    }
+    qCInfo(lcUi).noquote() << QStringLiteral("Lancer « %1 » à %2").arg(cueLabel(*c), formatClock(position.value()));
+    setTransportTarget(cue);
+    m_engine->startAt(cue, {position.value(), 0});
+}
+
+void MainWindow::actRestartAtFailure()
+{
+    const CueId cue = launchCandidate();
+    const Cue* c = m_dispatcher->project().findCue(cue);
+    const auto failure = c ? m_engine->status().failures.find(cue) : m_engine->status().failures.end();
+    if (!c || failure == m_engine->status().failures.end()) {
+        showError(QStringLiteral("« Relancer à… » : aucune position d'échec connue pour la cible."));
+        return;
+    }
+    const MediaPoint at = failure->second;
+    const QString question =
+        QStringLiteral("Relancer « %1 » à %2 (position remise à la sortie au moment de l'échec ; ce qui a été réellement "
+                       "entendu est un peu avant). Reprendre combien de secondes avant ?")
+            .arg(cueLabel(*c), formatClock(at.position));
+    std::optional<double> before;
+    if (m_restartPrompt) {
+        before = m_restartPrompt(question);
+    } else {
+        bool ok = false;
+        const double s = QInputDialog::getDouble(this, QStringLiteral("Relancer à…"), question, 0.0, 0.0, 600.0, 1, &ok);
+        if (ok)
+            before = s;
+    }
+    if (!before)
+        return;
+    const auto now = m_engine->status().failures.find(cue);
+    if (launchCandidate() != cue || now == m_engine->status().failures.end() || !(now->second == at)) {
+        showError(QStringLiteral("La cible a changé pendant la saisie : « %1 » n'a pas été relancée.").arg(cueLabel(*c)));
+        return;
+    }
+    const Duration back(static_cast<std::int64_t>(std::max(*before, 0.0) * 1e6));
+    qCInfo(lcUi).noquote() << QStringLiteral("Relancer « %1 » à %2, %3 s avant").arg(cueLabel(*c), formatClock(at.position)).arg(*before);
+    setTransportTarget(cue);
+    m_engine->restartAtFailure(cue, back);
 }
 
 void MainWindow::actStop()

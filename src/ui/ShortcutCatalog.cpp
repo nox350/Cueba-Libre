@@ -60,6 +60,9 @@ std::vector<ShortcutEntry> buildCatalog()
         {QStringLiteral("pauseAll"), run, QStringLiteral("Tout mettre en pause"), {}, W},
         {QStringLiteral("resumeAll"), run, QStringLiteral("Tout reprendre"), {}, W},
         {QStringLiteral("restart"), run, QStringLiteral("Redémarrer la sélection"), {}, W},
+        {QStringLiteral("goTo"), run, QStringLiteral("Aller à… (dans la cible)"), {}, W},
+        {QStringLiteral("startAt"), run, QStringLiteral("Lancer à…"), {}, W},
+        {QStringLiteral("restartAtFailure"), run, QStringLiteral("Relancer à la position de l'échec…"), {}, W},
         {QStringLiteral("previous"), run, QStringLiteral("Cue précédente"), {}, W},
         {QStringLiteral("next"), run, QStringLiteral("Cue suivante"), {}, W},
     };

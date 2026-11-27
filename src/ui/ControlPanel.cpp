@@ -1,12 +1,15 @@
 #include "ControlPanel.h"
 
+#include "SeekBar.h"
 #include "Theme.h"
 
 #include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QEvent>
 #include <QLabel>
-#include <QProgressBar>
+#include <QLineEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QToolButton>
@@ -86,11 +89,54 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     m_targetTimes = new QLabel(this);
     m_targetTimes->setObjectName(QStringLiteral("transportTimesLabel"));
     m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;"));
-    m_targetBar = new QProgressBar(this);
-    m_targetBar->setObjectName(QStringLiteral("transportProgress"));
-    m_targetBar->setRange(0, 1000);
-    m_targetBar->setTextVisible(false);
-    m_targetBar->setFixedHeight(10);
+    // Barre de la cible, qui sert aussi à s'y déplacer (6b) ; cadenas (Mode Spectacle, préférence) ;
+    // « Aller à » ; « Relancer à… » après un échec.
+    m_targetBar = new SeekBar(this);
+    connect(m_targetBar, &SeekBar::seekStarted, this, [this] { m_gestureCue = m_targetCue; });
+    connect(m_targetBar, &SeekBar::seekRequested, this, [this](Duration position) {
+        const QString cue = std::exchange(m_gestureCue, {});
+        if (m_seekLock && m_unlockSeek->isChecked()) {
+            m_unlockSeek->defaultAction()->setChecked(false); // un seul saut, puis verrouillée de nouveau
+            updateSeekLock();
+        }
+        emit seekRequested(cue, position);
+    });
+    connect(m_targetBar, &SeekBar::seekCancelled, this, [this] { m_gestureCue.clear(); });
+    // Cadenas : une action réelle de la fenêtre (règle I2), cochable, portée par le bouton.
+    QAction* unlock = actions.unlockSeekBar ? actions.unlockSeekBar : new QAction(this);
+    unlock->setCheckable(true);
+    unlock->setText(QStringLiteral("Barre verrouillée"));
+    unlock->setToolTip(QStringLiteral("Barre de saut verrouillée (Mode Spectacle) : cliquez pour la déverrouiller le "
+                                      "temps d'un seul saut"));
+    connect(unlock, &QAction::triggered, this, [this] { updateSeekLock(); });
+    m_unlockSeek = new QToolButton(this);
+    m_unlockSeek->setObjectName(QStringLiteral("transportSeekUnlock"));
+    m_unlockSeek->setDefaultAction(unlock);
+    m_unlockSeek->setVisible(false);
+    m_goTo = new QLineEdit(this);
+    m_goTo->setObjectName(QStringLiteral("transportGoTo"));
+    m_goTo->setPlaceholderText(QStringLiteral("Aller à (mm:ss.t)"));
+    m_goTo->setToolTip(QStringLiteral("Position dans la passe en cours de la cible, à partir de son Début (01:23.4, 83.4)"));
+    m_goTo->setMaximumWidth(130);
+    m_goTo->installEventFilter(this);
+    connect(m_goTo, &QLineEdit::textEdited, this, [this] {
+        if (m_gestureCue.isEmpty())
+            m_gestureCue = m_targetCue;
+    });
+    connect(m_goTo, &QLineEdit::returnPressed, this, &ControlPanel::submitGoTo);
+    m_goToButton = new QPushButton(QStringLiteral("Aller"), this);
+    m_goToButton->setObjectName(QStringLiteral("transportGoToButton"));
+    connect(m_goToButton, &QPushButton::clicked, this, &ControlPanel::submitGoTo);
+    m_restart = new QToolButton(this);
+    m_restart->setObjectName(QStringLiteral("transportRestartButton"));
+    if (actions.restartAtFailure) {
+        m_restart->setDefaultAction(actions.restartAtFailure);
+        const auto follow = [this, a = actions.restartAtFailure] { m_restart->setVisible(a->isEnabled()); };
+        connect(actions.restartAtFailure, &QAction::changed, this, follow);
+        follow();
+    } else {
+        m_restart->setVisible(false);
+    }
     m_targetChoice = new QComboBox(this);
     m_targetChoice->setObjectName(QStringLiteral("transportTargetChoice"));
     m_targetChoice->setToolTip(QStringLiteral("Cible du transport parmi les cues en cours"));
@@ -116,7 +162,13 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     layout->addLayout(buttons);
     layout->addLayout(info);
     layout->addLayout(targetRow);
-    layout->addWidget(m_targetBar);
+    auto* seekRow = new QHBoxLayout;
+    seekRow->addWidget(m_unlockSeek);
+    seekRow->addWidget(m_targetBar, 1);
+    seekRow->addWidget(m_goTo);
+    seekRow->addWidget(m_goToButton);
+    seekRow->addWidget(m_restart);
+    layout->addLayout(seekRow);
     setNextCue({});
     setRunningCount(0);
     setLastError({});
@@ -133,11 +185,16 @@ void ControlPanel::setTarget(const std::optional<TargetView>& view)
     const QString muted = QStringLiteral("color: #%1;").arg(theme::kMuted, 6, 16, QLatin1Char('0'));
     m_targetTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold;") + (live ? QString() : muted));
     m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;") + (live ? QString() : muted));
+    m_targetCue = view && !selection ? view->cueId : QString();
+    const bool seekable = live && view->passLength.has_value();
+    m_targetBar->setSeekLength(seekable ? view->passLength : std::nullopt);
+    m_goTo->setEnabled(seekable);
+    m_goToButton->setEnabled(seekable);
     if (!view) {
         m_targetTitle->setText(QStringLiteral("aucune"));
         m_targetTitle->setToolTip({});
         m_targetTimes->clear();
-        m_targetBar->setValue(0);
+        m_targetBar->setFraction(-1.0);
         m_targetBar->setEnabled(false);
         return;
     }
@@ -149,10 +206,46 @@ void ControlPanel::setTarget(const std::optional<TargetView>& view)
     m_targetTimes->setText(times);
     m_targetTimes->setToolTip(view->times);
     m_targetBar->setEnabled(live); // commandes de transport actives seulement sur une cible qui joue
-    m_targetBar->setValue(view->fraction < 0 ? 0 : int(view->fraction * 1000));
-    m_targetBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: #%1; }")
-                                   .arg(view->paused || !live ? (live ? theme::kWaiting : theme::kMuted) : theme::kRunning, 6, 16,
-                                        QLatin1Char('0')));
+    // La barre montre la passe en cours quand elle est connue (là où le saut se fait).
+    m_targetBar->setFraction(view->passFraction >= 0 ? view->passFraction : view->fraction);
+    m_targetBar->setColor(view->paused || !live ? (live ? theme::kWaiting : theme::kMuted) : theme::kRunning);
+}
+
+void ControlPanel::setSeekLock(bool active)
+{
+    if (active == m_seekLock)
+        return;
+    m_seekLock = active;
+    m_unlockSeek->defaultAction()->setChecked(false);
+    updateSeekLock();
+}
+
+void ControlPanel::updateSeekLock()
+{
+    m_unlockSeek->setVisible(m_seekLock);
+    const bool locked = m_seekLock && !m_unlockSeek->isChecked();
+    m_unlockSeek->defaultAction()->setText(locked ? QStringLiteral("Barre verrouillée") : QStringLiteral("Déverrouillée (1 saut)"));
+    m_targetBar->setLocked(locked);
+}
+
+void ControlPanel::submitGoTo()
+{
+    const QString text = m_goTo->text().trimmed();
+    if (text.isEmpty())
+        return;
+    const QString cue = m_gestureCue.isEmpty() ? m_targetCue : std::exchange(m_gestureCue, {});
+    m_goTo->clear();
+    emit goToRequested(cue, text);
+}
+
+bool ControlPanel::eventFilter(QObject* watched, QEvent* event)
+{
+    // La cible est notée quand l'opérateur commence à saisir (et non quand il valide).
+    if (watched == m_goTo && event->type() == QEvent::FocusIn && m_gestureCue.isEmpty())
+        m_gestureCue = m_targetCue;
+    if (watched == m_goTo && event->type() == QEvent::FocusOut && m_goTo->text().isEmpty())
+        m_gestureCue.clear();
+    return QWidget::eventFilter(watched, event);
 }
 
 void ControlPanel::setOutputMeters(const std::vector<OutputMeterView>& outputs)

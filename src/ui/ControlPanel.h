@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LevelMeter.h"
+#include "core/Clock.h"
 
 #include <QWidget>
 
@@ -11,7 +12,9 @@
 class QAction;
 class QComboBox;
 class QLabel;
-class QProgressBar;
+class QLineEdit;
+class QPushButton;
+class QToolButton;
 
 namespace cueba::ui {
 
@@ -29,6 +32,8 @@ public:
         QAction* previous;
         QAction* next;
         QAction* resetPeaks; // réinitialiser les crêtes et les témoins d'écrêtage
+        QAction* restartAtFailure = nullptr; // « Relancer à… » (6b) : bouton visible quand l'action est permise
+        QAction* unlockSeekBar = nullptr;    // cadenas de la barre de saut (6b), cochable
     };
     ControlPanel(const Actions& actions, QWidget* parent = nullptr);
 
@@ -49,6 +54,11 @@ public:
         double fraction = -1.0; // négatif : inconnue
         bool paused = false;
         QString outcome;        // « arrêtée à 00:07.2 », « terminée », « échec à 00:07.2 » ; vide : en lecture
+        // Étape 6b : déplacement dans la passe en cours (cible en lecture ou en pause, cue Audio
+        // dont la durée réelle est connue) ; la barre montre alors la passe en cours.
+        QString cueId;                     // identifiant de la cible (refus si elle change pendant un geste)
+        std::optional<Duration> passLength; // vide : la barre ne fait qu'afficher
+        double passFraction = -1.0;
     };
     void setTarget(const std::optional<TargetView>& view);
     // Cues en cours que l'on peut choisir comme cible : (identifiant, libellé).
@@ -61,11 +71,20 @@ public:
     };
     void setOutputMeters(const std::vector<OutputMeterView>& outputs);
     void setTargetMeter(const std::optional<MeterReading>& reading);
+    // Mode Spectacle avec la préférence « Verrouiller la barre de saut » : la barre ne répond
+    // qu'après un clic sur le cadenas, pour un seul saut. Le champ « Aller à » n'est pas concerné.
+    void setSeekLock(bool active);
+    QLineEdit* goToField() const { return m_goTo; }
 
 signals:
     void targetChosen(const QString& cueId); // choix explicite de l'opérateur
+    // Étape 6b. cueId : la cible au début du geste (clic sur la barre, saisie dans « Aller à »).
+    void seekRequested(const QString& cueId, cueba::Duration position);
+    void goToRequested(const QString& cueId, const QString& text);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
     void resizeEvent(QResizeEvent* event) override;
 
 private:
@@ -76,7 +95,16 @@ private:
     QLabel* m_targetCaption = nullptr; // « Cible : » ou « Sélection : »
     QLabel* m_targetTitle = nullptr;
     QLabel* m_targetTimes = nullptr;
-    QProgressBar* m_targetBar = nullptr;
+    class SeekBar* m_targetBar = nullptr;
+    QToolButton* m_unlockSeek = nullptr;
+    QLineEdit* m_goTo = nullptr;
+    QPushButton* m_goToButton = nullptr;
+    QToolButton* m_restart = nullptr;
+    bool m_seekLock = false;
+    QString m_targetCue;  // cible affichée
+    QString m_gestureCue; // cible au début du geste en cours
+    void submitGoTo();
+    void updateSeekLock();
     QComboBox* m_targetChoice = nullptr;
     LevelMeter* m_targetMeter = nullptr;
     QWidget* m_outputArea = nullptr;           // vumètres généraux (reconstruits si les sorties changent)

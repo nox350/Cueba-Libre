@@ -45,6 +45,7 @@ private slots:
         p.windowGeometry = QByteArray("\x01\x02géo", 6);
         p.windowState = QByteArray(300, '\xAB');
         p.confirmDelete = false;
+        p.lockSeekBarInShowMode = true; // étape 6b
         p.numberIncrement = 10;
         p.showModePassword = makePasswordHash(QStringLiteral("régie"));
         QVERIFY(store.save(p).ok());

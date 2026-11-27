@@ -43,6 +43,9 @@ struct Preferences {
     QByteArray windowGeometry; // QMainWindow::saveGeometry
     QByteArray windowState;    // QMainWindow::saveState (panneaux)
     bool confirmDelete = true; // confirmation avant de supprimer des cues (les cues en cours : toujours)
+    // Étape 6b : en Mode Spectacle, la barre de saut du panneau ne répond pas tant qu'elle n'a pas
+    // été déverrouillée (cadenas, pour un seul saut). Le champ « Aller à » n'est pas concerné.
+    bool lockSeekBarInShowMode = false;
     int numberIncrement = 1;   // écart entre les numéros automatiques des nouvelles cues (1 à 1000)
     std::optional<PasswordHash> showModePassword;
     // Patch audio, par projet (identifiant du projet → sorties). Format 2 des préférences.

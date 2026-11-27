@@ -72,6 +72,7 @@ private:
     Apply m_apply;
     QTabWidget* m_tabs = nullptr;
     QCheckBox* m_confirmDelete = nullptr;
+    QCheckBox* m_lockSeekBar = nullptr;
     QSpinBox* m_increment = nullptr;
     QTableWidget* m_table = nullptr;
     std::map<QString, int> m_rows;
