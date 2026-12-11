@@ -203,7 +203,10 @@ jobs:
       - name: Installateur (Windows)
         if: runner.os == 'Windows'
         run: |
-          (cd build && cpack -B ../paquets)
+          if ! (cd build && cpack -B ../paquets); then
+            cat paquets/_CPack_Packages/win64/NSIS/NSISOutput.log | tail -40
+            exit 1
+          fi
           rm -rf paquets/_CPack_Packages
           touch marker
           setup=$(ls paquets/*.exe)
