@@ -5,6 +5,7 @@ add_library(cueba_core STATIC
     FileSync.h FileSync.cpp
     Id.h
     JsonUtil.h
+    NaturalCompare.h NaturalCompare.cpp
     Result.h
     ThreadPriority.h ThreadPriority.cpp)
 target_include_directories(cueba_core PUBLIC ${PROJECT_SOURCE_DIR}/src)

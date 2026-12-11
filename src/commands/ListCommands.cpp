@@ -1,10 +1,10 @@
 #include "commands/ListCommands.h"
 
+#include "core/NaturalCompare.h"
 #include "model/BuiltinCueTypes.h"
 
 #include "commands/CueCommands.h"
 
-#include <QCollator>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -599,11 +599,8 @@ ListEditResult createFromFiles(const Project& p, std::vector<DroppedFile> files,
         return Error{ErrorCode::InvalidArgument,
                      QStringLiteral("L'emplacement du dépôt n'existe plus (groupe supprimé ou déplacé) : rien n'a été créé.")};
     // Tri naturel par nom de fichier, puis par chemin (deux fichiers de même nom).
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::stable_sort(files.begin(), files.end(), [&](const DroppedFile& a, const DroppedFile& b) {
-        const int byName = collator.compare(QFileInfo(a.path).fileName(), QFileInfo(b.path).fileName());
+    std::stable_sort(files.begin(), files.end(), [](const DroppedFile& a, const DroppedFile& b) {
+        const int byName = naturalCompare(QFileInfo(a.path).fileName(), QFileInfo(b.path).fileName());
         return byName != 0 ? byName < 0 : a.path < b.path;
     });
     int index = -1;

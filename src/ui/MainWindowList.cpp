@@ -3,6 +3,7 @@
 // dispatcher : une étape d'annulation chacune, refusées en Mode Spectacle.
 
 #include "MainWindow.h"
+#include "core/NaturalCompare.h"
 
 #include "CueFilter.h"
 #include "CueIcons.h"
@@ -27,7 +28,6 @@
 #include <QTreeView>
 #include <QUrl>
 
-#include <QCollator>
 #include <QFileDialog>
 #include <QDir>
 #include <QSet>
@@ -365,10 +365,7 @@ void MainWindow::finishDrop(int id)
         if (group && !group->paramsAs<GroupParams>())
             group = nullptr;
         // Même ordre que les cues créées : tri naturel (« 2 » avant « 10 »).
-        QCollator collator;
-        collator.setNumericMode(true);
-        collator.setCaseSensitivity(Qt::CaseInsensitive);
-        std::sort(names.begin(), names.end(), [&](const QString& a, const QString& b) { return collator.compare(a, b) < 0; });
+        std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) { return naturalCompare(a, b) < 0; });
         const FileDropRequest request{names, refused, group ? cueLabel(*group) : QString()};
         std::optional<FileDropChoice> choice;
         if (m_dropChooser) {

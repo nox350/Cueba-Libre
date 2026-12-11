@@ -93,8 +93,10 @@ deps_of() {
     case "$OS" in
         linux) ldd "$1" | awk '{print $1}' \
                    | grep -vE '^(linux-vdso|/lib64/ld-linux|libc\.so|libm\.so|libpthread|libdl|librt|libav|libsw)' || true ;;
+        # macOS : les frameworks de /System/Library sont des composants du système lui-même
+        # (exception « bibliothèques système » de la LGPL), pas des bibliothèques externes.
         macos) otool -L "$1" | tail -n +2 | awk '{print $1}' \
-                   | grep -vE '^(/usr/lib/libSystem|/usr/lib/libiconv|/usr/lib/libz|@rpath/libav|@rpath/libsw|'"$PREFIX"'/lib/lib(av|sw))' || true ;;
+                   | grep -vE '^(/usr/lib/libSystem|/usr/lib/libiconv|/usr/lib/libz|/System/Library/Frameworks/|@rpath/libav|@rpath/libsw|'"$PREFIX"'/lib/lib(av|sw))' || true ;;
         windows) objdump -p "$1" | awk '/DLL Name:/ {print $3}' \
                    | grep -viE '^(av|sw)[a-z]*-[0-9]+\.dll$|^(kernel32|user32|advapi32|bcrypt|ole32|shell32|ws2_32|secur32|ucrtbase|vcruntime140(_1)?|msvcp140)\.dll$|^api-ms-win-' || true ;;
     esac
@@ -115,7 +117,13 @@ done
 if [[ "$OS" == windows ]]; then
     # CMake (hors MSYS2) lit ces fichiers : chemin Windows « C:/… » à la place du chemin MSYS2.
     WINPREFIX="$(cygpath -m "$PREFIX")"
-    sed -i "s|^prefix=.*|prefix=$WINPREFIX|" "$PREFIX"/lib/pkgconfig/*.pc
+    # FFmpeg compilée par MSVC écrit aussi des chemins complets hors de « prefix= » : tous remplacés.
+    sed -i "s|$PREFIX|$WINPREFIX|g" "$PREFIX"/lib/pkgconfig/*.pc
+    if grep -q "^[a-z]*=/[a-z]/" "$PREFIX"/lib/pkgconfig/*.pc; then
+        echo "Chemins MSYS2 restants dans les fichiers .pc :" >&2
+        grep "^[a-z]*=/[a-z]/" "$PREFIX"/lib/pkgconfig/*.pc >&2
+        exit 1
+    fi
 fi
 grep -q -- "--enable-gpl\|--enable-nonfree" "$PREFIX/lib/pkgconfig/libavutil.pc" && exit 1 || true
 echo

@@ -1,5 +1,6 @@
 #include "core/Clock.h"
 #include "core/Id.h"
+#include "core/NaturalCompare.h"
 #include "core/Result.h"
 #include "support/ManualClock.h"
 
@@ -14,6 +15,24 @@ using namespace std::chrono_literals;
 class TstCore : public QObject {
     Q_OBJECT
 private slots:
+    void naturalCompareSortsNumbersAsNumbers()
+    {
+        // Indépendant de la langue du système (lancé aussi avec LC_ALL=C, comme sur GitHub Actions).
+        QStringList names{QStringLiteral("10 Final.wav"), QStringLiteral("Forêt d'été 2.flac"),
+                          QStringLiteral("2 Ouverture.mp3"), QStringLiteral("piste 9"), QStringLiteral("Piste 10"),
+                          QStringLiteral("piste 010b"), QStringLiteral("piste")};
+        std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) { return naturalCompare(a, b) < 0; });
+        QCOMPARE(names, (QStringList{QStringLiteral("2 Ouverture.mp3"), QStringLiteral("10 Final.wav"),
+                                     QStringLiteral("Forêt d'été 2.flac"), QStringLiteral("piste"), QStringLiteral("piste 9"),
+                                     QStringLiteral("Piste 10"), QStringLiteral("piste 010b")}));
+        // Zéros de tête : même nombre, départagé à la fin ; casse seule : ordre stable, jamais 0.
+        QVERIFY(naturalCompare(QStringLiteral("a1b"), QStringLiteral("a01c")) < 0);
+        QVERIFY(naturalCompare(QStringLiteral("a01"), QStringLiteral("a1")) != 0);
+        QVERIFY(naturalCompare(QStringLiteral("abc"), QStringLiteral("ABC")) != 0);
+        QCOMPARE(naturalCompare(QStringLiteral("x"), QStringLiteral("x")), 0);
+        QVERIFY(naturalCompare(QStringLiteral("a 99999999999999999999"), QStringLiteral("a 100000000000000000000")) < 0);
+    }
+
     void generatedIdsAreUnique()
     {
         std::unordered_set<CueId> ids;
