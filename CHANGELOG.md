@@ -1,6 +1,14 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
+### Ajouté (point 3 : compilation automatique)
+- GitHub Actions (`.github/workflows/build.yml`), à la demande et aux versions : Linux, Windows (MSVC) et macOS ; FFmpeg LGPL compilée par `tools/build-ffmpeg.sh` sur les trois systèmes et mise en cache ; Qt Windows par `tools/ci/install-qt-windows.py` (dépôt officiel, empreintes vérifiées). Résultat : 0 avertissement, tests à 100 % sur les trois.
+- Options CMake `CUEBA_BUILD_TOOLS` et `CUEBA_TEST_LOG_FILES`.
+
+### Corrigé (point 3)
+- Tri naturel des fichiers déposés faux en langue « C » (« 10 Final » avant « 2 Ouverture ») : `QCollator` y ignore le mode numérique. Remplacé par `naturalCompare`, identique sur tous les systèmes.
+- 12 avertissements MSVC (masquages de variables, retours après `qFatal`, remplissage voulu signalé).
+
 ### Modifié (point 1 : isoler le code propre à Linux)
 - Appels au système regroupés dans `core/FileSync` (forcer un fichier ou un dossier sur le disque, oublier le cache) et `core/ThreadPriority` (priorité basse d'un fil de fond) ; auparavant répétés dans `AtomicFile`, `ProjectBundle` et `MediaProbeService`. Comportement Linux inchangé (296 `fsync`/`fdatasync` vus par `strace` pendant `tst_project`).
 - Blocage de la veille : un fichier par système (`SleepInhibitorLogind`, `SleepInhibitorWindows`, `SleepInhibitorMac`) derrière `createSystemSleepInhibitor()`. Sous Windows et macOS, l'extinction de l'écran est aussi bloquée en Mode Spectacle.

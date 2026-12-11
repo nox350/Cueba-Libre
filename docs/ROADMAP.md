@@ -196,14 +196,14 @@ N1 sera coché à la fin de la phase, avec les autres. À ce jour, il est déjà
 Décidée le 2026-12-11 avec l'utilisateur : une version installable **0.N à la fin de chaque phase N**, pour Linux, Windows et macOS (1.0 après la phase 9). Plan accepté le 2026-12-11 :
 1. **Fait sous Linux le 2026-12-11** (Windows et macOS : code écrit, **pas encore compilé**, ce sera au point 3). Isoler le code propre à Linux : blocage de la veille (logind/DBus ; `SetThreadExecutionState` sous Windows ; `IOPMAssertion` sous macOS), écriture atomique (`fsync` ; `FlushFileBuffers` ; `F_FULLFSYNC`), PipeWire et DBus facultatifs dans CMake selon le système.
 2. Backend audio **miniaudio** (WASAPI sous Windows, CoreAudio sous macOS) derrière `IAudioBackend` : énumération réelle, débranchement signalé, aucune allocation dans le temps réel, mêmes compteurs. PipeWire natif reste le backend Linux.
-3. **GitHub Actions** (dépôt privé : déclenché aux versions et à la demande seulement) : compilation et `ctest` sur Linux, Windows (MSVC) et macOS ; FFmpeg LGPL compilé et mis en cache ; Qt 6.12 depuis les serveurs officiels.
+3. **Fait le 2026-12-11** (huit passages ; `ctest` à 100 % et 0 avertissement sur les trois systèmes, passage `48766793035`). **GitHub Actions** (dépôt privé : déclenché aux versions et à la demande seulement) : compilation et `ctest` sur Linux, Windows (MSVC) et macOS ; FFmpeg LGPL compilé et mis en cache ; Qt 6.12 depuis les serveurs officiels.
 4. Paquets par CPack : **AppImage** (Linux), **installateur NSIS** (Windows), **.dmg** (macOS). Non signés : avertissement SmartScreen ; sous macOS, première ouverture par clic droit › Ouvrir.
 5. Licences : Qt et FFmpeg en bibliothèques dynamiques, licences et accès aux sources fournis ; DEPENDENCIES et THIRD_PARTY_LICENSES à jour.
 6. Procédures d'essai : Windows (utilisateur), macOS (une seconde personne, essais plus espacés).
 7. Version **0.3** sur GitHub Releases ; sa note dit ce qui a été essayé, sur quoi, et ce qui ne l'a pas été.
 
 Critères :
-- [ ] V1. Le projet se compile sans avertissement sur Linux, Windows et macOS (GitHub Actions) ; `ctest` à 100 % sur les trois.
+- [ ] V1. Le projet se compile sans avertissement sur Linux, Windows et macOS (GitHub Actions) ; `ctest` à 100 % sur les trois. *2026-12-11 : atteint (passage `48766793035`) ; à garder vrai jusqu'à la 0.3, avec le backend miniaudio.*
 - [ ] V2. Sous Windows et macOS : énumération réelle des sorties, son joué, débranchement signalé sans plantage (procédures réelles).
 - [ ] V3. Aucun composant GPL ni non libre dans les paquets ; licences jointes.
 - [ ] V4. Trois paquets installables publiés pour la 0.3, avec ce qui a été testé où.
