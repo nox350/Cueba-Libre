@@ -7,7 +7,7 @@ Référence : section 33 du cahier des charges (seule liste de phases qui fait f
 | 0 | Architecture et validation technique | **Terminée** (2026-11-21) : documents, socle compilé, 1 test ctest qui passe |
 | 1 | Architecture centrale, gestion des projets et moteur de cues | **Terminée** (validée le 2026-11-22) : 11 exécutables de test réussis, procédures P1-1 à P1-3 réussies |
 | 2 | Mode Édition, Mode Spectacle, liste des cues et glisser-déposer | **Terminée et validée** le 2026-11-22 : 16 exécutables de test réussis en Debug, Release et ASan/UBSan, procédures P2-1 à P2-6 réussies ; critères cochés sauf GD3 (partiel), voir « Reste incomplet » |
-| 3 | Moteur audio et routage multi-périphériques | **En cours** : étape 0 faite (FFmpeg 9.0.2 LGPL) ; étapes 0 à 5 faites (PipeWire natif ; cue Audio jouable) ; procédure P3-1 (P5 réel) réussie, revérification après corrections réussie et close (2026-11-23) ; étape 6 validée et découpée en 6a, 6b et 6c. 6a : points 1 à 5 faits (saisie en cours, nom automatique, journal, veille, durée et progression), puis Début et Fin dans l'inspecteur ; procédure P3-2 réussie (2026-11-23, étapes 1 à 6) ; vumètres faits ; procédure P3-3 (vumètres) réussie (2026-11-23) ; **6a terminée**. P3-4 (veille Cinnamon) à passer avant le premier spectacle. Suite (6b, 6c, étape 7) en attente de votre accord |
+| 3 | Moteur audio et routage multi-périphériques | **Terminée et validée** le 2026-12-11 : backend PipeWire natif, FFmpeg 9.0.2 LGPL, cue Audio complète, sorties logiques et patch, deux cartes, saut dans une cue ; 30 exécutables de test réussis en Debug, Release et ASan/UBSan, 0 avertissement, TSan propre sur l'audio ; procédures P3-0 à P3-3, P3-5 à P3-7, P3-9, P3-10 (étapes 1 et 2) réussies ; critères cochés sauf N8b, voir « Reste incomplet à la fin de la phase 3 » |
 | 4 | Moteur vidéo, sorties multiples et transport déporté | Non commencée |
 | 5 | Moteur d'éclairage, DMX, Art-Net et sACN | Non commencée |
 | 6 | MIDI, OSC et Timecode | Non commencée |
@@ -168,21 +168,29 @@ Décisions :
 - Si miniaudio échoue, RtAudio est prototypé. Si miniaudio **et** RtAudio échouent sur P3 ou P5, un backend PipeWire natif (libpipewire) est prototypé aussi.
 
 ### Critères d'acceptation (chacun associé à un test ou une procédure)
-- [ ] N1. FFmpeg liée en LGPL 2.1+, vérifiée par `tst_ffmpeg_license` et au démarrage ; aucune bibliothèque GPL ni non libre.
-- [ ] N2. Bibliothèque audio choisie d'après P1 à P6, résultats documentés.
-- [ ] N3. 0 allocation et aucun verrou dans le callback (test par compteurs) ; files sans verrou propres sous TSan.
-- [ ] N4. WAV, AIFF, FLAC, MP3, AAC, Vorbis et Opus décodés, avec une durée réelle exacte à ± 1 trame.
-- [ ] N5. Mixeur numériquement exact : gains, balance, routage, courbes de fondu, jonction de boucle ; pause / reprise sans clic ; démarrage à la trame demandée.
-- [ ] N6. Cycle complet de la cue Audio : préchargement, GO, fin, Auto-Follow, STOP avec fondu, Tout arrêter, PANIC, PAUSE / RESUME / PAUSE ALL / RESUME ALL / RESTART.
-- [ ] N7. Énumération réelle, sans liste codée en dur ; déconnexion signalée sans plantage, les autres continuent ; réouverture au retour.
-- [ ] N8a. Deux cartes réelles : deux cues sur deux périphériques en même temps, chacune sur le sien seulement ; arrêter l'une ou débrancher sa carte n'affecte pas l'autre. *2026-11-27 (P3-7) : Razer USB et sortie numérique AMD, mesurés par leur monitor ; écouté sur le Razer seulement. Décision à l'étape 8.*
+- [x] N1. FFmpeg liée en LGPL 2.1+, vérifiée par `tst_ffmpeg_license` et au démarrage ; aucune bibliothèque GPL ni non libre. *(`tst_ffmpeg_license`, vérification au démarrage : « FFmpeg 9.0.2-cueba-libre (LGPL 2.1+) » ; validé le 2026-12-11)*
+- [x] N2. Bibliothèque audio choisie d'après P1 à P6, résultats documentés. *(P3-0 : miniaudio échoue sur P5 (blocage au débranchement), RtAudio et PipeWire natif comparés, PipeWire natif retenu ; résultats dans TESTING.md ; validé le 2026-12-11)*
+- [x] N3. 0 allocation et aucun verrou dans le callback (test par compteurs) ; files sans verrou propres sous TSan. *(`tst_mixer`, compteur d'allocations pendant `render()` ; TSan sans rapport sur les suites audio, 2026-12-11)*
+- [x] N4. WAV, AIFF, FLAC, MP3, AAC, Vorbis et Opus décodés, avec une durée réelle exacte à ± 1 trame. *(`tst_audiodecode`, fichiers générés pendant les tests ; validé le 2026-12-11)*
+- [x] N5. Mixeur numériquement exact : gains, balance, routage, courbes de fondu, jonction de boucle ; pause / reprise sans clic ; démarrage à la trame demandée. *(`tst_mixer`, `tst_audioengine` ; P3-9 et P3-10 étape 1 : sauts mesurés sans clic ni trou ; validé le 2026-12-11)*
+- [x] N6. Cycle complet de la cue Audio : préchargement, GO, fin, Auto-Follow, STOP avec fondu, Tout arrêter, PANIC, PAUSE / RESUME / PAUSE ALL / RESUME ALL / RESTART. *(`tst_audioexecutor`, `tst_engine`, `tst_enginehost`, `tst_mainwindow` ; P3-2 ; validé le 2026-12-11)*
+- [x] N7. Énumération réelle, sans liste codée en dur ; déconnexion signalée sans plantage, les autres continuent ; réouverture au retour. *(`tst_pipewire` avec le vrai PipeWire ; P3-1 et P3-7, débranchement réel du Razer ; validé le 2026-12-11)*
+- [x] N8a. Deux cartes réelles : deux cues sur deux périphériques en même temps, chacune sur le sien seulement ; arrêter l'une ou débrancher sa carte n'affecte pas l'autre. *2026-11-27 (P3-7) : Razer USB et sortie numérique AMD, mesurés par leur monitor ; écouté sur le Razer seulement. **Cochée avec réserve le 2026-12-11** (décision de l'utilisateur) : mesurée sur deux cartes, écoutée sur le Razer seulement.*
 - [ ] N8b. Multicanal réel : routage de canaux individuels sur une interface de plus de 2 canaux. *2026-11-26 (P3-7) : mesuré sur un périphérique virtuel de 8 canaux seulement. À cocher quand une vraie interface de plus de 2 canaux aura été testée.*
-- [ ] N9. Dépôt de fichiers audio avec les 4 choix (ferme GD3), une étape d'annulation, refus en Spectacle.
-- [ ] N10. Routage, patch et matériel verrouillés dans la logique en Spectacle ; niveaux en direct actifs.
-- [ ] N11. Dérive entre cartes mesurée et documentée ; aucune promesse « à l'échantillon près ».
-- [ ] N12. 0 avertissement ; `ctest` à 100 % en Debug, en Release, sous ASan/UBSan et sous TSan (audio) ; documentation et procédures P3 à jour.
+- [x] N9. Dépôt de fichiers audio avec les 4 choix (ferme GD3), une étape d'annulation, refus en Spectacle. *(P3-5 réussie le 2026-11-23, avec une limite connue acceptée ; GD3 fermé ; validé le 2026-12-11)*
+- [x] N10. Routage, patch et matériel verrouillés dans la logique en Spectacle ; niveaux en direct actifs. *(`tst_mainwindow`, `tst_outputcommands`, `tst_inspector` ; P3-7 ; validé le 2026-12-11)*
+- [x] N11. Dérive entre cartes mesurée et documentée ; aucune promesse « à l'échantillon près ». *(P3-10 étape 2, 2026-12-10 : Razer −24,2 ppm, AMD −25,2 ppm par rapport à l'horloge du système ; écart ≈ 1 ppm, ~3,6 ms par heure ; une séance, sur le PC de développement ; à remesurer sur la machine de spectacle. P2 : 0 xrun, 1 appel en retard sur 374 861 accepté par l'utilisateur)*
+- [x] N12. 0 avertissement ; `ctest` à 100 % en Debug, en Release, sous ASan/UBSan et sous TSan (audio) ; documentation et procédures P3 à jour. *(2026-12-11 : recompilation complète, 0 avertissement ; 30/30 en Debug, Release, ASan/UBSan ; TSan : 24 suites sans rapport dont toutes celles de l'audio, rapports K29 seulement dans les suites d'interface ; TESTING.md à jour)*
 
 N1 sera coché à la fin de la phase, avec les autres. À ce jour, il est déjà prouvé par `tst_ffmpeg_license`.
+
+### Reste incomplet à la fin de la phase 3 (signalé, rien n'est retiré)
+- **N8b** : routage multicanal mesuré seulement sur un périphérique virtuel de 8 canaux ; à vérifier sur une vraie interface de plus de 2 canaux quand elle sera disponible.
+- **P3-4** (veille de Cinnamon) : à faire **sur la machine de spectacle**, avant le premier spectacle (le PC de développement ne sert jamais en spectacle).
+- **N8a** : sortie numérique AMD mesurée, jamais écoutée.
+- **N11** : dérive mesurée une fois, sur le PC de développement ; à remesurer sur la machine de spectacle et ses cartes.
+- **K33** : l'estimation « fréquence réelle » est faussée les premières minutes (premier repère) ; **K34** : pertes de périodes dans la capture par monitor de PipeWire 1.0.5, sortie physique non vérifiée.
+- P3-8 (exFAT) : facultative, non faite.
 
 ## Phase 4 — Moteur vidéo, sorties multiples, transport déporté
 Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu OpenGL, gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.

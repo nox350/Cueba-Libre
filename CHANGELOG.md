@@ -1,6 +1,12 @@
 # Changelog — Cueba - Libre
 
-## [Non publié] — Phase 3 (en cours, depuis le 2026-11-22)
+## [Non publié] — Phase 3 (terminée et validée le 2026-12-11, commencée le 2026-11-22)
+### Fin de phase (étape 8)
+- Mesures P3-10 : sauts sur le Razer sans trou (≤ 0,06 ms) ; 30 min sur deux cartes : 0 xrun, 1 appel en retard sur 374 861 (accepté) ; dérive entre cartes ≈ 1 ppm (~3,6 ms/h) sur le PC de développement.
+- Constatés et documentés : K33 (fréquence réelle faussée les premières minutes), K34 (pertes de périodes dans la capture par monitor de PipeWire 1.0.5, aussi sans Cueba).
+- P3-4 (veille) reportée sur la machine de spectacle ; N8b (vraie interface multicanal) reste ouvert.
+- Recompilation complète : 0 avertissement, 30/30 en Debug, Release, ASan/UBSan ; TSan propre sur l'audio.
+
 ### Ajouté (étape 8.d : compteurs réels pour les mesures P2 et N11)
 - Par sortie ouverte, mesurés sans allocation ni verrou dans le temps réel : appels de rendu, **appels en retard** (plus de 1,5 période après le précédent), **charge maximale** du rendu (durée / période), **sous-alimentations des voix** (décodage en retard), et **fréquence réellement consommée** (compteur de trames contre l'horloge monotone du système, depuis le premier rendu) ; la différence entre deux cartes donne leur dérive (N11). Une ligne « Mesures « … » » au journal par sortie, chaque minute.
 
