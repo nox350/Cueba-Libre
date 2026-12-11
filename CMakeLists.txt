@@ -55,4 +55,8 @@ enable_testing()
 
 add_subdirectory(src)
 add_subdirectory(tests)
-add_subdirectory(tools)
+# Outils de mesure de la phase 3 (Linux, jamais distribués) : inutiles pour une version.
+option(CUEBA_BUILD_TOOLS "Compiler les outils de mesure (tools/)" ON)
+if(CUEBA_BUILD_TOOLS)
+    add_subdirectory(tools)
+endif()

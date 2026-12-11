@@ -24,9 +24,8 @@ jobs:
             qt_arch: linux_gcc_64
           - name: Windows
             os: windows-2022
-            qt_arch: win64_msvc2022_64
           - name: macOS
-            os: macos-14
+            os: macos-latest
             qt_arch: clang_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -76,9 +75,10 @@ jobs:
         run: choco install pkgconfiglite -y --no-progress
 
       # --- FFmpeg LGPL (mise en cache) -----------------------------------------------------
+      # Lecture et enregistrement séparés : le cache est gardé même si une étape suivante échoue.
       - name: Cache FFmpeg
         id: ffmpeg-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.DEPS }}/ffmpeg-${{ env.FFMPEG_VERSION }}
           key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build-ffmpeg.sh') }}
@@ -94,19 +94,54 @@ jobs:
           rm -f /usr/bin/link.exe   # sinon « link » de MSYS2 masque l'éditeur de liens de MSVC
           CUEBA_DEPS="$(cygpath -u "$DEPS")" tools/build-ffmpeg.sh "$FFMPEG_VERSION"
 
-      # --- Qt (serveurs officiels de Qt, par aqtinstall) ----------------------------------
-      - name: Qt ${{ env.QT_VERSION }}
+      - name: Enregistrer FFmpeg en cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.DEPS }}/ffmpeg-${{ env.FFMPEG_VERSION }}
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      # --- Qt (serveurs officiels de Qt) --------------------------------------------------
+      # Linux et macOS : aqtinstall. Windows : notre script, car aqtinstall 3.3.0 ne lit pas
+      # encore la nouvelle organisation du dépôt Windows de Qt 6.12 (voir le script).
+      - name: Qt ${{ env.QT_VERSION }} (Linux, macOS)
+        if: runner.os != 'Windows'
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           arch: ${{ matrix.qt_arch }}
           cache: true
 
+      - name: Cache Qt (Windows)
+        if: runner.os == 'Windows'
+        id: qt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.DEPS }}/Qt
+          key: qt-${{ env.QT_VERSION }}-msvc2022_64-${{ hashFiles('tools/ci/install-qt-windows.py') }}
+
+      - name: Qt ${{ env.QT_VERSION }} (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if [[ "${{ steps.qt-cache.outputs.cache-hit }}" != true ]]; then
+            python tools/ci/install-qt-windows.py "$QT_VERSION" "$DEPS/Qt"
+          fi
+          echo "CMAKE_PREFIX_PATH=$DEPS/Qt/$QT_VERSION/msvc2022_64" >> "$GITHUB_ENV"
+          echo "$DEPS/Qt/$QT_VERSION/msvc2022_64/bin" >> "$GITHUB_PATH"
+
+      - name: Enregistrer Qt en cache (Windows)
+        if: runner.os == 'Windows' && steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.DEPS }}/Qt
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
       # --- Compilation et tests -----------------------------------------------------------
       - name: Configuration
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCUEBA_FFMPEG_ROOT="$DEPS/ffmpeg-$FFMPEG_VERSION" -DCUEBA_DISTRIBUTION=ON
+            -DCUEBA_FFMPEG_ROOT="$DEPS/ffmpeg-$FFMPEG_VERSION" -DCUEBA_DISTRIBUTION=ON \
+            -DCUEBA_BUILD_TOOLS=OFF
 
       - name: Compilation
         run: cmake --build build 2>&1 | tee build.log
