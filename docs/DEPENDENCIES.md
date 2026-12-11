@@ -16,6 +16,20 @@ Mise à jour : 2026-11-22 (phase 3, étapes 0 et 1 : FFmpeg 9.0.2 LGPL et miniau
 | Ninja | 1.11.1 (apt, installé) | Apache-2.0 | https://ninja-build.org | Outil de build, non redistribué | — | Build |
 | GCC / libstdc++ | 13.3.0 (système) | GPLv3 avec exception GCC Runtime Library | https://gcc.gnu.org | L'exception permet de distribuer les binaires compilés sans contrainte GPL | — | Compilation |
 
+## Compilation automatique (GitHub Actions, étape de portabilité, 2026-12-11)
+Ces outils ne sont **jamais distribués** avec Cueba - Libre : ils servent seulement à compiler et tester sur les serveurs de GitHub (`.github/workflows/build.yml`). Versions figées par étiquette majeure.
+
+| Nom | Version | Licence | Dépôt officiel | Rôle |
+|---|---|---|---|---|
+| actions/checkout, actions/cache, actions/upload-artifact | v4 | MIT | https://github.com/actions | Récupérer le code, garder FFmpeg et Qt en cache, conserver les journaux |
+| jurplel/install-qt-action (aqtinstall) | v4 | MIT | https://github.com/jurplel/install-qt-action | Télécharge Qt 6.12.0 depuis les serveurs officiels de Qt (mêmes binaires que l'installateur) |
+| ilammy/msvc-dev-cmd | v1 | MIT | https://github.com/ilammy/msvc-dev-cmd | Charge l'environnement du compilateur MSVC (Windows) |
+| msys2/setup-msys2 | v2 | MIT | https://github.com/msys2/setup-msys2 | Shell MSYS2 pour lancer le `configure` de FFmpeg sous Windows (FFmpeg est compilée par MSVC) |
+| pkgconfiglite (Chocolatey) | dernière | GPL-2.0+ (outil seulement, jamais lié ni distribué) | https://sourceforge.net/projects/pkgconfiglite/ | `pkg-config` pour CMake sous Windows |
+| Homebrew : ninja, nasm, pkgconf, gnupg | dernières | Apache-2.0, BSD-2-Clause, ISC, GPL-3.0+ (outils seulement) | https://brew.sh | Outils de build sous macOS |
+| MSVC (Visual Studio 2022) | celle de l'image `windows-2022` | Licence Microsoft (outil) | https://visualstudio.microsoft.com | Compilateur Windows ; le runtime `vcruntime140` est redistribuable (à traiter au point 4) |
+| Apple Clang (Xcode) | celle de l'image `macos-14` | Licence Apple (outil) | https://developer.apple.com/xcode/ | Compilateur macOS |
+
 ## Prévues, pas encore intégrées
 
 | Nom | Version vérifiée | Licence | Dépôt | Statut |

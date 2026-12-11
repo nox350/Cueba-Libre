@@ -1,0 +1,134 @@
+# Compilation et tests automatiques de Cueba - Libre sur Linux, Windows et macOS.
+# Dépôt privé (minutes comptées, macOS ×10, Windows ×2) : lancé seulement à la demande
+# (onglet Actions › « Lancer ») et quand une version est étiquetée (v0.3.0…), jamais à chaque push.
+name: Compilation et tests
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+env:
+  QT_VERSION: '6.12.0'
+  FFMPEG_VERSION: '9.0.2'
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            qt_arch: linux_gcc_64
+          - name: Windows
+            os: windows-2022
+            qt_arch: win64_msvc2022_64
+          - name: macOS
+            os: macos-14
+            qt_arch: clang_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Dossier des dépendances compilées, en chemin « D:/… » sous Windows : il finit dans des
+      # chaînes C++ et des fichiers .pc, où les barres obliques inverses seraient mal lues.
+      - name: Dossier des dépendances
+        run: |
+          d="$RUNNER_TEMP/deps"
+          [[ "$RUNNER_OS" == Windows ]] && d="$(cygpath -m "$RUNNER_TEMP")/deps"
+          mkdir -p "$d"
+          echo "DEPS=$d" >> "$GITHUB_ENV"
+
+      # --- Outils du système -------------------------------------------------------------
+      - name: Outils (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build nasm pkg-config gnupg libpipewire-0.3-dev \
+            libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libegl1
+
+      - name: Outils (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja nasm pkgconf gnupg
+
+      - name: Environnement MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: MSYS2 pour compiler FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: make nasm diffutils gnupg tar xz binutils
+
+      - name: pkg-config (Windows)
+        if: runner.os == 'Windows'
+        run: choco install pkgconfiglite -y --no-progress
+
+      # --- FFmpeg LGPL (mise en cache) -----------------------------------------------------
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.DEPS }}/ffmpeg-${{ env.FFMPEG_VERSION }}
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build-ffmpeg.sh') }}
+
+      - name: FFmpeg LGPL (Linux, macOS)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        run: CUEBA_DEPS="$DEPS" tools/build-ffmpeg.sh "$FFMPEG_VERSION"
+
+      - name: FFmpeg LGPL (Windows, MSVC)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          rm -f /usr/bin/link.exe   # sinon « link » de MSYS2 masque l'éditeur de liens de MSVC
+          CUEBA_DEPS="$(cygpath -u "$DEPS")" tools/build-ffmpeg.sh "$FFMPEG_VERSION"
+
+      # --- Qt (serveurs officiels de Qt, par aqtinstall) ----------------------------------
+      - name: Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+
+      # --- Compilation et tests -----------------------------------------------------------
+      - name: Configuration
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCUEBA_FFMPEG_ROOT="$DEPS/ffmpeg-$FFMPEG_VERSION" -DCUEBA_DISTRIBUTION=ON
+
+      - name: Compilation
+        run: cmake --build build 2>&1 | tee build.log
+
+      - name: Avertissements
+        run: |
+          count=$(grep -ciE 'warning' build.log || true)
+          echo "Avertissements : $count"
+          grep -iE 'warning' build.log | head -50 || true
+
+      - name: Tests
+        run: |
+          # Windows : les DLL de FFmpeg doivent être trouvées à l'exécution.
+          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="$DEPS/ffmpeg-$FFMPEG_VERSION/bin:$PATH"; fi
+          ctest --test-dir build --output-on-failure --timeout 600
+
+      - name: Journaux
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journaux-${{ matrix.name }}
+          path: |
+            build.log
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

@@ -11,20 +11,32 @@
 #    de publication de FFmpeg (empreinte figée ci-dessous) et son SHA-256 avec la valeur figée ;
 #  - jamais --enable-gpl, --enable-nonfree ni --enable-lib* ; --disable-autodetect empêche
 #    toute bibliothèque du système d'être liée implicitement ;
-#  - la licence du résultat est contrôlée à la fin (config.h, ldd) : le script échoue sinon.
+#  - la licence du résultat est contrôlée à la fin (config.h, dépendances des bibliothèques) : le
+#    script échoue sinon.
+#
+# Systèmes : Linux, macOS (bash 3.2 suffit), Windows dans un shell MSYS2 où l'environnement MSVC
+# est chargé (cl.exe dans le PATH) ; FFmpeg y est alors compilée par MSVC (--toolchain=msvc).
 set -euo pipefail
 
 VERSION="${1:-9.0.2}"
 # SHA-256 des archives validées (vérifiées le 2026-11-22, signature GPG bonne).
-declare -A SHA256=(
-    [9.0.2]=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-)
+case "$VERSION" in
+    9.0.2) EXPECTED_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e ;;
+    *) echo "Version $VERSION non validée : ajoutez son SHA-256 au script après vérification." >&2
+       exit 1 ;;
+esac
 KEY_FPR=FCF986EA15E6E293A5644F10B4322F04D67658D8 # « FFmpeg release signing key »
 
-if [[ -z "${SHA256[$VERSION]:-}" ]]; then
-    echo "Version $VERSION non validée : ajoutez son SHA-256 au script après vérification." >&2
-    exit 1
-fi
+case "$(uname -s)" in
+    Linux) OS=linux ;;
+    Darwin) OS=macos ;;
+    MINGW* | MSYS*) OS=windows ;;
+    *) echo "Système non pris en charge : $(uname -s)" >&2; exit 1 ;;
+esac
+
+sha256_of() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'; else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
 
 DEPS="${CUEBA_DEPS:-$HOME/.local/share/cueba-libre-deps}"
 PREFIX="$DEPS/ffmpeg-$VERSION"
@@ -46,7 +58,7 @@ trap 'rm -rf "$GNUPGHOME"' EXIT
 gpg --batch --quiet --import ffmpeg-devel.asc
 gpg --batch --status-fd 1 --verify "$TARBALL.asc" "$TARBALL" 2>/dev/null | grep -q "VALIDSIG $KEY_FPR " \
     || { echo "Signature invalide ou clé inattendue." >&2; exit 1; }
-echo "${SHA256[$VERSION]}  $TARBALL" | sha256sum --check --quiet \
+[[ "$(sha256_of "$TARBALL")" == "$EXPECTED_SHA256" ]] \
     || { echo "SHA-256 différent de la valeur validée." >&2; exit 1; }
 
 echo "== Extraction"
@@ -55,7 +67,10 @@ tar -xf "$TARBALL"
 cd "ffmpeg-$VERSION"
 
 echo "== Configuration (LGPL 2.1+)"
+EXTRA=()
+[[ "$OS" == windows ]] && EXTRA+=(--toolchain=msvc)
 ./configure \
+    ${EXTRA[@]+"${EXTRA[@]}"} \
     --prefix="$PREFIX" \
     --enable-shared --disable-static --enable-pic \
     --disable-autodetect \
@@ -69,21 +84,39 @@ for flag in CONFIG_GPL CONFIG_NONFREE CONFIG_VERSION3; do
 done
 
 echo "== Compilation"
-make -j"$(nproc)"
+make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 make install
 
 echo "== Contrôle du résultat"
+# Seules des bibliothèques de FFmpeg elles-mêmes et du système de base sont admises.
+deps_of() {
+    case "$OS" in
+        linux) ldd "$1" | awk '{print $1}' \
+                   | grep -vE '^(linux-vdso|/lib64/ld-linux|libc\.so|libm\.so|libpthread|libdl|librt|libav|libsw)' || true ;;
+        macos) otool -L "$1" | tail -n +2 | awk '{print $1}' \
+                   | grep -vE '^(/usr/lib/libSystem|/usr/lib/libiconv|/usr/lib/libz|@rpath/libav|@rpath/libsw|'"$PREFIX"'/lib/lib(av|sw))' || true ;;
+        windows) objdump -p "$1" | awk '/DLL Name:/ {print $3}' \
+                   | grep -viE '^(av|sw)[a-z]*-[0-9]+\.dll$|^(kernel32|user32|advapi32|bcrypt|ole32|shell32|ws2_32|secur32|ucrtbase|vcruntime140(_1)?|msvcp140)\.dll$|^api-ms-win-' || true ;;
+    esac
+}
 LIBS=(libavcodec libavformat libavutil libswresample libswscale libavfilter)
 for lib in "${LIBS[@]}"; do
-    so="$(ls "$PREFIX"/lib/"$lib".so.* | head -n 1)"
-    # Seules des bibliothèques de FFmpeg elles-mêmes, de la libc et du chargeur sont admises.
-    extra="$(ldd "$so" | awk '{print $1}' \
-        | grep -vE '^(linux-vdso|/lib64/ld-linux|libc\.so|libm\.so|libpthread|libdl|librt|libav|libsw)' || true)"
+    case "$OS" in
+        linux) file="$(ls "$PREFIX"/lib/"$lib".so.* | head -n 1)" ;;
+        macos) file="$(ls "$PREFIX"/lib/"$lib".*.dylib | head -n 1)" ;;
+        windows) file="$(ls "$PREFIX"/bin/"${lib#lib}"-*.dll | head -n 1)" ;;
+    esac
+    extra="$(deps_of "$file")"
     if [[ -n "$extra" ]]; then
         echo "$lib dépend de bibliothèques externes : $extra" >&2
         exit 1
     fi
 done
+if [[ "$OS" == windows ]]; then
+    # CMake (hors MSYS2) lit ces fichiers : chemin Windows « C:/… » à la place du chemin MSYS2.
+    WINPREFIX="$(cygpath -m "$PREFIX")"
+    sed -i "s|^prefix=.*|prefix=$WINPREFIX|" "$PREFIX"/lib/pkgconfig/*.pc
+fi
 grep -q -- "--enable-gpl\|--enable-nonfree" "$PREFIX/lib/pkgconfig/libavutil.pc" && exit 1 || true
 echo
 echo "FFmpeg $VERSION (LGPL 2.1+) installée dans : $PREFIX"
