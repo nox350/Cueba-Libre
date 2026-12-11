@@ -1,9 +1,20 @@
+option(CUEBA_TEST_LOG_FILES "Écrire aussi le résultat de chaque test dans build/test-logs/" OFF)
+if(CUEBA_TEST_LOG_FILES)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/test-logs)
+endif()
+
 # cueba_add_test(<nom> <source> LIBS <cibles>...)
 function(cueba_add_test name source)
     cmake_parse_arguments(ARG "" "" "LIBS" ${ARGN})
     qt_add_executable(${name} ${source})
     target_link_libraries(${name} PRIVATE cueba_testsupport ${ARG_LIBS})
-    add_test(NAME ${name} COMMAND ${name})
+    if(CUEBA_TEST_LOG_FILES)
+        # Résultat aussi dans un fichier (GitHub Actions : sous Windows, la sortie de Qt Test
+        # n'arrive pas toujours dans le journal).
+        add_test(NAME ${name} COMMAND ${name} -o -,txt -o ${CMAKE_BINARY_DIR}/test-logs/${name}.txt,txt)
+    else()
+        add_test(NAME ${name} COMMAND ${name})
+    endif()
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 

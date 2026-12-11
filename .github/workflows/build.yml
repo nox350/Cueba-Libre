@@ -139,7 +139,8 @@ jobs:
       # --- Compilation et tests -----------------------------------------------------------
       - name: Configuration
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          # RelWithDebInfo : optimisé comme une version, avec les symboles pour le diagnostic.
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCUEBA_TEST_LOG_FILES=ON \
             -DCUEBA_FFMPEG_ROOT="$DEPS/ffmpeg-$FFMPEG_VERSION" -DCUEBA_DISTRIBUTION=ON \
             -DCUEBA_BUILD_TOOLS=OFF
 
@@ -161,6 +162,23 @@ jobs:
             echo "::group::Diagnostic : tests en échec relancés en mode détaillé"
             ctest --test-dir build --rerun-failed -V --timeout 600 || true
             echo "::endgroup::"
+            for f in build/test-logs/*.txt; do
+              if grep -qE "^FAIL!|^QFATAL" "$f" || ! grep -q "^Totals:" "$f"; then
+                echo "::group::Résultat de $(basename "$f")"; grep -vE "^PASS|^QINFO|^QDEBUG" "$f" | tail -60; echo "::endgroup::"
+              fi
+            done
+            # Windows : un plantage (0xc0000409…) rejoué sous le débogueur de Microsoft.
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
+              for t in $(ctest --test-dir build -N | awk '/Test +#/ {print $3}'); do
+                if grep -q "$t" build/Testing/Temporary/LastTestsFailed.log 2>/dev/null; then
+                  exe=$(find build -name "$t.exe" | head -1)
+                  echo "::group::Débogueur : $t"
+                  (cd "$(dirname "$exe")" && QT_QPA_PLATFORM=offscreen "$cdb" -g -G -lines -c ".ecxr;kP 30;q" "./$t.exe" 2>&1 | tail -80) || true
+                  echo "::endgroup::"
+                fi
+              done
+            fi
             exit 1
           fi
 
@@ -172,4 +190,5 @@ jobs:
           path: |
             build.log
             build/Testing/Temporary/LastTest.log
+            build/test-logs/
           if-no-files-found: ignore
