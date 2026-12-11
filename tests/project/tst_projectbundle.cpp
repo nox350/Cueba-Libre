@@ -368,13 +368,17 @@ private slots:
         QVERIFY(QDir().mkpath(parent));
         const auto plan = planBundle(*built.project, {}, {parent + QStringLiteral("/Le Songe"), {}, std::nullopt});
 
-        QVERIFY(QFile::setPermissions(b, QFileDevice::WriteOwner));
         BundleControl control;
+#ifndef Q_OS_WIN
+        // Windows n'a pas de droit de lecture à retirer (seulement « lecture seule ») : cette
+        // partie n'y est pas réalisable ; la source modifiée, ci-dessous, l'est partout.
+        QVERIFY(QFile::setPermissions(b, QFileDevice::WriteOwner));
         auto r = runBundle(plan, bundleProjectJson(*built.project, plan), control);
         QVERIFY(!r.ok());
         QVERIFY2(r.error().message.contains(QStringLiteral("Lecture de « b.wav » impossible")), qPrintable(r.error().message));
         QVERIFY(entriesOf(parent).isEmpty());
         QVERIFY(QFile::setPermissions(b, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+#endif
 
         writeBytes(b, 2000, 12); // a changé depuis le plan
         auto changed = runBundle(plan, bundleProjectJson(*built.project, plan), control);

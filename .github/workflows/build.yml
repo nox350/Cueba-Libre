@@ -171,7 +171,7 @@ jobs:
             if [[ "$RUNNER_OS" == Windows ]]; then
               cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
               for t in $(ctest --test-dir build -N | awk '/Test +#/ {print $3}'); do
-                if grep -q "$t" build/Testing/Temporary/LastTestsFailed.log 2>/dev/null; then
+                if grep -qE ":$t\$" build/Testing/Temporary/LastTestsFailed.log 2>/dev/null; then
                   exe=$(find build -name "$t.exe" | head -1)
                   echo "::group::Débogueur : $t"
                   (cd "$(dirname "$exe")" && QT_QPA_PLATFORM=offscreen "$cdb" -g -G -lines -c ".ecxr;kP 30;q" "./$t.exe" 2>&1 | tail -80) || true
