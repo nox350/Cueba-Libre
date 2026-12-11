@@ -5,6 +5,12 @@ name: Compilation et tests
 
 on:
   workflow_dispatch:
+    inputs:
+      systeme:
+        description: 'Système à compiler'
+        type: choice
+        default: tous
+        options: [tous, Linux, Windows, macOS, macOS Intel]
   push:
     tags: ['v*']
 
@@ -13,23 +19,32 @@ env:
   FFMPEG_VERSION: '9.0.2'
 
 jobs:
+  # Liste des systèmes à compiler : tous, ou celui choisi au lancement manuel.
+  matrice:
+    runs-on: ubuntu-24.04
+    outputs:
+      include: ${{ steps.choix.outputs.include }}
+    steps:
+      - id: choix
+        env:
+          SYSTEME: ${{ inputs.systeme || 'tous' }}
+        run: |
+          tous='[
+            {"name": "Linux", "os": "ubuntu-24.04", "qt_arch": "linux_gcc_64"},
+            {"name": "Windows", "os": "windows-2022"},
+            {"name": "macOS", "os": "macos-latest", "qt_arch": "clang_64"},
+            {"name": "macOS Intel", "os": "macos-15-intel", "qt_arch": "clang_64"}
+          ]'
+          # macOS : processeur Apple (arm64) ; macOS Intel : dernière image x86_64 de GitHub.
+          echo "include=$(jq -c --arg s "$SYSTEME" 'map(select($s == "tous" or .name == $s))' <<< "$tous")" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: matrice
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux
-            os: ubuntu-24.04
-            qt_arch: linux_gcc_64
-          - name: Windows
-            os: windows-2022
-          - name: macOS
-            os: macos-latest       # processeur Apple (arm64)
-            qt_arch: clang_64
-          - name: macOS Intel
-            os: macos-15-intel     # dernière image Intel (x86_64) de GitHub
-            qt_arch: clang_64
+        include: ${{ fromJSON(needs.matrice.outputs.include) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -211,7 +226,9 @@ jobs:
           touch marker
           setup=$(ls paquets/*.exe)
           # Installation silencieuse (/S) dans un dossier d'essai, puis lancement de l'installé.
-          "$setup" /S "/D=$(cygpath -w "$RUNNER_TEMP/cueba-essai")"
+          # MSYS_NO_PATHCONV : sans lui, le shell change « /S » en chemin de fichier et
+          # l'installateur s'ouvre en mode normal, en attente d'un clic.
+          MSYS_NO_PATHCONV=1 timeout 300 "$setup" /S "/D=$(cygpath -w "$RUNNER_TEMP/cueba-essai")"
           exe="$RUNNER_TEMP/cueba-essai/bin/cueba-libre.exe"
           [[ -f "$exe" ]] || { echo "::error::Installation silencieuse sans cueba-libre.exe"; exit 1; }
           "$exe" & pid=$!
@@ -220,7 +237,7 @@ jobs:
           taskkill //F //IM cueba-libre.exe >/dev/null || true
           log=$(find "$LOCALAPPDATA" -name 'cueba-libre-*.log' -newer marker 2>/dev/null | head -1)
           cat "$log"; grep -q "LGPL 2.1+" "$log"
-          "$RUNNER_TEMP/cueba-essai/Uninstall.exe" /S || true
+          MSYS_NO_PATHCONV=1 timeout 120 "$RUNNER_TEMP/cueba-essai/Uninstall.exe" /S || true
 
       - name: Image disque (macOS)
         if: runner.os == 'macOS'
@@ -233,7 +250,7 @@ jobs:
           app="$mnt/Cueba - Libre.app"
           codesign --verify --deep --strict "$app"
           echo "Version minimale de macOS des binaires :"
-          for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
+          for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
             [[ -L "$f" ]] && continue
             echo "  $(basename "$f") : $(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
           done

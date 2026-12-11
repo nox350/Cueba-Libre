@@ -1,8 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 
-# macOS : version minimale du système visée (même valeur pour FFmpeg, tools/build-ffmpeg.sh).
+# macOS : version minimale du système visée. Qt 6.12 exige 14.4 sur processeur Apple (13 sur
+# Intel) ; FFmpeg est compilée pour 13.0 (tools/build-ffmpeg.sh), compatible avec les deux.
 # Sans effet ailleurs.
-set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Version minimale de macOS")
+if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "arm64")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Version minimale de macOS")
+else()
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Version minimale de macOS")
+endif()
 
 project(CuebaLibre
     VERSION 0.3.0
