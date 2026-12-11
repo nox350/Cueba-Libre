@@ -2,35 +2,42 @@
 
 Logiciel de régie audiovisuelle et de contrôle de spectacle. Audio, vidéo et éclairage sont pilotés par un seul moteur de cues, avec un Mode Édition et un Mode Spectacle verrouillé.
 
-## État d'avancement (2026-11-22)
+## État d'avancement (2026-12-11)
 
 | Phase | Contenu | État |
 |---|---|---|
 | 0 | Architecture et validation technique | Terminée |
 | 1 | Projets, modèle et moteur de cues (sans média) | Terminée |
 | 2 | Modes Édition / Spectacle, liste des cues, inspecteur, glisser-déposer, raccourcis, préférences | Terminée |
-| 3 à 9 | Audio, vidéo, éclairage, MIDI/OSC, timeline, répétition, production | Non commencées |
+| 3 | Moteur audio et routage multi-périphériques | Terminée (2026-12-11) |
+| Portabilité | Windows et macOS, versions installables 0.N à chaque fin de phase | **En cours** |
+| 4 à 9 | Vidéo, éclairage, MIDI/OSC, timeline, répétition, production | Non commencées |
 
-**Aucune lecture audio ni vidéo n'existe encore.** Les seuls types de cues sont Mémo, Attente, Groupe, Démarrer et Arrêter. Le détail, ce qui est incomplet et les problèmes connus sont dans [`docs/FEATURES.md`](docs/FEATURES.md) et [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
+Types de cues : Mémo, Attente, Groupe, Démarrer, Arrêter et **Audio** (WAV, AIFF, FLAC, MP3, AAC, Vorbis, Opus ; sorties logiques, patch par machine, plusieurs cartes son, saut dans une cue en cours). **Pas encore de vidéo ni d'éclairage.** Le détail, ce qui est incomplet et les problèmes connus sont dans [`docs/FEATURES.md`](docs/FEATURES.md) et [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
-Plateforme testée : **Linux Mint 22 (X11)** uniquement. Windows et macOS ne sont ni compilés ni testés.
+Plateformes :
+- **Linux** (PipeWire) : testé sur Linux Mint 22 (X11), matériel réel (carte USB, sortie numérique, HDMI).
+- **Windows et macOS** : compilation automatique en cours de mise en place ; **pas encore de son** (backend miniaudio à venir) ; jamais essayés sur une vraie machine.
 
-## Prérequis
+## Prérequis (Linux)
 
-- GCC ≥ 13 (C++20), CMake ≥ 3.22, Ninja.
+- GCC ≥ 13 (C++20), CMake ≥ 3.22, Ninja, nasm, PipeWire (`libpipewire-0.3-dev`).
 - Qt 6.12 LTS (installateur officiel, composant « Desktop gcc 64-bit »).
-- Paquets système : voir [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md).
+- FFmpeg compilée en LGPL par `tools/build-ffmpeg.sh` (jamais celle du système, qui est GPL).
+- Détails : [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md).
 
-## Compiler et tester
+## Compiler et tester (Linux)
 
 ```
-cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64"
+tools/build-ffmpeg.sh    # une fois : FFmpeg 9.0.2 LGPL, signature vérifiée
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" \
+      -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2"
 cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/src/app/cueba-libre
 ```
 
-Remplacez `<x>` par le numéro de correctif de Qt installé. Pour les compilations Release et sous sanitizers, voir [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md).
+Remplacez `<x>` par le numéro de correctif de Qt installé. Pour les compilations Release et sous sanitizers, voir [`docs/BUILD_INSTRUCTIONS.md`](docs/BUILD_INSTRUCTIONS.md). Linux, Windows et macOS sont aussi compilés par GitHub Actions (`.github/workflows/build.yml`), à la demande et à chaque version.
 
 ## Documentation
 
