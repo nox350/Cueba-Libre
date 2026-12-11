@@ -31,6 +31,23 @@ Lancer l'application : `./build/src/app/cueba-libre`
 
 Remplacez `<x>` par le numéro de correctif installé. Aucun chemin n'est codé en dur dans le projet.
 
+## Paquets (étape de portabilité, point 4)
+Les paquets se fabriquent à partir d'un dossier de compilation configuré avec `-DCUEBA_DISTRIBUTION=ON` (l'application refuse alors de démarrer si FFmpeg n'est pas LGPL) :
+```
+cmake -S . -B build-package -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.<x>/gcc_64" \
+      -DCUEBA_FFMPEG_ROOT="$HOME/.local/share/cueba-libre-deps/ffmpeg-9.0.2" -DCUEBA_DISTRIBUTION=ON -DCUEBA_BUILD_TOOLS=OFF
+cmake --build build-package
+
+# Linux : AppImage (télécharge appimagetool 1.9.1 et le runtime 20251108, vérifiés par SHA-256)
+tools/make-appimage.sh build-package paquets
+
+# Windows (installateur NSIS) et macOS (image disque .dmg)
+cd build-package && cpack -B ../paquets
+```
+Résultat : `Cueba-Libre-<version>-Linux-x86_64.AppImage`, `Cueba-Libre-<version>-Windows-x64.exe`, `Cueba-Libre-<version>-macOS-arm64.dmg`. Sur GitHub, le workflow fabrique les trois et démarre chacun une fois tel quel.
+
+Contenu : l'application, FFmpeg LGPL en bibliothèques partagées (remplaçables), Qt et ses modules, et sous Windows les bibliothèques d'exécution de Visual C++. Les icônes viennent de `resources/icons/`, produites par `tools/make-icons.sh` depuis l'icône de l'auteur (à relancer seulement si l'icône change ; Inkscape et `icoutils` nécessaires).
+
 ## Release et sanitizers
 ```
 # Release (mesures de performance)

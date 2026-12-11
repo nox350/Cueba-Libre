@@ -43,6 +43,17 @@ install(TARGETS cueba-libre
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+# Licences jointes à chaque paquet : celle de Cueba - Libre (GPL-3.0 ou ultérieure), puis celles
+# des composants embarqués (point 5).
+if(WIN32)
+    set(CUEBA_LICENSES_DIR licences)
+elseif(APPLE)
+    set(CUEBA_LICENSES_DIR "Cueba - Libre.app/Contents/Resources/licences")
+else()
+    set(CUEBA_LICENSES_DIR ${CMAKE_INSTALL_DATADIR}/doc/cueba-libre)
+endif()
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION "${CUEBA_LICENSES_DIR}" RENAME LICENSE.txt)
+
 # FFmpeg LGPL compilée par tools/build-ffmpeg.sh : bibliothèques partagées embarquées telles
 # quelles (obligation LGPL : remplaçables par l'utilisateur), seulement celles que l'application charge.
 set(ffmpeg_libs avformat avcodec avutil swresample)

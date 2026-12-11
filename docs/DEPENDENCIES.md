@@ -27,8 +27,12 @@ Ces outils ne sont **jamais distribués** avec Cueba - Libre : ils servent seule
 | msys2/setup-msys2 | v2 | MIT | https://github.com/msys2/setup-msys2 | Shell MSYS2 pour lancer le `configure` de FFmpeg sous Windows (FFmpeg est compilée par MSVC) |
 | pkgconfiglite (Chocolatey) | dernière | GPL-2.0+ (outil seulement, jamais lié ni distribué) | https://sourceforge.net/projects/pkgconfiglite/ | `pkg-config` pour CMake sous Windows |
 | Homebrew : ninja, nasm, pkgconf, gnupg | dernières | Apache-2.0, BSD-2-Clause, ISC, GPL-3.0+ (outils seulement) | https://brew.sh | Outils de build sous macOS |
-| MSVC (Visual Studio 2022) | celle de l'image `windows-2022` | Licence Microsoft (outil) | https://visualstudio.microsoft.com | Compilateur Windows ; le runtime `vcruntime140` est redistribuable (à traiter au point 4) |
-| Apple Clang (Xcode) | celle de l'image `macos-14` | Licence Apple (outil) | https://developer.apple.com/xcode/ | Compilateur macOS |
+| MSVC (Visual Studio 2022) | celle de l'image `windows-2022` | Licence Microsoft (outil) | https://visualstudio.microsoft.com | Compilateur Windows. Ses bibliothèques d'exécution (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`…) **sont distribuées** dans l'installateur, à côté du `.exe` (CMake `InstallRequiredSystemLibraries`), comme l'autorise la liste des fichiers redistribuables de Visual Studio |
+| Apple Clang (Xcode) | celle de l'image `macos-latest` | Licence Apple (outil) | https://developer.apple.com/xcode/ | Compilateur macOS |
+| NSIS | celle de l'image `windows-2022` | zlib/libpng (outil) ; le petit programme d'installation intégré à l'installateur est sous la même licence | https://nsis.sourceforge.io | Fabrique l'installateur Windows (générateur NSIS de CPack). Point 4, 2026-12-11 |
+| appimagetool | **1.9.1**, épinglé par SHA-256 (`tools/make-appimage.sh`) | MIT | https://github.com/AppImage/appimagetool | Fabrique l'AppImage Linux (outil seulement) |
+| AppImage type2-runtime | **20251108**, épinglé par SHA-256 | MIT ; binaire statique qui contient aussi libfuse 3 (LGPL-2.1), squashfuse (BSD-2-Clause), zstd, zlib et musl | https://github.com/AppImage/type2-runtime | **Distribué** : c'est l'en-tête exécutable de chaque AppImage (monte l'image et lance l'application). Obligations à traiter au point 5 (libfuse liée statiquement) |
+| macdeployqt, windeployqt, déploiement générique de Qt | ceux de Qt 6.12.0 | Outils de Qt (licence de Qt) | https://doc.qt.io/qt-6/deployment.html | Copient les bibliothèques et modules de Qt dans les paquets |
 
 ## Prévues, pas encore intégrées
 

@@ -52,4 +52,6 @@ Tout est dans [`docs/`](docs/) :
 
 ## Licence
 
-La licence du projet n'est pas encore choisie. Les dépendances et leurs licences sont listées dans [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
+Cueba - Libre est un logiciel libre, sous **licence publique générale GNU, version 3 ou ultérieure** (GPL-3.0-or-later, texte dans [`LICENSE`](LICENSE)). Chacun peut l'utiliser, y compris pour des spectacles payants, l'étudier, le modifier et le redistribuer. Toute version redistribuée, modifiée ou non, doit rester sous la même licence et être accompagnée de son code source.
+
+Les composants embarqués gardent leur propre licence (Qt et FFmpeg : LGPL ; miniaudio : domaine public ou MIT-0) : voir [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) et [`docs/THIRD_PARTY_LICENSES.md`](docs/THIRD_PARTY_LICENSES.md).
