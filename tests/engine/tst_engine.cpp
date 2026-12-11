@@ -3,6 +3,8 @@
 #include "support/ModelHelpers.h"
 #include "model/Validation.h"
 
+#include "platform/TimerResolution.h"
+
 #include <QtTest>
 
 #include <thread>
@@ -333,6 +335,7 @@ private slots:
     void preWaitOnRealClock()
     {
         // Critère D5 : sur l'horloge réelle, écart < 5 ms sur 100 essais.
+        const TimerResolution timers; // comme l'application (K36 : minuteurs de Windows à 1 ms)
         auto types = createBuiltinCueTypeRegistry();
         ProjectBuilder builder(ProjectId::generate(), QStringLiteral("P"), types);
         const CueListId list = CueListId::generate();

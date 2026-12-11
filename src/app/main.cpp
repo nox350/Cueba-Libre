@@ -3,11 +3,14 @@
 #include "audio/AudioEngine.h"
 #ifdef Q_OS_LINUX
 #include "audio/PipeWireBackend.h"
+#else
+#include "audio/MiniaudioBackend.h"
 #endif
 #include "media_library/MediaProbeService.h"
 #include "ffmpeg/FfmpegInfo.h"
 #include "log/Log.h"
 #include "platform/SleepInhibitor.h"
+#include "platform/TimerResolution.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -41,6 +44,11 @@ int main(int argc, char* argv[])
 #endif
     }
 
+    // Minuteurs à 1 ms près pendant toute la vie de l'application (K36 : Windows ; sans effet ailleurs).
+    const cueba::TimerResolution timers;
+    if (!timers.granted())
+        qCWarning(cueba::lcApp) << "Résolution des minuteurs à 1 ms refusée par le système : départs de cues moins précis.";
+
     // Racine de composition : seul endroit qui crée les implémentations concrètes. Une horloge
     // partagée par le moteur de cues et le moteur audio (mêmes instants pour start(at)).
     auto clock = std::make_shared<cueba::SteadyClock>();
@@ -54,9 +62,15 @@ int main(int argc, char* argv[])
         qCWarning(cueba::lcApp).noquote() << "Audio indisponible :" << backend.error().message;
     }
 #else
-    // Windows et macOS : backend miniaudio à venir (étape de portabilité, point 2). D'ici là,
-    // l'application fonctionne et les cues Audio échouent avec un message clair.
-    qCWarning(cueba::lcApp) << "Audio indisponible : aucun backend audio pour ce système dans cette version.";
+    // Windows (WASAPI) et macOS (CoreAudio) : miniaudio.
+    if (auto backend = cueba::audio::MiniaudioBackend::create(); backend.ok()) {
+        const QString name = backend.value()->name();
+        audio = std::make_shared<cueba::audio::AudioEngine>(std::move(backend).value(), *clock);
+        qCInfo(cueba::lcApp).noquote() << "Audio : miniaudio," << name << "," << audio->devices().size() << "sortie(s) trouvée(s)";
+    } else {
+        // Sans système audio : l'application fonctionne, les cues Audio échouent avec ce message.
+        qCWarning(cueba::lcApp).noquote() << "Audio indisponible :" << backend.error().message;
+    }
 #endif
 
     cueba::ui::MainWindow::Services services;

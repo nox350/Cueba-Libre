@@ -4,6 +4,8 @@
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include "platform/TimerResolution.h"
+
 #include <QtTest>
 
 using namespace cueba;
@@ -54,6 +56,7 @@ private slots:
         b.host.setPlayhead(w1);
         QElapsedTimer timer;
         qint64 elapsed = -1; // mesuré à la réception du signal, pas au sondage de QTRY
+        const TimerResolution timers; // comme l'application (K36 : minuteurs de Windows à 1 ms)
         QObject::connect(&b.host, &EngineHost::eventOccurred, &b.guard, [&](const EngineEvent& e) {
             if (e.type == EngineEvent::Type::Finished && e.cue == w1)
                 elapsed = timer.nsecsElapsed() / 1000;

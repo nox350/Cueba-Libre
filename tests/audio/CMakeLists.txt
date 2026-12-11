@@ -8,3 +8,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # En-têtes SPA (valeurs des positions de canaux), sans lier PipeWire au test.
     target_include_directories(tst_channelpositions SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
 endif()
+# Backend miniaudio (Windows, macOS) : variante de test avec le périphérique « null », sur tous
+# les systèmes (jamais liée à l'application).
+cueba_add_test(tst_miniaudio tst_miniaudio.cpp LIBS cueba_audio_miniaudio_test)

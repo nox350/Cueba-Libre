@@ -59,8 +59,8 @@ Ce choix remplace la décision provisoire « miniaudio », prise en phase 0. Les
 
 Conséquences :
 - **Un Linux sans PipeWire n'est pas pris en charge en phase 3** (`KNOWN_ISSUES.md`).
-- **Windows et macOS** : le choix entre miniaudio et RtAudio se fera en phase 9, sur des mesures faites sur ces systèmes. `IAudioBackend` (§6.2) garde ce changement local au module `cueba_audio`.
-- **miniaudio et RtAudio** ne servent qu'aux outils de mesure `tools/audio-probe`. Ils ne sont jamais liés à l'application.
+- **Windows et macOS** : **miniaudio** (WASAPI, CoreAudio), décidé le 2026-12-11 avec l'utilisateur (étape de portabilité, avancée de la phase 9). `MiniaudioBackend` respecte le contrat de `IAudioBackend` (§6.2) : identifiant stable du système, jamais de bascule vers une autre sortie (`noAutoStreamRouting`), canal n = canal physique n (mode « simple », disposition de la sortie reprise si elle diffère), rappel sans allocation ni verrou, apparitions et disparitions relevées par comparaison des listes toutes les 500 ms, MMCSS « Pro Audio » sous Windows. Minuteurs de Windows à 1 ms (`TimerResolution`, K36). Son blocage P5 était propre à son backend PulseAudio : à revérifier sur un vrai Windows et un vrai Mac.
+- **RtAudio** ne sert qu'aux outils de mesure `tools/audio-probe` ; miniaudio aussi sous Linux.
 - **Priorité temps réel du thread audio** : non obtenue pendant le prototype (K21). Tant que K21 est ouvert, P2 reste « non concluant ».
 
 ### 2.2 Moteur vidéo : maison (FFmpeg + OpenGL), libmpv ou GStreamer

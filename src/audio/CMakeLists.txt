@@ -25,3 +25,29 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(cueba_audio PRIVATE ${PIPEWIRE_CFLAGS_OTHER})
     target_link_libraries(cueba_audio PRIVATE ${PIPEWIRE_LIBRARIES} Qt6::DBus)
 endif()
+
+# miniaudio (Windows : WASAPI ; macOS : CoreAudio), deux variantes de la même source :
+#  - cueba_audio_miniaudio : pour l'application, vrais backends du système seulement ;
+#  - cueba_audio_miniaudio_test : backend « null » en plus, pour tester le code du backend sur
+#    une machine sans carte son (GitHub Actions). Jamais liée à l'application.
+find_package(Threads REQUIRED)
+function(cueba_add_miniaudio_backend target)
+    add_library(${target} STATIC MiniaudioBackend.h MiniaudioBackend.cpp miniaudio/MaConfig.h miniaudio/MaImpl.c)
+    target_include_directories(${target} SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/miniaudio)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${target} PUBLIC cueba_audio PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(${target} PRIVATE m)
+    endif()
+    # Code tiers non modifié : ses avertissements ne sont pas les nôtres.
+    if(MSVC)
+        set_source_files_properties(miniaudio/MaImpl.c TARGET_DIRECTORY ${target} PROPERTIES COMPILE_OPTIONS "/w")
+    else()
+        set_source_files_properties(miniaudio/MaImpl.c TARGET_DIRECTORY ${target} PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
+endfunction()
+if(WIN32 OR APPLE)
+    cueba_add_miniaudio_backend(cueba_audio_miniaudio)
+endif()
+cueba_add_miniaudio_backend(cueba_audio_miniaudio_test)
+target_compile_definitions(cueba_audio_miniaudio_test PRIVATE CUEBA_MINIAUDIO_FOR_TESTS)

@@ -1,6 +1,11 @@
 # Changelog — Cueba - Libre
 
 ## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
+### Ajouté (point 2 : son sous Windows et macOS)
+- `MiniaudioBackend` (miniaudio 0.11.26 : WASAPI, CoreAudio), branché dans l'application sous Windows et macOS. Même contrat que PipeWire : sorties réelles, aucune bascule vers une autre sortie, perte signalée en français, canal n = canal physique n sans remixage, rappel sans allocation ni verrou, MMCSS « Pro Audio ».
+- `TimerResolution` (K36) : minuteurs de Windows à 1 ms pendant toute la vie de l'application.
+- `tst_miniaudio` : backend et chaîne complète du moteur audio avec le périphérique « null » de miniaudio, dans une cible de test jamais liée à l'application. ASan et TSan sans rapport. **Aucun essai sur une vraie carte pour l'instant.**
+
 ### Ajouté (point 3 : compilation automatique)
 - GitHub Actions (`.github/workflows/build.yml`), à la demande et aux versions : Linux, Windows (MSVC) et macOS ; FFmpeg LGPL compilée par `tools/build-ffmpeg.sh` sur les trois systèmes et mise en cache ; Qt Windows par `tools/ci/install-qt-windows.py` (dépôt officiel, empreintes vérifiées). Résultat : 0 avertissement, tests à 100 % sur les trois.
 - Options CMake `CUEBA_BUILD_TOOLS` et `CUEBA_TEST_LOG_FILES`.
