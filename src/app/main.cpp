@@ -13,6 +13,7 @@
 #include "platform/TimerResolution.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QMessageBox>
 
 int main(int argc, char* argv[])
@@ -20,12 +21,19 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Cueba - Libre"));
     QApplication::setOrganizationName(QStringLiteral("cueba-libre"));
+    QApplication::setApplicationVersion(QStringLiteral(CUEBA_VERSION));
+    // Lanceur du bureau (Linux, Wayland : icône de la fenêtre) et icône de toutes les fenêtres.
+    QGuiApplication::setDesktopFileName(QStringLiteral("cueba-libre"));
+    QIcon icon;
+    for (const int size : {16, 24, 32, 48, 64, 128, 256})
+        icon.addFile(QStringLiteral(":/icons/cueba-libre-%1.png").arg(size), QSize(size, size));
+    QApplication::setWindowIcon(icon);
     cueba::ui::applyTheme(app);
 
     // Sans journal fichier, l'application fonctionne quand même : les messages vont sur stderr.
     auto logger = cueba::log::FileLogger::start();
     if (logger.ok())
-        qCInfo(cueba::lcApp).noquote() << "Démarrage de Cueba - Libre, journal :" << logger.value()->filePath();
+        qCInfo(cueba::lcApp).noquote() << QStringLiteral("Démarrage de Cueba - Libre %1, journal : %2").arg(QApplication::applicationVersion(), logger.value()->filePath());
     else
         qCWarning(cueba::lcApp).noquote() << "Journal fichier indisponible :" << logger.error().message;
 

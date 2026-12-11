@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cueba - Libre
+GenericName=Régie de spectacle
+Comment=Régie audiovisuelle et contrôle de spectacle
+Exec=cueba-libre
+Icon=cueba-libre
+Terminal=false
+Categories=AudioVideo;Audio;Video;

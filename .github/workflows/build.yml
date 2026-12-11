@@ -182,6 +182,69 @@ jobs:
             exit 1
           fi
 
+      # --- Paquets (point 4) : fabriqués puis démarrés une fois tels quels -----------------
+      # Essai de démarrage : l'application installée depuis le paquet doit tourner 8 s sans
+      # planter et écrire dans son journal que FFmpeg est la version LGPL. Il ne joue aucun son
+      # (pas de carte son sur les machines de GitHub) : les essais réels sont dans docs/TESTING.md.
+      - name: Paquet AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          CUEBA_DEPS="$DEPS" tools/make-appimage.sh build paquets
+          touch marker
+          app=$(ls paquets/*.AppImage)
+          rc=0; QT_QPA_PLATFORM=offscreen timeout 8 "$app" --appimage-extract-and-run || rc=$?
+          [[ $rc == 124 ]] || { echo "::error::L'AppImage s'est arrêtée (code $rc)"; exit 1; }
+          log=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker | head -1)
+          cat "$log"; grep -q "LGPL 2.1+" "$log"
+
+      - name: Installateur (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          (cd build && cpack -B ../paquets)
+          rm -rf paquets/_CPack_Packages
+          touch marker
+          setup=$(ls paquets/*.exe)
+          # Installation silencieuse (/S) dans un dossier d'essai, puis lancement de l'installé.
+          "$setup" /S "/D=$(cygpath -w "$RUNNER_TEMP/cueba-essai")"
+          exe="$RUNNER_TEMP/cueba-essai/bin/cueba-libre.exe"
+          [[ -f "$exe" ]] || { echo "::error::Installation silencieuse sans cueba-libre.exe"; exit 1; }
+          "$exe" & pid=$!
+          sleep 8
+          kill -0 $pid 2>/dev/null || { wait $pid; echo "::error::L'application installée s'est arrêtée (code $?)"; exit 1; }
+          taskkill //F //IM cueba-libre.exe >/dev/null || true
+          log=$(find "$LOCALAPPDATA" -name 'cueba-libre-*.log' -newer marker 2>/dev/null | head -1)
+          cat "$log"; grep -q "LGPL 2.1+" "$log"
+          "$RUNNER_TEMP/cueba-essai/Uninstall.exe" /S || true
+
+      - name: Image disque (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          (cd build && cpack -B ../paquets)
+          rm -rf paquets/_CPack_Packages
+          dmg=$(ls paquets/*.dmg)
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          app="$mnt/Cueba - Libre.app"
+          codesign --verify --deep --strict "$app"
+          echo "Version minimale de macOS des binaires :"
+          for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
+            [[ -L "$f" ]] && continue
+            echo "  $(basename "$f") : $(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
+          done
+          "$app/Contents/MacOS/Cueba - Libre" > run.log 2>&1 & pid=$!
+          sleep 8
+          kill -0 $pid 2>/dev/null || { wait $pid; cat run.log; echo "::error::L'application s'est arrêtée (code $?)"; exit 1; }
+          kill $pid; sleep 1
+          cat run.log; grep -q "LGPL 2.1+" run.log
+          hdiutil detach "$mnt"
+
+      - name: Paquets
+        uses: actions/upload-artifact@v4
+        with:
+          name: paquet-${{ matrix.name }}
+          path: paquets/
+          if-no-files-found: error
+
       - name: Journaux
         if: always()
         uses: actions/upload-artifact@v4

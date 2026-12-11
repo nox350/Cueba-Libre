@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
+# macOS : version minimale du système visée (même valeur pour FFmpeg, tools/build-ffmpeg.sh).
+# Sans effet ailleurs.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Version minimale de macOS")
+
 project(CuebaLibre
-    VERSION 0.1.0
+    VERSION 0.3.0
     DESCRIPTION "Cueba - Libre : régie audiovisuelle et contrôle de spectacle"
     LANGUAGES C CXX)
 
@@ -61,3 +65,5 @@ option(CUEBA_BUILD_TOOLS "Compiler les outils de mesure (tools/)" ON)
 if(CUEBA_BUILD_TOOLS)
     add_subdirectory(tools)
 endif()
+
+include(cmake/CuebaPackaging.cmake)

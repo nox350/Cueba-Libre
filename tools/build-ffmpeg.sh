@@ -69,6 +69,11 @@ cd "ffmpeg-$VERSION"
 echo "== Configuration (LGPL 2.1+)"
 EXTRA=()
 [[ "$OS" == windows ]] && EXTRA+=(--toolchain=msvc)
+# macOS : même version minimale du système que l'application (CMAKE_OSX_DEPLOYMENT_TARGET).
+if [[ "$OS" == macos ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+    echo "macOS minimal : $MACOSX_DEPLOYMENT_TARGET"
+fi
 ./configure \
     ${EXTRA[@]+"${EXTRA[@]}"} \
     --prefix="$PREFIX" \
