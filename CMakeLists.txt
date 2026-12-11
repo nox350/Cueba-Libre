@@ -16,11 +16,23 @@ endif()
 
 # Qt 6.12 LTS, liée dynamiquement (obligation LGPL). Indiquer son emplacement par
 # -DCMAKE_PREFIX_PATH=<chemin>/Qt/6.12.x/gcc_64
-find_package(Qt6 6.12 REQUIRED COMPONENTS Core Gui Widgets Test DBus)
+# DBus (logind, RealtimeKit) ne sert que sous Linux.
+set(CUEBA_QT_COMPONENTS Core Gui Widgets Test)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND CUEBA_QT_COMPONENTS DBus)
+endif()
+find_package(Qt6 6.12 REQUIRED COMPONENTS ${CUEBA_QT_COMPONENTS})
 qt_standard_project_setup()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
+elseif(MSVC)
+    # Sources en UTF-8 (chaînes françaises), conformité stricte, avertissements de niveau 4.
+    add_compile_options(/utf-8 /permissive- /W4 /Zc:__cplusplus)
+endif()
+if(WIN32)
+    # <windows.h> sans les macros min/max ni le superflu.
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 endif()
 
 # FFmpeg compilée par nos soins en LGPL 2.1+ (tools/build-ffmpeg.sh), jamais celle du système.

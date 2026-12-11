@@ -23,9 +23,20 @@ public:
     virtual bool isActive() const = 0; // le système a accordé le blocage, et il n'est pas relâché
 };
 
+// Le blocage propre au système sur lequel l'application tourne (un seul fichier par système) :
+// - Linux : createLogindSleepInhibitor() ci-dessous ;
+// - Windows : SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED),
+//   ni veille ni extinction de l'écran ; relâché par ES_CONTINUOUS seul, et par le système si
+//   l'application se termine ;
+// - macOS : assertion IOKit « PreventUserIdleDisplaySleep » (ni veille ni extinction de l'écran),
+//   relâchée par IOPMAssertionRelease, et par le système si l'application se termine.
+std::unique_ptr<ISleepInhibitor> createSystemSleepInhibitor();
+
+#ifdef Q_OS_LINUX
 // Linux : verrou « sleep:idle » en mode « block » auprès de systemd-logind (D-Bus système,
 // org.freedesktop.login1.Manager.Inhibit). Le verrou est un descripteur de fichier : le fermer
 // le relâche, et le système le relâche aussi si l'application se termine.
 std::unique_ptr<ISleepInhibitor> createLogindSleepInhibitor();
+#endif
 
 } // namespace cueba

@@ -1,5 +1,13 @@
 # Changelog — Cueba - Libre
 
+## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
+### Modifié (point 1 : isoler le code propre à Linux)
+- Appels au système regroupés dans `core/FileSync` (forcer un fichier ou un dossier sur le disque, oublier le cache) et `core/ThreadPriority` (priorité basse d'un fil de fond) ; auparavant répétés dans `AtomicFile`, `ProjectBundle` et `MediaProbeService`. Comportement Linux inchangé (296 `fsync`/`fdatasync` vus par `strace` pendant `tst_project`).
+- Blocage de la veille : un fichier par système (`SleepInhibitorLogind`, `SleepInhibitorWindows`, `SleepInhibitorMac`) derrière `createSystemSleepInhibitor()`. Sous Windows et macOS, l'extinction de l'écran est aussi bloquée en Mode Spectacle.
+- CMake : PipeWire, DBus et les outils de mesure ne sont demandés que sous Linux ; options MSVC (`/utf-8`, `/permissive-`, `/W4`). Sous Windows et macOS, pas encore de son (backend miniaudio : point 2).
+- Tests : passages propres à Unix ou à Linux protégés (`RLIMIT_FSIZE`, `/proc/self/maps`, logind, PipeWire).
+- Vérifié sous Linux seulement : 30/30 en Debug, Release, ASan/UBSan, 0 avertissement ; logind réel (`tst_platform`) réussi. **Le code Windows et macOS n'a encore jamais été compilé.**
+
 ## [Non publié] — Phase 3 (terminée et validée le 2026-12-11, commencée le 2026-11-22)
 ### Fin de phase (étape 8)
 - Mesures P3-10 : sauts sur le Razer sans trou (≤ 0,06 ms) ; 30 min sur deux cartes : 0 xrun, 1 appel en retard sur 374 861 (accepté) ; dérive entre cartes ≈ 1 ppm (~3,6 ms/h) sur le PC de développement.

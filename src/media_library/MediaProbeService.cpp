@@ -1,16 +1,13 @@
 #include "media_library/MediaProbeService.h"
 
 #include "audio/SourceReader.h"
+#include "core/ThreadPriority.h"
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QSet>
 
-#ifdef __linux__
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
 
 namespace cueba::media {
 
@@ -107,10 +104,8 @@ void MediaProbeService::notify(const MediaFileInfo& info)
 
 void MediaProbeService::run()
 {
-#ifdef __linux__
-    // Priorité basse pour ce seul fil (sous Linux, nice s'applique au thread).
-    (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
-#endif
+    // Priorité basse pour ce seul fil (processeur seulement, comme avant la portabilité).
+    lowerCurrentThreadPriority(DiskPriority::Unchanged);
     for (;;) {
         Job job;
         {

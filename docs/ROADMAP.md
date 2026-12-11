@@ -194,7 +194,7 @@ N1 sera coché à la fin de la phase, avec les autres. À ce jour, il est déjà
 
 ## Étape de portabilité — version 0.3 sur Linux, Windows et macOS (avant la phase 4)
 Décidée le 2026-12-11 avec l'utilisateur : une version installable **0.N à la fin de chaque phase N**, pour Linux, Windows et macOS (1.0 après la phase 9). Plan accepté le 2026-12-11 :
-1. Isoler le code propre à Linux : blocage de la veille (logind/DBus ; `SetThreadExecutionState` sous Windows ; `IOPMAssertion` sous macOS), écriture atomique (`fsync` ; `FlushFileBuffers` ; `F_FULLFSYNC`), PipeWire et DBus facultatifs dans CMake selon le système.
+1. **Fait sous Linux le 2026-12-11** (Windows et macOS : code écrit, **pas encore compilé**, ce sera au point 3). Isoler le code propre à Linux : blocage de la veille (logind/DBus ; `SetThreadExecutionState` sous Windows ; `IOPMAssertion` sous macOS), écriture atomique (`fsync` ; `FlushFileBuffers` ; `F_FULLFSYNC`), PipeWire et DBus facultatifs dans CMake selon le système.
 2. Backend audio **miniaudio** (WASAPI sous Windows, CoreAudio sous macOS) derrière `IAudioBackend` : énumération réelle, débranchement signalé, aucune allocation dans le temps réel, mêmes compteurs. PipeWire natif reste le backend Linux.
 3. **GitHub Actions** (dépôt privé : déclenché aux versions et à la demande seulement) : compilation et `ctest` sur Linux, Windows (MSVC) et macOS ; FFmpeg LGPL compilé et mis en cache ; Qt 6.12 depuis les serveurs officiels.
 4. Paquets par CPack : **AppImage** (Linux), **installateur NSIS** (Windows), **.dmg** (macOS). Non signés : avertissement SmartScreen ; sous macOS, première ouverture par clic droit › Ouvrir.

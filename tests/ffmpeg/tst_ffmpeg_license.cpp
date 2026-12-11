@@ -42,6 +42,9 @@ private slots:
     void loadedLibrariesComeFromOurBuild()
     {
         // Les bibliothèques FFmpeg réellement projetées en mémoire viennent du préfixe configuré.
+#ifndef Q_OS_LINUX
+        QSKIP("Lecture de /proc/self/maps : Linux seulement (ailleurs, voir le contrôle au démarrage).");
+#endif
         QFile maps(QStringLiteral("/proc/self/maps"));
         QVERIFY(maps.open(QIODevice::ReadOnly));
         const QString root = QDir(QStringLiteral(CUEBA_FFMPEG_ROOT)).canonicalPath();

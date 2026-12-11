@@ -41,9 +41,12 @@
 #include <QTableWidget>
 #include <QtTest>
 
+#ifdef Q_OS_UNIX
+#include <sys/resource.h>
+#endif
+
 #include <csignal>
 #include <functional>
-#include <sys/resource.h>
 #include <map>
 #include <memory>
 
@@ -599,7 +602,14 @@ private slots:
             const ShortcutMap shortcutsBefore = w.shortcuts();
 
             QFile::Permissions saved;
+#ifdef Q_OS_UNIX
             rlimit oldLimit{};
+#else
+            // Windows : ni RLIMIT_FSIZE ni droits Unix sur les dossiers ; ces deux causes sont
+            // vérifiées sous Linux et macOS.
+            if (cause != Cause::NoDirectory)
+                continue;
+#endif
             if (cause == Cause::ReadOnly) {
                 saved = QFile::permissions(readOnlyDir);
                 QVERIFY(QFile::setPermissions(readOnlyDir, QFile::ReadOwner | QFile::ExeOwner));
@@ -609,7 +619,9 @@ private slots:
                     QFile::setPermissions(readOnlyDir, saved);
                     continue;
                 }
-            } else if (cause == Cause::Truncated) {
+            }
+#ifdef Q_OS_UNIX
+            else if (cause == Cause::Truncated) {
                 QVERIFY(QDir().mkpath(QFileInfo(limited).absolutePath()));
                 std::signal(SIGXFSZ, SIG_IGN); // l'écriture échoue (EFBIG) au lieu d'arrêter le processus
                 QCOMPARE(getrlimit(RLIMIT_FSIZE, &oldLimit), 0);
@@ -617,6 +629,7 @@ private slots:
                 small.rlim_cur = 16;
                 QCOMPARE(setrlimit(RLIMIT_FSIZE, &small), 0);
             }
+#endif
 
             Preferences next = before;
             next.shortcuts = {{QStringLiteral("go"), QStringLiteral("Return")}};
@@ -626,10 +639,12 @@ private slots:
 
             if (cause == Cause::ReadOnly)
                 QFile::setPermissions(readOnlyDir, saved);
+#ifdef Q_OS_UNIX
             else if (cause == Cause::Truncated) {
                 setrlimit(RLIMIT_FSIZE, &oldLimit);
                 std::signal(SIGXFSZ, SIG_DFL);
             }
+#endif
 
             for (const auto* r : {&changed, &password}) {
                 QVERIFY(!r->ok());

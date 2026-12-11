@@ -1,6 +1,8 @@
 #include "project/ProjectBundle.h"
 
 #include "core/AtomicFile.h"
+#include "core/FileSync.h"
+#include "core/ThreadPriority.h"
 #include "project/ProjectFormat.h"
 
 #include <QCryptographicHash>
@@ -11,15 +13,6 @@
 #include <QTemporaryDir>
 
 #include <set>
-
-#ifdef Q_OS_UNIX
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-#ifdef __linux__
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#endif
 
 namespace cueba {
 
@@ -104,31 +97,6 @@ QString uniqueName(const QString& name, std::set<QString>& taken)
     }
 }
 
-void syncDirectory(const QString& path)
-{
-#ifdef Q_OS_UNIX
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY);
-    if (fd >= 0) {
-        ::fsync(fd);
-        ::close(fd);
-    }
-#else
-    Q_UNUSED(path);
-#endif
-}
-
-void lowerThisThreadPriority()
-{
-#ifdef __linux__
-    // Processeur : nice 10 pour ce seul fil (sous Linux, setpriority vise le thread).
-    (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
-    // Disque : classe « best effort », niveau le plus bas (7). Pas la classe « idle », qui
-    // pourrait ne jamais avancer pendant une lecture continue.
-    constexpr int kWhoProcess = 1, kClassBestEffort = 2, kClassShift = 13;
-    (void)syscall(SYS_ioprio_set, kWhoProcess, static_cast<int>(gettid()), (kClassBestEffort << kClassShift) | 7);
-#endif
-}
-
 class Copier {
 public:
     Copier(BundleControl& control, qint64 total, const std::function<void(const BundleProgress&)>& progress)
@@ -141,7 +109,7 @@ public:
     bool cancelled()
     {
         if (m_control.lowPriority.load() && !m_lowered) {
-            lowerThisThreadPriority();
+            lowerCurrentThreadPriority(DiskPriority::Low);
             m_lowered = true;
         }
         return m_control.cancel.load();
@@ -190,13 +158,10 @@ public:
                 return Error{ErrorCode::IoError, QStringLiteral("« %1 » a changé pendant le regroupement : recommencez.").arg(f.originalName)};
             if (!out.flush())
                 return Error{ErrorCode::IoError, QStringLiteral("Écriture de « %1 » incomplète : %2.").arg(f.target, out.errorString())};
-#ifdef Q_OS_UNIX
-            if (::fsync(out.handle()) != 0)
+            if (!flushFileToDisk(out))
                 return Error{ErrorCode::IoError, QStringLiteral("Impossible de forcer « %1 » sur le disque.").arg(f.target)};
-            // Demande au système d'oublier les pages de la copie, pour que la relecture vienne du
-            // disque. Ce n'est qu'une demande : voir KNOWN_ISSUES (K28).
-            (void)::posix_fadvise(out.handle(), 0, 0, POSIX_FADV_DONTNEED);
-#endif
+            // Pour que la relecture vienne du disque (Linux seulement, simple demande : K28).
+            dropFileCache(out);
             sourceHash = hash.result();
         }
         // Relecture de la copie et comparaison.

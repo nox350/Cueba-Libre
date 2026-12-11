@@ -65,5 +65,6 @@ private:
 } // namespace
 
 std::unique_ptr<ISleepInhibitor> createLogindSleepInhibitor() { return std::make_unique<LogindSleepInhibitor>(); }
+std::unique_ptr<ISleepInhibitor> createSystemSleepInhibitor() { return createLogindSleepInhibitor(); }
 
 } // namespace cueba

@@ -1,4 +1,14 @@
-# Services du système d'exploitation (blocage de la mise en veille).
-add_library(cueba_platform STATIC
-    SleepInhibitor.h SleepInhibitor.cpp)
-target_link_libraries(cueba_platform PUBLIC cueba_core PRIVATE Qt6::DBus)
+# Services du système d'exploitation (blocage de la mise en veille) : un fichier par système.
+add_library(cueba_platform STATIC SleepInhibitor.h)
+target_link_libraries(cueba_platform PUBLIC cueba_core)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(cueba_platform PRIVATE SleepInhibitorLogind.cpp)
+    target_link_libraries(cueba_platform PRIVATE Qt6::DBus)
+elseif(WIN32)
+    target_sources(cueba_platform PRIVATE SleepInhibitorWindows.cpp)
+elseif(APPLE)
+    target_sources(cueba_platform PRIVATE SleepInhibitorMac.cpp)
+    target_link_libraries(cueba_platform PRIVATE "-framework IOKit" "-framework CoreFoundation")
+else()
+    message(FATAL_ERROR "Système non pris en charge : ${CMAKE_SYSTEM_NAME}")
+endif()
