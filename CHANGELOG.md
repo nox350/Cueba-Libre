@@ -2,7 +2,7 @@
 
 ## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
 ### Ajouté (point 4 : paquets)
-- Version **0.3.0**. Paquets fabriqués sur GitHub : AppImage Linux, installateur Windows (NSIS), images disque macOS pour Mac Apple (14.4 minimum) et Mac Intel (13 minimum). FFmpeg LGPL et Qt embarquées en bibliothèques séparées, runtime Visual C++ à côté du `.exe`, signature ad hoc sous macOS. Chaque paquet est démarré une fois tel quel par la CI.
+- Version **0.3.0**. Paquets fabriqués sur GitHub : `.deb` (Debian, Ubuntu, Linux Mint ; installé dans `/opt/cueba-libre` avec entrée de menu ; installation et désinstallation vérifiées sur GitHub), AppImage Linux, installateur Windows (NSIS), images disque macOS pour Mac Apple (14.4 minimum) et Mac Intel (13 minimum). FFmpeg LGPL et Qt embarquées en bibliothèques séparées, runtime Visual C++ à côté du `.exe`, signature ad hoc sous macOS. Chaque paquet est démarré une fois tel quel par la CI.
 - Icône de l'auteur dans les fenêtres, le `.exe`, le paquet macOS et le lanceur Linux (`tools/make-icons.sh`).
 - Licence du projet : **GPL-3.0-or-later** (`LICENSE`).
 - Préversion d'essai `essai-0.3.0-1` publiée (les quatre paquets). Jamais essayée sur un vrai Windows ni un vrai Mac.

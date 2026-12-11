@@ -41,10 +41,10 @@ cmake --build build-package
 # Linux : AppImage (télécharge appimagetool 1.9.1 et le runtime 20251108, vérifiés par SHA-256)
 tools/make-appimage.sh build-package paquets
 
-# Windows (installateur NSIS) et macOS (image disque .dmg)
+# Linux (.deb), Windows (installateur NSIS) et macOS (image disque .dmg)
 cd build-package && cpack -B ../paquets
 ```
-Résultat : `Cueba-Libre-<version>-Linux-x86_64.AppImage`, `Cueba-Libre-<version>-Windows-x64.exe`, `Cueba-Libre-<version>-macOS-arm64.dmg`. Sur GitHub, le workflow fabrique les trois et démarre chacun une fois tel quel.
+Résultat : `cueba-libre_<version>_amd64.deb` (installé dans `/opt/cueba-libre`, liens vers le menu et `/usr/bin` créés à l'installation), `Cueba-Libre-<version>-Linux-x86_64.AppImage`, `Cueba-Libre-<version>-Windows-x64.exe`, `Cueba-Libre-<version>-macOS-arm64.dmg`. Sur GitHub, le workflow fabrique tous les paquets et démarre chacun une fois tel quel (le .deb est installé puis désinstallé).
 
 Contenu : l'application, FFmpeg LGPL en bibliothèques partagées (remplaçables), Qt et ses modules, et sous Windows les bibliothèques d'exécution de Visual C++. Les icônes viennent de `resources/icons/`, produites par `tools/make-icons.sh` depuis l'icône de l'auteur (à relancer seulement si l'icône change ; Inkscape et `icoutils` nécessaires).
 
