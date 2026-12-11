@@ -243,6 +243,10 @@ private slots:
     {
         // FAT32 : un fichier de plus de 4 Go bloque, avec un message clair, avant toute copie ;
         // caractères interdits remplacés ; noms réservés ; casse. exFAT : pas de limite de taille.
+#ifdef Q_OS_WIN
+        QSKIP("Les sources de ce test (« con.wav », « Acte 1: l'orage?.wav ») ne peuvent pas exister sous "
+              "Windows : la situation (sources Linux ou macOS vers une clé FAT ou exFAT) y est impossible.");
+#endif
         QTemporaryDir root;
         const QString big = root.filePath(QStringLiteral("long.wav"));
         {

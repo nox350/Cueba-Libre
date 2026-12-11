@@ -2886,9 +2886,12 @@ private slots:
             QVERIFY(w.leaveShowMode(QStringLiteral("régie")).ok());
             QCOMPARE(w.dispatcher().mode(), AppMode::Edit);
         }
-        QFile file(PreferencesStore::defaultPath());
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QVERIFY(!file.readAll().contains("gie"));
+        {
+            // Refermé avant la suite : sous Windows, un fichier ouvert ne peut pas être remplacé.
+            QFile file(PreferencesStore::defaultPath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(!file.readAll().contains("gie"));
+        }
         MainWindow again; // relu depuis les préférences
         QVERIFY(again.hasShowPassword());
         QVERIFY(!again.changeShowPassword(QString(), QString()).ok());
