@@ -115,6 +115,14 @@ for lib in "${LIBS[@]}"; do
     fi
 done
 if [[ "$OS" == windows ]]; then
+    # Compilée par MSVC, FFmpeg installe ses bibliothèques d'import (avcodec.lib…) dans bin/ ;
+    # les fichiers .pc les annoncent dans lib/.
+    for implib in "$PREFIX"/bin/*.lib; do
+        [[ -e "$implib" ]] && mv "$implib" "$PREFIX/lib/"
+    done
+    for lib in avcodec avformat avutil swresample; do
+        [[ -f "$PREFIX/lib/$lib.lib" ]] || { echo "Bibliothèque d'import $lib.lib introuvable." >&2; exit 1; }
+    done
     # CMake (hors MSYS2) lit ces fichiers : chemin Windows « C:/… » à la place du chemin MSYS2.
     WINPREFIX="$(cygpath -m "$PREFIX")"
     # FFmpeg compilée par MSVC écrit aussi des chemins complets hors de « prefix= » : tous remplacés.
