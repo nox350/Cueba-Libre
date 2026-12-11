@@ -1,0 +1,13 @@
+#!/bin/sh
+# Retire les liens créés par postinst (seulement s'ils pointent vers /opt/cueba-libre).
+set -e
+if [ "$1" = remove ] || [ "$1" = upgrade ] || [ "$1" = deconfigure ]; then
+    for link in /usr/bin/cueba-libre /usr/share/applications/cueba-libre.desktop /usr/share/icons/hicolor/*/apps/cueba-libre.png; do
+        if [ -L "$link" ] && readlink "$link" | grep -q '^/opt/cueba-libre/'; then
+            rm -f "$link"
+        fi
+    done
+    command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+fi
+exit 0

@@ -39,6 +39,10 @@ elseif(APPLE)
     set_source_files_properties("${CUEBA_ICONS_DIR}/cueba-libre.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
+# Droits des dossiers et fichiers installés indépendants du umask de la machine de compilation.
+set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
 install(TARGETS cueba-libre
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -98,6 +102,13 @@ elseif(NOT APPLE)
 endif()
 qt_generate_deploy_app_script(TARGET cueba-libre OUTPUT_SCRIPT qt_deploy_script NO_TRANSLATIONS ${deploy_options})
 install(SCRIPT "${qt_deploy_script}")
+if(NOT WIN32 AND NOT APPLE)
+    # qt.conf est écrit par le déploiement de Qt avec le umask courant : 644 imposé.
+    install(CODE [[
+        file(CHMOD "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/qt.conf"
+             PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+    ]])
+endif()
 
 if(APPLE)
     # Les outils de déploiement modifient les binaires : signature ad hoc refaite pour tout le

@@ -3,7 +3,8 @@
 #  - Windows : installateur NSIS (Cueba-Libre-<version>-Windows-x64.exe) ;
 #  - macOS   : image disque à glisser dans Applications, une par processeur
 #              (Cueba-Libre-<version>-macOS-arm64.dmg pour Apple, -macOS-x86_64.dmg pour Intel).
-# Linux : AppImage fabriquée par tools/make-appimage.sh à partir de « cmake --install ».
+#  - Linux   : paquet .deb (cueba-libre_<version>_amd64.deb) ; l'AppImage est fabriquée par
+#              tools/make-appimage.sh à partir de « cmake --install ».
 # Aucun paquet n'est signé par un développeur reconnu (K37).
 
 set(CPACK_PACKAGE_NAME "Cueba-Libre")
@@ -38,7 +39,23 @@ elseif(APPLE)
     # Détachement de l'image temporaire réessayé (« Resource busy » pendant l'analyse par macOS).
     set(CPACK_COMMAND_HDIUTIL "${PROJECT_SOURCE_DIR}/tools/hdiutil-retry.sh")
 else()
-    set(CPACK_GENERATOR "") # AppImage : tools/make-appimage.sh
+    # Paquet .deb (Debian, Ubuntu, Linux Mint) installé dans /opt/cueba-libre avec ses propres Qt
+    # et FFmpeg ; dépendances du système (glibc, PipeWire, X11/Wayland…) calculées par
+    # dpkg-shlibdeps. L'AppImage est fabriquée à part (tools/make-appimage.sh).
+    set(CPACK_GENERATOR DEB)
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/opt/cueba-libre")
+    set(CPACK_DEBIAN_PACKAGE_NAME "cueba-libre")
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT) # cueba-libre_<version>_amd64.deb
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "nox350 <nox350@users.noreply.github.com>")
+    set(CPACK_DEBIAN_PACKAGE_SECTION "sound")
+    set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/nox350/Cueba-Libre")
+    set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "Audio, vidéo et éclairage pilotés par un seul moteur de cues.")
+    set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+        OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "opt/cueba-libre/lib") # relatif à la racine du paquet
+    set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${PROJECT_SOURCE_DIR}/packaging/deb/postinst;${PROJECT_SOURCE_DIR}/packaging/deb/prerm")
+    set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 endif()
 
 include(CPack)

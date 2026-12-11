@@ -215,6 +215,27 @@ jobs:
           log=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker | head -1)
           cat "$log"; grep -q "LGPL 2.1+" "$log"
 
+      - name: Paquet .deb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          (cd build && cpack -B ../paquets)
+          rm -rf paquets/_CPack_Packages
+          deb=$(ls paquets/*.deb)
+          dpkg-deb -I "$deb"
+          # Installation réelle (dépendances comprises), lancement par la commande du système,
+          # puis désinstallation : les liens de postinst doivent disparaître avec prerm.
+          sudo apt-get install -y "./$deb"
+          test -L /usr/bin/cueba-libre && test -L /usr/share/applications/cueba-libre.desktop
+          touch marker2
+          rc=0; QT_QPA_PLATFORM=offscreen timeout 8 cueba-libre || rc=$?
+          [[ $rc == 124 ]] || { echo "::error::cueba-libre installé par le .deb s'est arrêté (code $rc)"; exit 1; }
+          log=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker2 | head -1)
+          grep -q "LGPL 2.1+" "$log"
+          sudo apt-get remove -y cueba-libre
+          if [[ -e /usr/bin/cueba-libre || -e /usr/share/applications/cueba-libre.desktop || -d /opt/cueba-libre/bin ]]; then
+            echo "::error::Fichiers restés après la désinstallation"; exit 1
+          fi
+
       - name: Installateur (Windows)
         if: runner.os == 'Windows'
         run: |
