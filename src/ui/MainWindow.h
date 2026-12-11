@@ -109,7 +109,7 @@ public:
     // Dépôt dans la liste (glisser-déposer) : déplacement interne (UUID conservés), copie
     // (Ctrl, ou paquet d'une autre instance), ou fichiers. Une étape d'annulation ; refusé en
     // Mode Spectacle. before : cue devant laquelle déposer (nulle : fin du conteneur).
-    Result<void> dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before);
+    Result<void> dropCues(const QMimeData* mime, Qt::DropAction action, const ContainerRef& parent, CueId before);
     // Dépôt de fichiers (étape 7) : examen du contenu en arrière-plan, puis création (boîte des 4
     // choix pour plusieurs fichiers). Rend la main aussitôt ; refus immédiat s'il n'y a rien à examiner.
     Result<void> dropFiles(const QList<QUrl>& urls, const ContainerRef& parent, CueId before);

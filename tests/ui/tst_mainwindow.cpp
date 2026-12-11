@@ -215,6 +215,7 @@ struct SeekRig {
             if ((*it)->spec.cue == id && (*it)->starts > 0)
                 return **it;
         qFatal("pas de lecture");
+        Q_UNREACHABLE(); // MSVC ne sait pas que qFatal ne revient pas (C4715)
     }
     void go(CueId id)
     {
@@ -1519,6 +1520,7 @@ private slots:
                 if ((*it)->spec.cue == id && (*it)->starts > 0)
                     return **it;
             qFatal("pas de lecture");
+            Q_UNREACHABLE(); // MSVC ne sait pas que qFatal ne revient pas (C4715)
         };
         const auto state = [&](CueId id, int role) { return w.cueModel()->indexOf(id, CueTreeModel::State).data(role); };
 

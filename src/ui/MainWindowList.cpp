@@ -232,18 +232,18 @@ Result<void> MainWindow::pasteClipboard()
     return applyListEdit(edit::paste(p, fragment.value(), parent, index));
 }
 
-Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, const ContainerRef& parent,
+Result<void> MainWindow::dropCues(const QMimeData* mime, Qt::DropAction action, const ContainerRef& parent,
                                   CueId before)
 {
     if (m_dispatcher->mode() != AppMode::Edit)
         return Error{ErrorCode::LockedInShowMode, QStringLiteral("Dépôt refusé : le Mode Spectacle verrouille la liste.")};
-    if (!data)
+    if (!mime)
         return Error{ErrorCode::InvalidArgument, QStringLiteral("Rien à déposer.")};
     const Project& p = m_dispatcher->project();
     const QString fragmentType = QString::fromLatin1(kFragmentMimeType);
-    if (data->hasFormat(fragmentType)) {
-        if (action == Qt::MoveAction && m_model->isOwnDrag(data)) {
-            const std::vector<CueId> cues = m_model->draggedCues(data);
+    if (mime->hasFormat(fragmentType)) {
+        if (action == Qt::MoveAction && m_model->isOwnDrag(mime)) {
+            const std::vector<CueId> cues = m_model->draggedCues(mime);
             for (const CueId& id : cues)
                 if (!p.findCue(id))
                     return Error{ErrorCode::NotFound, QStringLiteral("Les cues glissées ont changé entre-temps.")};
@@ -251,7 +251,7 @@ Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, 
         }
         // Copie : Ctrl, ou paquet venu d'une autre instance (qui garde ses cues).
         const QString dir = m_filePath.isEmpty() ? QString() : QFileInfo(m_filePath).absolutePath();
-        auto fragment = deserializeCueFragment(data->data(fragmentType), p.types(), dir);
+        auto fragment = deserializeCueFragment(mime->data(fragmentType), p.types(), dir);
         if (!fragment.ok())
             return fragment.error();
         int index = -1;
@@ -260,8 +260,8 @@ Result<void> MainWindow::dropCues(const QMimeData* data, Qt::DropAction action, 
                 index = loc->index;
         return applyListEdit(edit::paste(p, fragment.value(), parent, index));
     }
-    if (data->hasUrls())
-        return dropFiles(data->urls(), parent, before);
+    if (mime->hasUrls())
+        return dropFiles(mime->urls(), parent, before);
     return Error{ErrorCode::InvalidArgument, QStringLiteral("Ce contenu ne peut pas être déposé dans la liste des cues.")};
 }
 

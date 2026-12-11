@@ -154,9 +154,15 @@ jobs:
 
       - name: Tests
         run: |
-          # Windows : les DLL de FFmpeg doivent être trouvées à l'exécution.
-          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="$DEPS/ffmpeg-$FFMPEG_VERSION/bin:$PATH"; fi
-          ctest --test-dir build --output-on-failure --timeout 600
+          # Windows : les DLL de FFmpeg doivent être trouvées à l'exécution (chemin au format du
+          # shell, sans « D: », dont le deux-points couperait le PATH).
+          if [[ "$RUNNER_OS" == Windows ]]; then export PATH="$(cygpath -u "$DEPS/ffmpeg-$FFMPEG_VERSION/bin"):$PATH"; fi
+          if ! ctest --test-dir build --output-on-failure --timeout 600; then
+            echo "::group::Diagnostic : tests en échec relancés en mode détaillé"
+            ctest --test-dir build --rerun-failed -V --timeout 600 || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Journaux
         if: always()

@@ -48,6 +48,7 @@ const OutputPatchStatus& statusOf(const PatchResolution& r, AudioOutputDefId id)
         if (s.output == id)
             return s;
     qFatal("sortie absente de la résolution");
+    Q_UNREACHABLE(); // MSVC ne sait pas que qFatal ne revient pas (C4715)
 }
 
 } // namespace

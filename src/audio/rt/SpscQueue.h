@@ -91,8 +91,17 @@ private:
     const size_t m_capacity;
     const size_t m_mask;
     std::unique_ptr<float[]> m_data;
+    // Chaque index sur sa propre ligne de cache (pas de faux partage entre producteur et
+    // consommateur). Le remplissage qui en résulte est voulu : MSVC le signale (C4324).
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
     alignas(64) std::atomic<size_t> m_write{0};
     alignas(64) std::atomic<size_t> m_read{0};
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 };
 
 // File de messages (commandes vers le temps réel, événements en retour). T est copiable trivialement.
@@ -136,8 +145,17 @@ private:
     const size_t m_capacity;
     const size_t m_mask;
     std::unique_ptr<T[]> m_data;
+    // Chaque index sur sa propre ligne de cache (pas de faux partage entre producteur et
+    // consommateur). Le remplissage qui en résulte est voulu : MSVC le signale (C4324).
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
     alignas(64) std::atomic<size_t> m_write{0};
     alignas(64) std::atomic<size_t> m_read{0};
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 };
 
 } // namespace cueba::audio

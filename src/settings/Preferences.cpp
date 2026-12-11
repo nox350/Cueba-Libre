@@ -154,11 +154,11 @@ Result<Preferences> parsePreferences(const QByteArray& data)
         prefs.windowGeometry = geometry.value();
         prefs.windowState = state.value();
     }
-    const QJsonValue outputs = root.value(u"audioOutputs");
-    if (!outputs.isUndefined()) {
-        if (!outputs.isObject())
+    const QJsonValue legacyOutputs = root.value(u"audioOutputs");
+    if (!legacyOutputs.isUndefined()) {
+        if (!legacyOutputs.isObject())
             return invalid(QStringLiteral("audioOutputs"));
-        const QJsonObject o = outputs.toObject();
+        const QJsonObject o = legacyOutputs.toObject();
         for (auto it = o.begin(); it != o.end(); ++it) {
             if (!it.value().isString())
                 return invalid(QStringLiteral("sortie audio « %1 »").arg(it.key()));

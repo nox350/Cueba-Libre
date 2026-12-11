@@ -200,8 +200,8 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     connect(m_proxy, &QAbstractItemModel::modelReset, this, &MainWindow::onModelReset);
     connect(m_model, &CueTreeModel::editFailed, this, &MainWindow::showError);
     connect(m_model, &CueTreeModel::dropRequested, this,
-            [this](const QMimeData* data, Qt::DropAction action, const ContainerRef& parent, CueId before, bool* accepted) {
-                const Result<void> r = dropCues(data, action, parent, before);
+            [this](const QMimeData* mime, Qt::DropAction action, const ContainerRef& parent, CueId before, bool* accepted) {
+                const Result<void> r = dropCues(mime, action, parent, before);
                 *accepted = r.ok();
                 if (!r.ok()) {
                     showError(r.error().message);
