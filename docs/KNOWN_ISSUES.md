@@ -5,7 +5,7 @@
 | K1 | ~~Qt 6.12 absent~~ | — | **Résolu** le 2026-11-21 (Qt 6.12.0 installée, socle compilé) |
 | K2 | ~~La FFmpeg système (6.1.1, Ubuntu) est compilée avec `--enable-gpl`~~ | — | **Résolu** le 2026-11-22 : FFmpeg 9.0.2 compilée en LGPL 2.1+ par `tools/build-ffmpeg.sh` ; CMake ne consulte que ce préfixe, et la licence est contrôlée au démarrage et par `tst_ffmpeg_license`. La FFmpeg système n'est jamais utilisée |
 | K3 | ~~`pipewire-jack` absent : les clients JACK ne pouvaient pas joindre PipeWire~~ | — | **Résolu** le 2026-11-22 : `pipewire-jack` 1.0.5 installé par l'utilisateur (`pw-jack` disponible) ; utilisé par le prototype de la phase 3 |
-| K4 | Aucune compilation ni aucun test sous Windows ou macOS | — | Prévu en phase 9 |
+| K4 | Aucune compilation ni aucun test sous Windows ou macOS | — | Étape de portabilité, avant la phase 4 (décision du 2026-12-11) |
 | K5 | Avertissement CMake « Could NOT find WrapVulkanHeaders » (en-têtes Vulkan absents) | Aucun : Vulkan n'est pas utilisé | Sans objet |
 | K6 | Échap dans un champ de saisie annule la saisie et **n'arrête pas** les cues (choix délibéré, comme pour Espace) | Pour tout arrêter pendant une saisie : **Maj+Échap** (raccourci « partout », depuis la phase 2), ou le bouton du panneau | Revu en phase 2 : conservé, Maj+Échap couvre le besoin |
 | K7 | ~~Supprimer une cue en cours ne l'arrêtait pas~~ | — | **Résolu** le 2026-11-22 : confirmation, puis la cue (et ses descendants) est arrêtée et supprimée ; en Spectacle, rien n'est arrêté puisque la suppression est refusée |
