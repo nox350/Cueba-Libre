@@ -74,7 +74,7 @@ int main(int argc, char* argv[])
     if (auto backend = cueba::audio::MiniaudioBackend::create(); backend.ok()) {
         const QString name = backend.value()->name();
         audio = std::make_shared<cueba::audio::AudioEngine>(std::move(backend).value(), *clock);
-        qCInfo(cueba::lcApp).noquote() << "Audio : miniaudio," << name << "," << audio->devices().size() << "sortie(s) trouvée(s)";
+        qCInfo(cueba::lcApp).noquote() << QStringLiteral("Audio : miniaudio (%1), %2 sortie(s) trouvée(s)").arg(name).arg(audio->devices().size());
     } else {
         // Sans système audio : l'application fonctionne, les cues Audio échouent avec ce message.
         qCWarning(cueba::lcApp).noquote() << "Audio indisponible :" << backend.error().message;
