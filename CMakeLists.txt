@@ -27,8 +27,9 @@ qt_standard_project_setup()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
 elseif(MSVC)
-    # Sources en UTF-8 (chaînes françaises), conformité stricte, avertissements de niveau 4.
-    add_compile_options(/utf-8 /permissive- /W4 /Zc:__cplusplus)
+    # Sources en UTF-8 (chaînes françaises), conformité stricte, avertissements de niveau 4 pour
+    # notre C++ (le seul fichier C est miniaudio, code tiers compilé sans avertissements).
+    add_compile_options(/utf-8 /permissive- $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>)
 endif()
 if(WIN32)
     # <windows.h> sans les macros min/max ni le superflu.
