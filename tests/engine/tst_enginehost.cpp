@@ -162,6 +162,44 @@ private slots:
         QCOMPARE(b->host.state(w), CueRunState::Running);
         b.reset(); // arrête les cues et le thread, sans attente de 10 s ni accès invalide
     }
+
+    void wakeupsAreMeasuredAndLogged()
+    {
+        // K35, K36 : la ponctualité des réveils est mesurée dans l'application même et son bilan
+        // écrit dans le journal à la fermeture (essais sur vraies machines, point 6).
+        auto b = std::make_unique<HostBench>();
+        QCOMPARE(b->host.wakeupStats().count, 0);
+        const CueId w1 = b->wait("1", 30ms, ContainerRef::list(b->list));
+        const CueId w2 = b->wait("2", 30ms, ContainerRef::list(b->list));
+        b->publish();
+        b->host.start(w1);
+        b->host.start(w2);
+        QTRY_COMPARE_WITH_TIMEOUT(b->count(EngineEvent::Type::Finished, w2), 1, 2000);
+        const EngineWakeupStats stats = b->host.wakeupStats();
+        QVERIFY(stats.count >= 1);
+        QVERIFY(stats.worst >= Duration(0) && stats.total >= stats.worst);
+        QVERIFY(stats.late <= stats.count);
+        qInfo("Réveils : %d, retard maximal %lld µs", stats.count, static_cast<long long>(stats.worst.count()));
+        QTest::ignoreMessage(stats.late > 0 ? QtWarningMsg : QtInfoMsg,
+                             QRegularExpression(QStringLiteral("^Réveils du moteur de cues : %1, retard moyen .* ms, "
+                                                               "maximal .* ms, %2 de 5 ms ou plus")
+                                                    .arg(stats.count)
+                                                    .arg(stats.late)));
+        b.reset();
+    }
+
+    void wakeupStatsCountsLateWakeups()
+    {
+        EngineWakeupStats s;
+        s.add(Duration(-200)); // minuteur un peu en avance : compté comme ponctuel
+        s.add(std::chrono::milliseconds(1));
+        s.add(std::chrono::milliseconds(5));
+        s.add(std::chrono::milliseconds(12));
+        QCOMPARE(s.count, 4);
+        QCOMPARE(s.late, 2);
+        QCOMPARE(s.worst, Duration(12000));
+        QCOMPARE(s.total, Duration(18000));
+    }
 };
 
 QTEST_GUILESS_MAIN(TstEngineHost)

@@ -471,6 +471,12 @@ Si l'étape 3 échoue (veille malgré le verrou), Cinnamon ne respecte pas le ve
 
 Résultat : à exécuter par l'utilisateur, **sur la machine de spectacle** (pas sur le PC de développement, qui ne sert jamais en spectacle), avant le premier spectacle.
 
+## Essais sur Windows et macOS (étape de portabilité, point 6)
+
+Procédures E1 à E10 dans [`ESSAIS_WINDOWS_MACOS.md`](ESSAIS_WINDOWS_MACOS.md), écrites pour être suivies sans Claude (l'auteur sous Windows, une seconde personne sur Mac) ; les journaux renvoyés sont lus ensuite. Les lignes « Réveils du moteur de cues » (K35, K36) et « Mesures » (carte son) du journal en sont les mesures.
+
+Résultats : aucun pour l'instant.
+
 ## Procédures de secours
 
 ### S1 — Mot de passe du Mode Spectacle oublié

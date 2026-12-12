@@ -18,6 +18,18 @@ struct EngineStatus {
     friend bool operator==(const EngineStatus&, const EngineStatus&) = default;
 };
 
+// Ponctualité des réveils du moteur sur l'horloge réelle (critère D5, K35, K36) : retard de
+// chaque réveil du minuteur sur l'échéance demandée par le moteur. Bilan écrit dans le journal
+// à la destruction de l'hôte, pour les essais sur vraies machines.
+struct EngineWakeupStats {
+    static constexpr Duration lateThreshold = std::chrono::milliseconds(5); // critère D5
+    int count = 0;
+    int late = 0; // retard ≥ lateThreshold
+    Duration total{0};
+    Duration worst{0};
+    void add(Duration lateness);
+};
+
 // Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock) et un
 // minuteur précis. Toutes les méthodes publiques s'appellent depuis le thread propriétaire
 // (l'interface) ; elles déposent l'opération dans la file du thread moteur et rendent la main
@@ -57,6 +69,9 @@ public:
     // Attend que toutes les opérations déjà déposées aient été traitées et que leurs événements
     // soient livrés (tests et fermeture). Ne pas appeler depuis un gestionnaire d'événement.
     void sync();
+
+    // Bilan des réveils jusqu'ici (attend le thread moteur, comme sync()).
+    EngineWakeupStats wakeupStats() const;
 
     class Worker;
 

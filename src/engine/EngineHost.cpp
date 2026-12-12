@@ -30,6 +30,16 @@ const char* eventName(EngineEvent::Type type)
 
 } // namespace
 
+void EngineWakeupStats::add(Duration lateness)
+{
+    lateness = std::max(lateness, Duration(0));
+    ++count;
+    total += lateness;
+    worst = std::max(worst, lateness);
+    if (lateness >= lateThreshold)
+        ++late;
+}
+
 // Vit dans le thread moteur. Le gestionnaire d'événements du moteur ne fait que collecter :
 // il ne rappelle jamais le moteur. Les événements collectés partent après chaque opération.
 class EngineHost::Worker final : public QObject {
@@ -40,7 +50,11 @@ public:
     {
         m_timer.setSingleShot(true);
         m_timer.setTimerType(Qt::PreciseTimer);
-        connect(&m_timer, &QTimer::timeout, this, [this] { run([](CueEngine& e) { e.tick(); }); });
+        connect(&m_timer, &QTimer::timeout, this, [this] {
+            if (m_deadline)
+                m_wakeups.add(m_clock.now() - *m_deadline);
+            run([](CueEngine& e) { e.tick(); });
+        });
         m_engine.setEventHandler([this](const EngineEvent& e) { m_pending.push_back(e); });
     }
 
@@ -68,6 +82,25 @@ public:
     {
         m_project = project;
         run([&project](CueEngine& e) { e.setProject(std::move(project)); });
+    }
+
+    const EngineWakeupStats& wakeups() const { return m_wakeups; }
+
+    void logWakeups() const
+    {
+        if (m_wakeups.count == 0)
+            return;
+        const auto ms = [](Duration d) { return QString::number(d.count() / 1000.0, 'f', 2); };
+        const QString text = QStringLiteral("Réveils du moteur de cues : %1, retard moyen %2 ms, maximal %3 ms, "
+                                            "%4 de %5 ms ou plus (critère D5)")
+                                 .arg(m_wakeups.count)
+                                 .arg(ms(m_wakeups.total / m_wakeups.count), ms(m_wakeups.worst))
+                                 .arg(m_wakeups.late)
+                                 .arg(EngineWakeupStats::lateThreshold.count() / 1000);
+        if (m_wakeups.late > 0)
+            qCWarning(lcEngine).noquote() << text;
+        else
+            qCInfo(lcEngine).noquote() << text;
     }
 
 
@@ -113,6 +146,7 @@ private:
     void reschedule()
     {
         const auto next = m_engine.nextWakeup();
+        m_deadline = next;
         if (!next) {
             m_timer.stop();
             return;
@@ -128,6 +162,8 @@ private:
     const IClock& m_clock;
     CueEngine m_engine;
     QTimer m_timer;
+    std::optional<ClockTime> m_deadline; // échéance du minuteur en cours
+    EngineWakeupStats m_wakeups;
     std::vector<EngineEvent> m_pending;
     EngineStatus m_lastStatus;
     bool m_published = false;
@@ -151,7 +187,11 @@ EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, std::s
 
 EngineHost::~EngineHost()
 {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker] { w->run([](CueEngine& e) { e.stopAll(); }); },
+    QMetaObject::invokeMethod(m_worker,
+                              [w = m_worker] {
+                                  w->run([](CueEngine& e) { e.stopAll(); });
+                                  w->logWakeups();
+                              },
                               Qt::BlockingQueuedConnection);
     m_thread.quit();
     m_thread.wait();
@@ -264,6 +304,13 @@ void EngineHost::postChecked(std::function<Result<void>(CueEngine&)> operation)
                 w->fail(result.error().message);
         },
         Qt::QueuedConnection);
+}
+
+EngineWakeupStats EngineHost::wakeupStats() const
+{
+    EngineWakeupStats stats;
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, &stats] { stats = w->wakeups(); }, Qt::BlockingQueuedConnection);
+    return stats;
 }
 
 CueRunState EngineHost::state(CueId cue) const

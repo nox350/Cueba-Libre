@@ -13,6 +13,10 @@
 - Archives source jointes à chaque version (`tools/make-source-archives.sh`, job « Sources » de la CI) : Cueba - Libre, FFmpeg 9.0.2, Qt 6.12.0 (qtbase, qtsvg, qtwayland), libfuse 3.15.0 et runtime de l'AppImage, vérifiées par SHA-256.
 - Contrôle des licences de chaque paquet par la CI (`tools/check-package-licenses.py`) : fichiers présents, aucun module Qt non revu.
 
+### Ajouté (point 6 : procédures d'essai)
+- Procédures d'essai sur Windows et macOS (`docs/ESSAIS_WINDOWS_MACOS.md`, E1 à E10), à suivre sans aide, avec le tableau des résultats à renvoyer.
+- Le moteur de cues mesure le retard de chacun de ses réveils sur l'échéance demandée et écrit un bilan au journal à la fermeture : nombre, retard moyen et maximal, réveils de 5 ms ou plus (critère D5 ; avertissement s'il y en a). Sert aux mesures de K35/K36 sur vraies machines (`tst_enginehost`).
+
 ### Corrigé (CI)
 - macOS : la version minimale visée et annoncée était 13.0, alors que les binaires de Qt 6.12 exigent 14.4 sur processeur Apple comme sur Intel (84 avertissements de l'éditeur de liens sur Mac Apple ; aucun sur Intel, erreur trouvée en lisant les binaires du paquet). Minimum de 14.4 pour les deux ; nouveau contrôle `tools/check-macos-minimum.py` en CI : aucun binaire du paquet ne doit exiger plus que le minimum annoncé.
 - macOS Intel : `brew install` ne met plus à jour les paquets déjà présents (échec de Homebrew sur la machine de GitHub).
