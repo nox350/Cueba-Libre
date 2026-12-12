@@ -205,7 +205,7 @@ Décidée le 2026-12-11 avec l'utilisateur : une version installable **0.N à la
 
 Critères :
 - [ ] V1. Le projet se compile sans avertissement sur Linux, Windows et macOS (GitHub Actions) ; `ctest` à 100 % sur les trois. *2026-12-11 : atteint (passage `48766793035`) ; à garder vrai jusqu'à la 0.3, avec le backend miniaudio.*
-- [ ] V2. Sous Windows et macOS : énumération réelle des sorties, son joué, débranchement signalé sans plantage (procédures réelles).
+- [ ] V2. Sous Windows et macOS : énumération réelle des sorties, son joué, débranchement signalé sans plantage (procédures réelles). *Assoupli par décision de l'auteur (2026-12-12) : la 0.3 sort dès l'essai réel sous **Windows** ; macOS y est annoncé « jamais essayé sur un vrai Mac », et les essais du Mac sont traités dès leur arrivée (0.3.1 si besoin).*
 - [ ] V3. Aucun composant GPL ni non libre dans les paquets ; licences jointes. *2026-12-12 : textes joints et contrôlés sur les trois systèmes ; liste des modules Qt revue sous Linux (SBOM) ; à cocher avec la 0.3, quand les archives source seront jointes à la version.*
 - [ ] V4. Trois paquets installables publiés pour la 0.3, avec ce qui a été testé où.
 

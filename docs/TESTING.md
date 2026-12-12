@@ -475,7 +475,15 @@ Résultat : à exécuter par l'utilisateur, **sur la machine de spectacle** (pas
 
 Procédures E1 à E10 dans [`ESSAIS_WINDOWS_MACOS.md`](ESSAIS_WINDOWS_MACOS.md), écrites pour être suivies sans Claude (l'auteur sous Windows, une seconde personne sur Mac) ; les journaux renvoyés sont lus ensuite. Les lignes « Réveils du moteur de cues » (K35, K36) et « Mesures » (carte son) du journal en sont les mesures.
 
-Résultats : aucun pour l'instant.
+Résultats :
+- **Windows réel, 2026-12-12** (PC de l'auteur, carte son Realtek intégrée, casque et haut-parleurs ; préversion `essai-0.3.0-2`) : **E1 à E10 réussis**. Lus dans les 11 journaux :
+  - son par WASAPI, 2 sorties trouvées ; une session de 70 min sans sous-alimentation, charge maximale 10 % ; sauts remis au périphérique en 6 à 18 ms ; écart entre les deux sorties de la même carte qui converge vers 12 ppm (K33) ;
+  - débranchement du casque : cue en échec avec un message clair, sortie rouverte seule au retour ;
+  - veille bloquée en Mode Spectacle, de nouveau permise en sortant ; double-clic transmis à la fenêtre ouverte, refusé en Mode Spectacle ;
+  - dossier des journaux confirmé : `%LOCALAPPDATA%\State\cueba-libre\logs` ;
+  - réveils du moteur : retard moyen 1,1 à 1,2 ms, mais un maximum de 15,8 à 76 ms selon la session (K36, toujours ouvert) ;
+  - écarts trouvés : K40, K41, K42.
+- **Mac réel** : pas encore essayé.
 
 ## Procédures de secours
 

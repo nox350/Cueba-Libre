@@ -22,7 +22,7 @@ Durée : environ 45 minutes, sans compter l'essai facultatif de veille. Les essa
 Cueba - Libre écrit tout ce qu'il fait dans un **fichier journal**, un nouveau à chaque lancement. Ce sont ces fichiers qu'il faudra renvoyer à la fin : ils contiennent les mesures.
 
 - **Mac** : dans le Finder, menu Aller › Aller au dossier…, puis coller `~/Library/Preferences/State/cueba-libre/logs`.
-- **Windows** : dans l'Explorateur, coller `%LOCALAPPDATA%\State\cueba-libre\logs` dans la barre d'adresse. Si le dossier n'existe pas, chercher `cueba-libre-` dans `%LOCALAPPDATA%` et noter où se trouvent les fichiers : c'est une information utile en soi.
+- **Windows** : dans l'Explorateur, coller `%LOCALAPPDATA%\State\cueba-libre\logs` dans la barre d'adresse (emplacement vérifié sur un vrai Windows le 2026-12-12).
 
 Les fichiers s'appellent `cueba-libre-<date>-<heure>-….log`. Ils ne contiennent que des informations sur l'application et le matériel audio : noms de périphériques et chemins des fichiers ouverts.
 
