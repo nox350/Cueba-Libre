@@ -15,6 +15,7 @@
 
 ### Ajouté (point 6 : procédures d'essai)
 - Procédures d'essai sur Windows et macOS (`docs/ESSAIS_WINDOWS_MACOS.md`, E1 à E10), à suivre sans aide, avec le tableau des résultats à renvoyer.
+- Préversion d'essai `essai-0.3.0-2` publiée pour ces essais (commit `9433441`, passage de CI `48971332107` réussi sur les trois systèmes) : cinq paquets et archives source. Jamais essayée sur un vrai Windows ni un vrai Mac.
 - Le moteur de cues mesure le retard de chacun de ses réveils sur l'échéance demandée et écrit un bilan au journal à la fermeture : nombre, retard moyen et maximal, réveils de 5 ms ou plus (critère D5 ; avertissement s'il y en a). Sert aux mesures de K35/K36 sur vraies machines (`tst_enginehost`).
 
 ### Corrigé (CI)
