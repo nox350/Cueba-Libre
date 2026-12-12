@@ -1626,12 +1626,37 @@ void MainWindow::actOpen()
         return;
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Ouvrir un projet"),
                                                       QFileInfo(m_filePath).absolutePath(), kFileFilter);
-    if (path.isEmpty())
-        return;
+    if (!path.isEmpty())
+        openFileWithMessage(path);
+}
+
+void MainWindow::openFileWithMessage(const QString& path)
+{
     if (auto r = openFile(path); !r.ok()) {
         qCWarning(lcProject).noquote() << r.error().message;
         QMessageBox::warning(this, QStringLiteral("Ouverture impossible"), r.error().message);
     }
+}
+
+void MainWindow::requestOpenFile(const QString& path)
+{
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+    if (path.isEmpty())
+        return;
+    const QString name = QFileInfo(path).fileName();
+    qCInfo(lcProject).noquote() << "Ouverture demandée de l'extérieur :" << path;
+    if (refuseInShowMode(QStringLiteral("Ouverture de « %1 »").arg(name)))
+        return;
+    // Une fenêtre modale déjà ouverte (préférences, confirmation…) reste seule maîtresse.
+    if (QApplication::activeModalWidget()) {
+        showError(QStringLiteral("Ouverture de « %1 » refusée : fermez d'abord la fenêtre ouverte.").arg(name));
+        return;
+    }
+    if (confirmDiscardChanges() && confirmStopRunningCues(QStringLiteral("Ouvrir « %1 »").arg(name)))
+        openFileWithMessage(path);
 }
 
 bool MainWindow::actSave()

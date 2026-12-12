@@ -1902,6 +1902,29 @@ private slots:
         QCOMPARE(again.dispatcher().project().cueCount(), size_t(7));
     }
 
+    void fileOpenedFromOutside()
+    {
+        // Double-clic sur un .cueba (lancement, autre copie, Finder) : ouvert en Mode Édition ;
+        // refusé en Mode Spectacle, sans boîte de dialogue et sans rien changer.
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("Le Songe.cueba"));
+        QVERIFY(QFile::copy(QStringLiteral(CUEBA_TEST_DATA_DIR "/projet-format2/Le Songe.cueba"), path));
+        MainWindow w;
+        w.show();
+        w.enterShowMode();
+        w.requestOpenFile(path);
+        QCOMPARE(w.dispatcher().project().cueCount(), size_t(0));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Mode Spectacle")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Le Songe.cueba")));
+        QVERIFY(!QApplication::activeModalWidget());
+        QVERIFY(w.leaveShowMode().ok());
+        w.requestOpenFile(path);
+        QVERIFY(w.dispatcher().project().cueCount() > 0);
+        QVERIFY(w.windowTitle().contains(QStringLiteral("Le Songe")));
+        w.requestOpenFile({}); // premier plan seul : rien ne change
+        QVERIFY(w.windowTitle().contains(QStringLiteral("Le Songe")));
+    }
+
     void fileDropFromTheFileManager()
     {
         // Étape 7 : dépôt réel de fichiers, contenu examiné en arrière-plan par la vraie

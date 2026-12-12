@@ -8,6 +8,11 @@
 - Préversion d'essai `essai-0.3.0-1` publiée (les quatre paquets). Jamais essayée sur un vrai Windows ni un vrai Mac.
 - Lancement manuel de la CI pour un seul système (`-f systeme=Windows`, etc.).
 
+### Ajouté (point 4b : ouverture des projets par double-clic)
+- Les paquets déclarent le type de fichier `.cueba` : `.deb` (type `application/x-cueba-libre`, icône de l'application), installateur Windows (registre, retiré à la désinstallation), macOS (type de document de l'application). `cueba-libre <projet.cueba>` ouvre le projet au lancement.
+- Une seule copie de l'application par utilisateur : un projet ouvert depuis le gestionnaire de fichiers alors que Cueba - Libre tourne est remis à la copie ouverte (refusé en Mode Spectacle, sans rien arrêter ; confirmations habituelles sinon). Une copie qui ne répond pas n'est pas doublée : message, et rien ne démarre.
+- Nouveau module Qt utilisé : Qt Network (canal local entre copies, aucune connexion réseau).
+
 ### Ajouté (point 2 : son sous Windows et macOS)
 - `MiniaudioBackend` (miniaudio 0.11.26 : WASAPI, CoreAudio), branché dans l'application sous Windows et macOS. Même contrat que PipeWire : sorties réelles, aucune bascule vers une autre sortie, perte signalée en français, canal n = canal physique n sans remixage, rappel sans allocation ni verrou, MMCSS « Pro Audio ».
 - `TimerResolution` (K36) : minuteurs de Windows à 1 ms pendant toute la vie de l'application.

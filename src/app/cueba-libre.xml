@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Type des projets Cueba - Libre (Linux, shared-mime-info) : extension .cueba, icône de l'application. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-cueba-libre">
+    <comment>Cueba - Libre project</comment>
+    <comment xml:lang="fr">Projet Cueba - Libre</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="cueba-libre"/>
+    <glob pattern="*.cueba"/>
+  </mime-type>
+</mime-info>

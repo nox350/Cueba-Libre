@@ -3,7 +3,7 @@
 Ce fichier recense les composants tiers **effectivement intégrés ou liés** au logiciel distribué. Au stade de la phase 0, aucun binaire n'est distribué.
 
 ## Qt 6.12 (bibliothèques liées dynamiquement)
-- Licence retenue : **LGPL-3.0-only**. Modules liés : Core, Gui, Widgets, DBus (et Test pour les tests seulement). Déclaration du SBOM `qtbase-6.12.0.spdx` : `LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`.
+- Licence retenue : **LGPL-3.0-only**. Modules liés : Core, Gui, Widgets, Network, DBus (et Test pour les tests seulement). Déclaration du SBOM `qtbase-6.12.0.spdx` : `LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`.
 - ICU 73 (libicuuc, libicui18n, libicudata), fournie avec l'installation Qt : licence Unicode, texte à joindre lors de la distribution.
 - Obligations à respecter lors de toute distribution :
   1. Liens dynamiques avec Qt.

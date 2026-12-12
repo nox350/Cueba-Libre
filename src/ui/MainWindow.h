@@ -79,6 +79,11 @@ public:
     // Opérations sans boîte de dialogue (utilisées par les menus après confirmation, et par les tests).
     void newProject();
     Result<void> openFile(const QString& path);
+    // Fichier à ouvrir venu de l'extérieur (lancement avec un fichier, double-clic sur un .cueba
+    // quand l'application tourne déjà, macOS) ; vide : mise au premier plan seule. Fenêtre mise
+    // au premier plan ; en Mode Spectacle, refus sans boîte de dialogue (rien ne bloque GO) et
+    // sans rien arrêter ; sinon, mêmes confirmations que le menu Ouvrir.
+    void requestOpenFile(const QString& path);
     Result<void> saveToFile(const QString& path);
     Result<void> createCue(const CueTypeId& type);
     Result<void> deleteCues(const std::vector<CueId>& ids, ReferencePolicy policy);
@@ -272,6 +277,7 @@ public:
 private:
     void actNew();
     void actOpen();
+    void openFileWithMessage(const QString& path); // openFile, erreur montrée dans une boîte
     bool actSave();
     bool actSaveAs();
     void actUndo();

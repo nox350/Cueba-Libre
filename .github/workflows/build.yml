@@ -231,7 +231,24 @@ jobs:
           [[ $rc == 124 ]] || { echo "::error::cueba-libre installé par le .deb s'est arrêté (code $rc)"; exit 1; }
           log=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker2 | head -1)
           grep -q "LGPL 2.1+" "$log"
+          # Type de fichier .cueba déclaré et associé au lanceur.
+          cp "tests/data/projet-format2/Le Songe.cueba" "$RUNNER_TEMP/"
+          projet="$RUNNER_TEMP/Le Songe.cueba"
+          grep -q "application/x-cueba-libre:\*\.cueba" /usr/share/mime/globs2
+          grep -q "application/x-cueba-libre=cueba-libre.desktop" /usr/share/applications/mimeinfo.cache
+          # Ouverture d'un projet au lancement, puis copie unique : une deuxième copie lancée avec
+          # le projet le remet à la première et s'arrête aussitôt (code 0).
+          touch marker3
+          QT_QPA_PLATFORM=offscreen timeout 12 cueba-libre > first.log 2>&1 & first=$!
+          sleep 4
+          QT_QPA_PLATFORM=offscreen timeout 5 cueba-libre "$projet"
+          sleep 2
+          logs=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker3)
+          cat $logs
+          grep -q "demande transmise" $logs && grep -q "Projet ouvert" $logs
+          wait $first || true
           sudo apt-get remove -y cueba-libre
+          if grep -q cueba /usr/share/mime/globs2; then echo "::error::Type .cueba resté après la désinstallation"; exit 1; fi
           if [[ -e /usr/bin/cueba-libre || -e /usr/share/applications/cueba-libre.desktop || -d /opt/cueba-libre/bin ]]; then
             echo "::error::Fichiers restés après la désinstallation"; exit 1
           fi
@@ -258,7 +275,20 @@ jobs:
           taskkill //F //IM cueba-libre.exe >/dev/null || true
           log=$(find "$LOCALAPPDATA" -name 'cueba-libre-*.log' -newer marker 2>/dev/null | head -1)
           cat "$log"; grep -q "LGPL 2.1+" "$log"
+          # Type de fichier .cueba inscrit dans le registre, puis projet ouvert au lancement.
+          MSYS_NO_PATHCONV=1 reg query 'HKCR\.cueba' /ve | grep -q CuebaLibre.Projet
+          MSYS_NO_PATHCONV=1 reg query 'HKCR\CuebaLibre.Projet\shell\open\command' /ve
+          touch marker2
+          "$exe" "$(cygpath -w "$PWD/tests/data/projet-format2/Le Songe.cueba")" & pid=$!
+          sleep 8
+          taskkill //F //IM cueba-libre.exe >/dev/null || true
+          log=$(find "$LOCALAPPDATA" -name 'cueba-libre-*.log' -newer marker2 2>/dev/null | head -1)
+          cat "$log"; grep -q "Projet ouvert" "$log"
           MSYS_NO_PATHCONV=1 timeout 120 "$RUNNER_TEMP/cueba-essai/Uninstall.exe" /S || true
+          sleep 5 # le désinstallateur se recopie et continue en arrière-plan
+          if MSYS_NO_PATHCONV=1 reg query 'HKCR\CuebaLibre.Projet' >/dev/null 2>&1; then
+            echo "::error::Type .cueba resté dans le registre après la désinstallation"; exit 1
+          fi
 
       - name: Image disque (macOS)
         if: runner.os == 'macOS'
@@ -280,6 +310,15 @@ jobs:
           kill -0 $pid 2>/dev/null || { wait $pid; cat run.log; echo "::error::L'application s'est arrêtée (code $?)"; exit 1; }
           kill $pid; sleep 1
           cat run.log; grep -q "LGPL 2.1+" run.log
+          # Type de fichier .cueba déclaré par l'application, puis projet remis par le système
+          # (événement d'ouverture de fichier, comme un double-clic du Finder).
+          plutil -extract CFBundleDocumentTypes.0.LSItemContentTypes.0 raw "$app/Contents/Info.plist" | grep -qx org.cueba-libre.project
+          touch marker2
+          open -a "$app" "$PWD/tests/data/projet-format2/Le Songe.cueba"
+          sleep 10
+          pkill -f "Cueba - Libre.app/Contents/MacOS" || true
+          log=$(find ~/Library -name 'cueba-libre-*.log' -newer marker2 2>/dev/null | head -1)
+          cat "$log"; grep -q "Projet ouvert" "$log"
           hdiutil detach "$mnt"
 
       - name: Paquets

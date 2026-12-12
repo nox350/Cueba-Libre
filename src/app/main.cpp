@@ -9,12 +9,60 @@
 #include "media_library/MediaProbeService.h"
 #include "ffmpeg/FfmpegInfo.h"
 #include "log/Log.h"
+#include "platform/SingleInstance.h"
 #include "platform/SleepInhibitor.h"
 #include "platform/TimerResolution.h"
 
 #include <QApplication>
+#include <QCommandLineParser>
+#include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QIcon>
 #include <QMessageBox>
+#include <QUrl>
+
+#include <functional>
+
+namespace {
+
+// macOS : un fichier ouvert depuis le Finder arrive par un événement, pas par les arguments
+// (application déjà lancée, ou lancée par ce double-clic).
+class FileOpenFilter : public QObject {
+public:
+    explicit FileOpenFilter(std::function<void(const QString&)> open) : m_open(std::move(open)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() != QEvent::FileOpen)
+            return QObject::eventFilter(watched, event);
+        m_open(static_cast<QFileOpenEvent*>(event)->file());
+        return true;
+    }
+
+private:
+    std::function<void(const QString&)> m_open;
+};
+
+// Fichier passé au lancement (lanceur du bureau, « Ouvrir avec », Explorateur) : chemin absolu,
+// car il peut être remis à une copie lancée depuis un autre dossier. Vide : aucun.
+QString fileFromCommandLine(const QApplication& app)
+{
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Régie audiovisuelle et contrôle de spectacle"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.addPositionalArgument(QStringLiteral("projet"), QStringLiteral("Projet .cueba à ouvrir (facultatif)."));
+    parser.process(app);
+    const QStringList args = parser.positionalArguments();
+    if (args.isEmpty())
+        return {};
+    const QString arg = args.first();
+    const QString path = arg.startsWith(QStringLiteral("file:")) ? QUrl(arg).toLocalFile() : arg;
+    return QFileInfo(path).absoluteFilePath();
+}
+
+} // namespace
 
 int main(int argc, char* argv[])
 {
@@ -36,6 +84,25 @@ int main(int argc, char* argv[])
         qCInfo(cueba::lcApp).noquote() << QStringLiteral("Démarrage de Cueba - Libre %1, journal : %2").arg(QApplication::applicationVersion(), logger.value()->filePath());
     else
         qCWarning(cueba::lcApp).noquote() << "Journal fichier indisponible :" << logger.error().message;
+
+    // Une seule copie par utilisateur : si l'application tourne déjà, le fichier lui est remis et
+    // cette copie s'arrête avant d'ouvrir quoi que ce soit (carte son comprise).
+    const QString startFile = fileFromCommandLine(app);
+    cueba::SingleInstance instance;
+    switch (instance.start(startFile)) {
+    case cueba::SingleInstance::Role::Primary:
+        break;
+    case cueba::SingleInstance::Role::Delivered:
+        qCInfo(cueba::lcApp).noquote() << "Cueba - Libre est déjà ouvert : demande transmise"
+                                       << (startFile.isEmpty() ? QStringLiteral("(premier plan)") : startFile);
+        return 0;
+    case cueba::SingleInstance::Role::NotResponding:
+        qCCritical(cueba::lcApp) << "Cueba - Libre est déjà ouvert mais ne répond pas : pas de deuxième copie.";
+        QMessageBox::critical(nullptr, QStringLiteral("Cueba - Libre"),
+                              QStringLiteral("Cueba - Libre est déjà ouvert mais ne répond pas.\n\n"
+                                             "Fermez-le (ou arrêtez-le), puis relancez l'application."));
+        return 1;
+    }
 
     // FFmpeg doit être la version LGPL 2.1+ compilée par tools/build-ffmpeg.sh (risque R1).
     if (const auto ffmpeg = cueba::ffmpeg::checkLicense(); ffmpeg.ok()) {
@@ -90,6 +157,16 @@ int main(int argc, char* argv[])
     services.meters = audio; // vumètres (lecture seule)
     cueba::ui::MainWindow window(nullptr, {}, services);
     window.show();
+    // Demandes venues d'une autre copie ou du Finder : traitées hors de l'événement qui les
+    // apporte (les confirmations ouvrent des boîtes de dialogue).
+    const auto requestOpen = [&window](const QString& file) {
+        QMetaObject::invokeMethod(&window, [&window, file] { window.requestOpenFile(file); }, Qt::QueuedConnection);
+    };
+    QObject::connect(&instance, &cueba::SingleInstance::fileRequested, &window, requestOpen);
+    FileOpenFilter fileOpenFilter(requestOpen);
+    app.installEventFilter(&fileOpenFilter);
+    if (!startFile.isEmpty())
+        requestOpen(startFile);
     const int status = QApplication::exec();
     qCInfo(cueba::lcApp) << "Arrêt normal, code" << status;
     return status;

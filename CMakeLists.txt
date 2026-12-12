@@ -25,8 +25,9 @@ endif()
 
 # Qt 6.12 LTS, liée dynamiquement (obligation LGPL). Indiquer son emplacement par
 # -DCMAKE_PREFIX_PATH=<chemin>/Qt/6.12.x/gcc_64
-# DBus (logind, RealtimeKit) ne sert que sous Linux.
-set(CUEBA_QT_COMPONENTS Core Gui Widgets Test)
+# Network : copie unique de l'application (QLocalServer). DBus (logind, RealtimeKit) ne sert que
+# sous Linux.
+set(CUEBA_QT_COMPONENTS Core Gui Widgets Network Test)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND CUEBA_QT_COMPONENTS DBus)
 endif()

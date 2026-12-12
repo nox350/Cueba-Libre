@@ -1,6 +1,6 @@
 #!/bin/sh
 # Paquet .deb de Cueba - Libre : l'application vit dans /opt/cueba-libre (avec ses propres Qt
-# et FFmpeg LGPL) ; commande, lanceur du menu et icônes sont reliés aux emplacements du système.
+# et FFmpeg LGPL) ; commande, lanceur du menu, type de fichier .cueba et icônes sont reliés aux emplacements du système.
 set -e
 if [ "$1" = configure ]; then
     ln -sf /opt/cueba-libre/bin/cueba-libre /usr/bin/cueba-libre
@@ -10,6 +10,9 @@ if [ "$1" = configure ]; then
         mkdir -p "/usr/share/icons/hicolor/$size/apps"
         ln -sf "$d/cueba-libre.png" "/usr/share/icons/hicolor/$size/apps/cueba-libre.png"
     done
+    mkdir -p /usr/share/mime/packages
+    ln -sf /opt/cueba-libre/share/mime/packages/cueba-libre.xml /usr/share/mime/packages/cueba-libre.xml
+    command -v update-mime-database >/dev/null && update-mime-database /usr/share/mime || true
     command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
     command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
 fi

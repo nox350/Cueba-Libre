@@ -28,6 +28,24 @@ if(WIN32)
     set(CPACK_PACKAGE_EXECUTABLES "cueba-libre" "Cueba - Libre")
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY "bin")
     set(CPACK_NSIS_MUI_FINISHPAGE_RUN "bin\\\\cueba-libre.exe")
+    # Projets .cueba ouverts par Cueba - Libre (double-clic dans l'Explorateur, icône des
+    # fichiers) ; retiré à la désinstallation, l'extension seulement si elle est encore à nous.
+    # Écriture CMake : chaque guillemet et chaque barre oblique inverse est échappé une fois (la
+    # valeur est relue dans CPackConfig.cmake).
+    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS [=[
+  WriteRegStr HKCR \".cueba\" \"\" \"CuebaLibre.Projet\"
+  WriteRegStr HKCR \"CuebaLibre.Projet\" \"\" \"Projet Cueba - Libre\"
+  WriteRegStr HKCR \"CuebaLibre.Projet\\DefaultIcon\" \"\" \"$INSTDIR\\bin\\cueba-libre.exe,0\"
+  WriteRegStr HKCR \"CuebaLibre.Projet\\shell\\open\\command\" \"\" '\"$INSTDIR\\bin\\cueba-libre.exe\" \"%1\"'
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+]=])
+    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS [=[
+  ReadRegStr $0 HKCR \".cueba\" \"\"
+  StrCmp $0 \"CuebaLibre.Projet\" 0 +2
+  DeleteRegKey HKCR \".cueba\"
+  DeleteRegKey HKCR \"CuebaLibre.Projet\"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+]=])
     # Page de licence de l'installateur (la GPL n'exige aucune acceptation : simple information).
     set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")
 elseif(APPLE)

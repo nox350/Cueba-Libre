@@ -121,8 +121,10 @@ if(APPLE)
         endif()
     ]])
 elseif(NOT WIN32)
-    # Linux : lanceur du bureau et icônes (utilisés aussi par l'AppImage).
+    # Linux : lanceur du bureau, type de fichier et icônes (utilisés aussi par l'AppImage).
     install(FILES cueba-libre.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    # Type de fichier .cueba (« application/x-cueba-libre »), ouvert par le lanceur ci-dessus.
+    install(FILES cueba-libre.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages)
     foreach(size 16 24 32 48 64 128 256 512)
         install(FILES "${CUEBA_ICONS_DIR}/cueba-libre-${size}.png"
                 DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps

@@ -26,5 +26,45 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <!-- Projets .cueba : type déclaré par l'application, ouvert par elle (double-clic du Finder). -->
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>org.cueba-libre.project</string>
+            <key>UTTypeDescription</key>
+            <string>Projet Cueba - Libre</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.json</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>cueba-libre.icns</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>cueba</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Projet Cueba - Libre</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>cueba-libre.icns</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>org.cueba-libre.project</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
