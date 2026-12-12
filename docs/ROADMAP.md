@@ -226,3 +226,5 @@ Mode Répétition (sorties réelles et automatismes externes inactifs, dans la l
 
 ## Phase 9 — Production
 Récupération après erreur, performances, tests de non-régression, paquets Linux, installateur Windows, bundle macOS, inventaire des licences, réévaluation Wayland.
+
+Reporté ici par décision de l'auteur (2026-12-12) : **icône propre aux fichiers `.cueba`** (aujourd'hui, celle de l'application sur les trois systèmes). Le dessin reste à décider avec l'auteur (le sien, ou une icône de document dérivée de la sienne, à valider) ; le branchement est prêt à suivre : `tools/make-icons.sh`, type MIME Linux, `DefaultIcon` du registre Windows, `CFBundleTypeIconFile` sous macOS.
