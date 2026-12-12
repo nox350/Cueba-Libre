@@ -2,7 +2,7 @@
 
 ## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
 ### Ajouté (point 4 : paquets)
-- Version **0.3.0**. Paquets fabriqués sur GitHub : `.deb` (Debian, Ubuntu, Linux Mint ; installé dans `/opt/cueba-libre` avec entrée de menu ; installation et désinstallation vérifiées sur GitHub), AppImage Linux, installateur Windows (NSIS), images disque macOS pour Mac Apple (14.4 minimum) et Mac Intel (13 minimum). FFmpeg LGPL et Qt embarquées en bibliothèques séparées, runtime Visual C++ à côté du `.exe`, signature ad hoc sous macOS. Chaque paquet est démarré une fois tel quel par la CI.
+- Version **0.3.0**. Paquets fabriqués sur GitHub : `.deb` (Debian, Ubuntu, Linux Mint ; installé dans `/opt/cueba-libre` avec entrée de menu ; installation et désinstallation vérifiées sur GitHub), AppImage Linux, installateur Windows (NSIS), images disque macOS pour Mac Apple et Mac Intel (macOS 14.4 minimum pour les deux). FFmpeg LGPL et Qt embarquées en bibliothèques séparées, runtime Visual C++ à côté du `.exe`, signature ad hoc sous macOS. Chaque paquet est démarré une fois tel quel par la CI.
 - Icône de l'auteur dans les fenêtres, le `.exe`, le paquet macOS et le lanceur Linux (`tools/make-icons.sh`).
 - Licence du projet : **GPL-3.0-or-later** (`LICENSE`).
 - Préversion d'essai `essai-0.3.0-1` publiée (les quatre paquets). Jamais essayée sur un vrai Windows ni un vrai Mac.
@@ -14,7 +14,7 @@
 - Contrôle des licences de chaque paquet par la CI (`tools/check-package-licenses.py`) : fichiers présents, aucun module Qt non revu.
 
 ### Corrigé (CI)
-- macOS sur processeur Apple : la version minimale visée restait 13.0 (84 avertissements de l'éditeur de liens, minimum annoncé faux) ; processeur lu par `uname`, minimum de 14.4 désormais contrôlé par la CI.
+- macOS : la version minimale visée et annoncée était 13.0, alors que les binaires de Qt 6.12 exigent 14.4 sur processeur Apple comme sur Intel (84 avertissements de l'éditeur de liens sur Mac Apple ; aucun sur Intel, erreur trouvée en lisant les binaires du paquet). Minimum de 14.4 pour les deux ; nouveau contrôle `tools/check-macos-minimum.py` en CI : aucun binaire du paquet ne doit exiger plus que le minimum annoncé.
 - macOS Intel : `brew install` ne met plus à jour les paquets déjà présents (échec de Homebrew sur la machine de GitHub).
 - Vérification de l'association des `.cueba` sous Linux : `desktop-file-utils` installé sur la machine de GitHub (présent sur tout bureau Linux).
 - Essai instable `seekDuringFadeInContinuesTheFade` sur la machine macOS de GitHub : noté (K39), cause non trouvée.

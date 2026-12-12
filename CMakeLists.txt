@@ -1,17 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
-# macOS : version minimale du système visée. Qt 6.12 exige 14.4 sur processeur Apple (13 sur
-# Intel) ; FFmpeg est compilée pour 13.0 (tools/build-ffmpeg.sh), compatible avec les deux.
-# Sans effet ailleurs. Avant project(), CMAKE_HOST_SYSTEM_PROCESSOR est encore vide (constaté le
-# 2026-12-12 : 13.0 était visé aussi sur processeur Apple) : le processeur est lu par uname.
-if(EXISTS /usr/bin/uname)
-    execute_process(COMMAND /usr/bin/uname -m OUTPUT_VARIABLE cueba_host_arch OUTPUT_STRIP_TRAILING_WHITESPACE)
-endif()
-if(cueba_host_arch STREQUAL "arm64")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Version minimale de macOS")
-else()
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Version minimale de macOS")
-endif()
+# macOS : version minimale du système visée. Les binaires officiels de Qt 6.12 exigent 14.4,
+# sur processeur Apple comme sur Intel (lu dans les binaires le 2026-12-12 : 13.0 visé jusque-là
+# était faux sur les deux) ; FFmpeg est compilée pour 13.0 (tools/build-ffmpeg.sh), compatible.
+# La CI vérifie qu'aucun binaire du paquet n'exige plus (tools/check-macos-minimum.py).
+# Sans effet ailleurs.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Version minimale de macOS")
 
 project(CuebaLibre
     VERSION 0.3.0

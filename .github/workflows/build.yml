@@ -1,5 +1,5 @@
 # Compilation et tests automatiques de Cueba - Libre sur Linux, Windows et macOS.
-# Dépôt privé (minutes comptées, macOS ×10, Windows ×2) : lancé seulement à la demande
+# Dépôt public depuis le 2026-12-12 (minutes gratuites) ; lancé seulement à la demande
 # (onglet Actions › « Lancer ») et quand une version est étiquetée (v0.3.0…), jamais à chaque push.
 name: Compilation et tests
 
@@ -328,15 +328,9 @@ jobs:
           app="$mnt/Cueba - Libre.app"
           codesign --verify --deep --strict "$app"
           python3 tools/check-package-licenses.py "$mnt" macos
-          # Version minimale annoncée : 14.4 sur processeur Apple (binaires de Qt 6.12), 13.0 sur Intel.
-          minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
-          attendu=13.0; [[ "$(uname -m)" == arm64 ]] && attendu=14.4
-          [[ "$minimum" == "$attendu" ]] || { echo "::error::macOS minimum annoncé $minimum, attendu $attendu"; exit 1; }
-          echo "Version minimale de macOS des binaires :"
-          for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
-            [[ -L "$f" ]] && continue
-            echo "  $(basename "$f") : $(otool -l "$f" | awk '/LC_BUILD_VERSION/{f=1} f&&/minos/{print $2; exit}')"
-          done
+          # Version minimale annoncée (14.4, exigée par Qt 6.12 sur les deux processeurs) : aucun
+          # binaire du paquet ne doit exiger plus.
+          python3 tools/check-macos-minimum.py "$app"
           "$app/Contents/MacOS/Cueba - Libre" > run.log 2>&1 & pid=$!
           sleep 8
           kill -0 $pid 2>/dev/null || { wait $pid; cat run.log; echo "::error::L'application s'est arrêtée (code $?)"; exit 1; }

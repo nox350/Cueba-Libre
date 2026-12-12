@@ -53,6 +53,9 @@ Licences et sources (point 5) :
 # Contrôle d'un paquet installé ou extrait : licences présentes, aucun module Qt non revu
 tools/check-package-licenses.py /opt/cueba-libre linux        # ou appimage, windows, macos
 
+# macOS : aucun binaire du paquet n'exige plus que le minimum annoncé (14.4)
+tools/check-macos-minimum.py "Cueba - Libre.app"
+
 # Archives source à joindre à chaque version (environ 70 Mo, SHA-256 vérifiés)
 tools/make-source-archives.sh sources
 
