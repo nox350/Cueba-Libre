@@ -38,6 +38,22 @@ jobs:
           # macOS : processeur Apple (arm64) ; macOS Intel : dernière image x86_64 de GitHub.
           echo "include=$(jq -c --arg s "$SYSTEME" 'map(select($s == "tous" or .name == $s))' <<< "$tous")" >> "$GITHUB_OUTPUT"
 
+  # Archives source jointes à chaque version (Cueba - Libre, FFmpeg, Qt, runtime de l'AppImage),
+  # vérifiées par leur SHA-256 : obligation de la GPL et de la LGPL (point 5).
+  sources:
+    name: Sources
+    if: ${{ (inputs.systeme || 'tous') == 'tous' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/make-source-archives.sh sources
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sources
+          path: sources/
+          if-no-files-found: error
+
   build:
     name: ${{ matrix.name }}
     needs: matrice
@@ -214,6 +230,8 @@ jobs:
           [[ $rc == 124 ]] || { echo "::error::L'AppImage s'est arrêtée (code $rc)"; exit 1; }
           log=$(find ~/.local/state/cueba-libre/logs -name '*.log' -newer marker | head -1)
           cat "$log"; grep -q "LGPL 2.1+" "$log"
+          (cd "$RUNNER_TEMP" && "$OLDPWD/$app" --appimage-extract >/dev/null)
+          python3 tools/check-package-licenses.py "$RUNNER_TEMP/squashfs-root" appimage
 
       - name: Paquet .deb (Linux)
         if: runner.os == 'Linux'
@@ -224,8 +242,11 @@ jobs:
           dpkg-deb -I "$deb"
           # Installation réelle (dépendances comprises), lancement par la commande du système,
           # puis désinstallation : les liens de postinst doivent disparaître avec prerm.
-          sudo apt-get install -y "./$deb"
+          # desktop-file-utils : présent sur tout bureau Linux (Mint, Ubuntu), absent des machines
+          # de GitHub ; sans lui, pas de cache des associations de fichiers à vérifier.
+          sudo apt-get install -y desktop-file-utils "./$deb"
           test -L /usr/bin/cueba-libre && test -L /usr/share/applications/cueba-libre.desktop
+          python3 tools/check-package-licenses.py /opt/cueba-libre linux
           touch marker2
           rc=0; QT_QPA_PLATFORM=offscreen timeout 8 cueba-libre || rc=$?
           [[ $rc == 124 ]] || { echo "::error::cueba-libre installé par le .deb s'est arrêté (code $rc)"; exit 1; }
@@ -269,6 +290,7 @@ jobs:
           MSYS_NO_PATHCONV=1 timeout 300 "$setup" /S "/D=$(cygpath -w "$RUNNER_TEMP/cueba-essai")"
           exe="$RUNNER_TEMP/cueba-essai/bin/cueba-libre.exe"
           [[ -f "$exe" ]] || { echo "::error::Installation silencieuse sans cueba-libre.exe"; exit 1; }
+          python tools/check-package-licenses.py "$RUNNER_TEMP/cueba-essai" windows
           "$exe" & pid=$!
           sleep 8
           kill -0 $pid 2>/dev/null || { wait $pid; echo "::error::L'application installée s'est arrêtée (code $?)"; exit 1; }
@@ -300,6 +322,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
           app="$mnt/Cueba - Libre.app"
           codesign --verify --deep --strict "$app"
+          python3 tools/check-package-licenses.py "$mnt" macos
           echo "Version minimale de macOS des binaires :"
           for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
             [[ -L "$f" ]] && continue

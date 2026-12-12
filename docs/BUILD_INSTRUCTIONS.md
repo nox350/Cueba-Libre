@@ -46,7 +46,19 @@ cd build-package && cpack -B ../paquets
 ```
 Résultat : `cueba-libre_<version>_amd64.deb` (installé dans `/opt/cueba-libre`, liens vers le menu et `/usr/bin` créés à l'installation), `Cueba-Libre-<version>-Linux-x86_64.AppImage`, `Cueba-Libre-<version>-Windows-x64.exe`, `Cueba-Libre-<version>-macOS-arm64.dmg`. Sur GitHub, le workflow fabrique tous les paquets et démarre chacun une fois tel quel (le .deb est installé puis désinstallé).
 
-Contenu : l'application, FFmpeg LGPL en bibliothèques partagées (remplaçables), Qt et ses modules, et sous Windows les bibliothèques d'exécution de Visual C++. Les icônes viennent de `resources/icons/`, produites par `tools/make-icons.sh` depuis l'icône de l'auteur (à relancer seulement si l'icône change ; Inkscape et `icoutils` nécessaires).
+Contenu : l'application, FFmpeg LGPL en bibliothèques partagées (remplaçables), Qt et ses modules, et sous Windows les bibliothèques d'exécution de Visual C++, avec les licences de tout ce qui est embarqué (`LISEZMOI.txt` en tête).
+
+Licences et sources (point 5) :
+```
+# Contrôle d'un paquet installé ou extrait : licences présentes, aucun module Qt non revu
+tools/check-package-licenses.py /opt/cueba-libre linux        # ou appimage, windows, macos
+
+# Archives source à joindre à chaque version (environ 70 Mo, SHA-256 vérifiés)
+tools/make-source-archives.sh sources
+
+# Avis des composants tiers de Qt, à refaire quand Qt change de version (réseau : textes SPDX)
+tools/make-qt-notices.py ~/Qt/6.12.<x>/gcc_64/sbom third_party/licenses/qt/Qt-composants-tiers.txt
+``` Les icônes viennent de `resources/icons/`, produites par `tools/make-icons.sh` depuis l'icône de l'auteur (à relancer seulement si l'icône change ; Inkscape et `icoutils` nécessaires).
 
 ## Release et sanitizers
 ```

@@ -47,8 +47,9 @@ install(TARGETS cueba-libre
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-# Licences jointes à chaque paquet : celle de Cueba - Libre (GPL-3.0 ou ultérieure), puis celles
-# des composants embarqués (point 5).
+# Licences jointes à chaque paquet (point 5) : celle de Cueba - Libre (GPL-3.0 ou ultérieure),
+# LISEZMOI.txt (composants, sources, remplacement des bibliothèques), puis celles des composants
+# embarqués sur ce système. L'AppImage y ajoute celles de son runtime (tools/make-appimage.sh).
 if(WIN32)
     set(CUEBA_LICENSES_DIR licences)
 elseif(APPLE)
@@ -56,7 +57,20 @@ elseif(APPLE)
 else()
     set(CUEBA_LICENSES_DIR ${CMAKE_INSTALL_DATADIR}/doc/cueba-libre)
 endif()
+set(lic "${PROJECT_SOURCE_DIR}/third_party/licenses")
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION "${CUEBA_LICENSES_DIR}" RENAME LICENSE.txt)
+install(FILES "${PROJECT_SOURCE_DIR}/packaging/licences/LISEZMOI.txt"
+              "${lic}/qt/LGPL-3.0.txt" "${lic}/qt/Qt-composants-tiers.txt"
+        DESTINATION "${CUEBA_LICENSES_DIR}")
+install(FILES "${lic}/ffmpeg/COPYING.LGPLv2.1" DESTINATION "${CUEBA_LICENSES_DIR}" RENAME FFmpeg-LGPL-2.1.txt)
+install(FILES "${lic}/ffmpeg/LICENSE.md" DESTINATION "${CUEBA_LICENSES_DIR}" RENAME FFmpeg-LICENSE.md)
+if(WIN32 OR APPLE)
+    install(FILES "${PROJECT_SOURCE_DIR}/third_party/miniaudio/LICENSE" DESTINATION "${CUEBA_LICENSES_DIR}"
+            RENAME miniaudio-LICENSE.txt)
+else()
+    # ICU, copiée avec Qt par le déploiement (Linux seulement).
+    install(FILES "${lic}/icu/LICENSE" DESTINATION "${CUEBA_LICENSES_DIR}" RENAME ICU-LICENSE.txt)
+endif()
 
 # FFmpeg LGPL compilée par tools/build-ffmpeg.sh : bibliothèques partagées embarquées telles
 # quelles (obligation LGPL : remplaçables par l'utilisateur), seulement celles que l'application charge.

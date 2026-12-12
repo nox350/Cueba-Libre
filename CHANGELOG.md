@@ -8,6 +8,15 @@
 - Préversion d'essai `essai-0.3.0-1` publiée (les quatre paquets). Jamais essayée sur un vrai Windows ni un vrai Mac.
 - Lancement manuel de la CI pour un seul système (`-f systeme=Windows`, etc.).
 
+### Ajouté (point 5 : licences)
+- Chaque paquet contient ses licences : `LISEZMOI.txt` (composants, accès aux sources, remplacement des bibliothèques), GPL-3.0 de Cueba - Libre, LGPL-3.0 et composants tiers de Qt (60 composants, liste tirée du SBOM de Qt), LGPL-2.1 de FFmpeg, ICU (Linux), miniaudio (Windows, macOS), runtime de l'AppImage (libfuse LGPL-2.1, musl, squashfuse, zstd, zlib, mimalloc).
+- Archives source jointes à chaque version (`tools/make-source-archives.sh`, job « Sources » de la CI) : Cueba - Libre, FFmpeg 9.0.2, Qt 6.12.0 (qtbase, qtsvg, qtwayland), libfuse 3.15.0 et runtime de l'AppImage, vérifiées par SHA-256.
+- Contrôle des licences de chaque paquet par la CI (`tools/check-package-licenses.py`) : fichiers présents, aucun module Qt non revu.
+
+### Corrigé (CI)
+- Vérification de l'association des `.cueba` sous Linux : `desktop-file-utils` installé sur la machine de GitHub (présent sur tout bureau Linux).
+- Essai instable `seekDuringFadeInContinuesTheFade` sur la machine macOS de GitHub : noté (K39), cause non trouvée.
+
 ### Ajouté (point 4b : ouverture des projets par double-clic)
 - Les paquets déclarent le type de fichier `.cueba` : `.deb` (type `application/x-cueba-libre`, icône de l'application), installateur Windows (registre, retiré à la désinstallation), macOS (type de document de l'application). `cueba-libre <projet.cueba>` ouvre le projet au lancement.
 - Une seule copie de l'application par utilisateur : un projet ouvert depuis le gestionnaire de fichiers alors que Cueba - Libre tourne est remis à la copie ouverte (refusé en Mode Spectacle, sans rien arrêter ; confirmations habituelles sinon). Une copie qui ne répond pas n'est pas doublée : message, et rien ne démarre.

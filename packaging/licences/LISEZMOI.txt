@@ -1,0 +1,62 @@
+Cueba - Libre — licences
+========================
+
+Cueba - Libre est un logiciel libre, distribué sous la licence publique générale GNU,
+version 3 ou toute version ultérieure (GPL-3.0-or-later) : voir LICENSE.txt. Vous pouvez
+l'utiliser, l'étudier, le modifier et le redistribuer ; toute version redistribuée, modifiée
+ou non, doit rester sous la même licence, avec son code source.
+
+Ce paquet contient aussi des composants d'autres auteurs, chacun sous sa propre licence.
+Ils sont fournis sous forme de bibliothèques séparées, que vous pouvez remplacer.
+
+Composants embarqués
+--------------------
+
+Qt 6.12.0 (The Qt Company et contributeurs) — LGPL-3.0-only
+  Interface et services du système. Texte : LGPL-3.0.txt (elle s'appuie sur la GPL-3.0,
+  dont le texte est LICENSE.txt). Composants tiers inclus dans Qt et leurs licences :
+  Qt-composants-tiers.txt.
+
+FFmpeg 9.0.2 (les développeurs de FFmpeg) — LGPL-2.1-or-later
+  Lecture des fichiers audio. Compilé sans aucune option GPL ni non libre, sans bibliothèque
+  externe (script tools/build-ffmpeg.sh des sources de Cueba - Libre). Textes :
+  FFmpeg-LGPL-2.1.txt, FFmpeg-LICENSE.md.
+
+ICU 73.2 (Unicode, Inc.), Linux seulement — licence Unicode (et composants cités)
+  Fournie avec Qt. Texte : ICU-LICENSE.txt.
+
+miniaudio 0.11.26 (David Reid), Windows et macOS seulement — domaine public ou MIT-0
+  Sortie audio. Texte : miniaudio-LICENSE.txt.
+
+Bibliothèques d'exécution de Microsoft Visual C++, Windows seulement
+  Fichiers redistribuables de Microsoft, joints tels quels comme Microsoft l'autorise.
+
+Runtime de l'AppImage, AppImage seulement — MIT, avec libfuse (LGPL-2.1), musl, squashfuse,
+zstd, zlib et mimalloc liés statiquement : textes dans le dossier appimage-runtime.
+
+Code source
+-----------
+
+Le code source de Cueba - Libre et celui des composants sous licence LGPL (FFmpeg, les
+modules qtbase, qtsvg et qtwayland de Qt, libfuse et le runtime de l'AppImage) sont publiés
+avec chaque version, au même endroit que les paquets (page de la version sur GitHub), sous
+forme d'archives vérifiées (SHA256SUMS-sources.txt). Le script tools/make-source-archives.sh
+des sources de Cueba - Libre indique d'où vient chaque archive.
+
+Remplacer une bibliothèque (LGPL)
+---------------------------------
+
+Qt et FFmpeg sont des bibliothèques partagées séparées : vous pouvez les remplacer par une
+version modifiée compatible.
+  - Linux (.deb) : /opt/cueba-libre/lib ; AppImage : extraire avec --appimage-extract,
+    remplacer dans squashfs-root/usr/lib, lancer squashfs-root/AppRun.
+  - Windows : dossier bin du dossier d'installation (fichiers .dll).
+  - macOS : Cueba - Libre.app/Contents/Frameworks ; le paquet doit ensuite être signé de
+    nouveau (codesign --force --deep --sign - "Cueba - Libre.app").
+Les instructions de compilation complètes sont dans docs/BUILD_INSTRUCTIONS.md des sources.
+
+Aucune garantie
+---------------
+
+Cueba - Libre et ses composants sont fournis sans aucune garantie, dans les limites prévues
+par leurs licences respectives.

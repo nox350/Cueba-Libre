@@ -39,6 +39,11 @@ appdir="$(mktemp -d)/Cueba-Libre.AppDir"
 trap 'rm -rf "$(dirname "$appdir")"' EXIT
 cmake --install "$build" --prefix "$appdir/usr" >/dev/null
 
+# Licences du runtime de l'AppImage (MIT, libfuse LGPL-2.1 et autres bibliothèques liées
+# statiquement), à côté de celles de l'application.
+mkdir -p "$appdir/usr/share/doc/cueba-libre/appimage-runtime"
+cp "$(dirname "$0")/../third_party/licenses/appimage-runtime/"* "$appdir/usr/share/doc/cueba-libre/appimage-runtime/"
+
 # Racine de l'AppDir : point d'entrée, lanceur du bureau et icône.
 ln -s usr/bin/cueba-libre "$appdir/AppRun"
 cp "$appdir/usr/share/applications/cueba-libre.desktop" "$appdir/"
