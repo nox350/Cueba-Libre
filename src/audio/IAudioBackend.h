@@ -9,6 +9,7 @@
 
 #include <QString>
 
+#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -19,6 +20,10 @@ class IRenderer {
 public:
     virtual ~IRenderer() = default;
     virtual void render(float* out, std::uint32_t frames) noexcept = 0;
+    // Période réelle du système, quand il appelle le rendu par rafales : WASAPI partagé travaille
+    // par blocs d'environ 10 ms que miniaudio découpe en appels de 256 trames. Appelé avant le
+    // premier rendu d'un flux ; sans cet appel, la période est celle des appels eux-mêmes.
+    virtual void setSystemPeriod(std::chrono::microseconds) noexcept {}
 };
 
 struct OutputConfig {

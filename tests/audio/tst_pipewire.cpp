@@ -78,7 +78,7 @@ private slots:
 
         SteadyClock clock;
         AudioEngine engine(std::move(backend), clock);
-        QVERIFY(engine.applyPatch({{AudioOutputId{QStringLiteral("Principale")}, QLatin1String(kSink), 0, 2}}).ok());
+        QVERIFY(engine.applyPatch({{AudioOutputId{QStringLiteral("Principale")}, QLatin1String(kSink), 0, 2, {}}}).ok());
         const QString tone = m_dir.filePath(QStringLiteral("t.wav"));
         QVERIFY(test::writeTones({tone, "wav", "pcm_f32le", 48000, 2, 48000, {440.0, 660.0}, 0.2}).isEmpty());
         AudioSourceSpec spec;
@@ -145,7 +145,7 @@ private slots:
         auto backend = std::move(PipeWireBackend::create()).value();
         auto clock = std::make_shared<SteadyClock>();
         auto audio = std::make_shared<AudioEngine>(std::move(backend), *clock);
-        QVERIFY(audio->applyPatch({{AudioOutputId{QStringLiteral("Principale")}, QLatin1String(kSink), 0, 2}}).ok());
+        QVERIFY(audio->applyPatch({{AudioOutputId{QStringLiteral("Principale")}, QLatin1String(kSink), 0, 2, {}}}).ok());
         const QString tone = m_dir.filePath(QStringLiteral("court.wav"));
         QVERIFY(test::writeTones({tone, "wav", "pcm_f32le", 48000, 2, 14400, {440.0, 660.0}, 0.2}).isEmpty());
 
@@ -156,7 +156,7 @@ private slots:
         // Sortie logique du projet (6c), reliée par son identifiant.
         const AudioOutputDef out{AudioOutputDefId::generate(), QStringLiteral("Principale"), 2};
         QVERIFY(b.addAudioOutput(out).ok());
-        QVERIFY(audio->applyPatch({{AudioOutputId{out.id.toString()}, QLatin1String(kSink), 0, 2}}).ok());
+        QVERIFY(audio->applyPatch({{AudioOutputId{out.id.toString()}, QLatin1String(kSink), 0, 2, {}}}).ok());
         Cue a = test::makeCue(*types, cuetype::Audio, "1");
         a.paramsAs<AudioParams>()->output = out.id;
         a.media = MediaRef{tone, std::nullopt, std::nullopt};

@@ -6,6 +6,7 @@
 #include "rt/Mixer.h"
 
 #include <QDebug>
+#include <QFileInfo>
 #include <QStringList>
 
 #include <array>
@@ -37,7 +38,8 @@ FadeCurve toCurve(FadeShape s)
 
 struct OutputDevice {
     QString id;
-    QString description; // nom lisible, relevé à l'ouverture (sinon l'identifiant)
+    QString description; // nom lisible, relevé à l'ouverture (sinon celui du patch, sinon l'identifiant)
+    QString patchName;   // dernier nom connu, donné par le patch (sortie absente : K42)
     int channels = 2;
     // Mixeur courant. Remplacé (neuf) à chaque réouverture après une perte : aucune ancienne voix
     // ne peut repartir d'elle-même. Les instances gardent le mixeur sur lequel elles jouent.
@@ -69,6 +71,12 @@ struct OutputDevice {
         Mixer* mixer = nullptr; // fixé avant l'ouverture du flux
         int rate = 48000;
         std::int64_t lastUs = 0; // temps réel seulement
+        std::int64_t systemPeriodUs = 0; // fixé avant le premier rendu (setSystemPeriod)
+        void setSystemPeriod(std::chrono::microseconds period) noexcept override
+        {
+            systemPeriodUs = period.count();
+            lastUs = 0; // nouveau flux : pas d'écart avec le dernier appel de l'ancien
+        }
         void render(float* out, std::uint32_t frames) noexcept override
         {
             const std::int64_t t = std::chrono::duration_cast<std::chrono::microseconds>(clock->now().time_since_epoch()).count();
@@ -78,7 +86,9 @@ struct OutputDevice {
             device->pairTimeUs.store(t, std::memory_order_relaxed);
             device->seq.fetch_add(1, std::memory_order_release);
             // Mesures (sans allocation ni verrou) : appel en retard, première paire trame/instant.
-            const std::int64_t periodUs = static_cast<std::int64_t>(frames) * 1000000 / rate;
+            // En retard : plus de 1,5 période après le précédent, la période étant la plus longue
+            // des deux, celle de l'appel ou celle du système (K40 : WASAPI appelle par rafales).
+            const std::int64_t periodUs = std::max(static_cast<std::int64_t>(frames) * 1000000 / rate, systemPeriodUs);
             if (lastUs != 0 && t - lastUs > periodUs + periodUs / 2)
                 device->lateRenders.fetch_add(1, std::memory_order_relaxed);
             lastUs = t;
@@ -141,6 +151,8 @@ struct Source {
     int publishedLoop = 0; // thread de décodage seulement
     std::atomic<float> meterPeak{0.0f};       // vumètre de la cue (voir OutputDevice::meterPeak)
     std::uint64_t seenUnderruns = 0;          // thread de contrôle : sous-alimentations déjà comptées
+    std::uint64_t loggedUnderruns = 0;        // thread de contrôle : déjà dites au journal (K41)
+    std::optional<int> underrunLogTick;       // thread de contrôle : tour de la dernière ligne (K41)
     std::atomic<std::uint64_t> meterClips{0}; // relevés où la crête de la voix dépassait 0 dBFS
     std::atomic<bool> decoding{false};      // inscrite auprès du thread de décodage
     std::atomic<bool> voiceDone{false};     // la voix a fini (Ended / Stopped) ou n'existe pas
@@ -305,7 +317,7 @@ struct AudioEngine::Impl {
         mixer->post(master); // personne d'autre ne connaît encore ce mixeur
         o.mixer = mixer;
         o.lastClip.fill(0);
-        o.description = o.id;
+        o.description = o.patchName.isEmpty() ? o.id : o.patchName;
         for (const AudioDeviceInfo& info : backend->devices())
             if (info.persistentId == o.id && !info.name.isEmpty())
                 o.description = info.name;
@@ -324,6 +336,8 @@ struct AudioEngine::Impl {
         auto handle = backend->openOutput({o.id, o.channels, config.sampleRate, config.periodFrames}, &o.renderer);
         if (!handle.ok()) {
             o.lost = true;
+            if (handle.error().code == ErrorCode::NotFound) // le backend ne connaît que l'identifiant
+                return Error{ErrorCode::NotFound, QStringLiteral("Sortie « %1 » absente.").arg(o.description)};
             return handle.error();
         }
         o.handle = handle.value();
@@ -331,9 +345,10 @@ struct AudioEngine::Impl {
         return {};
     }
 
+    int tick = 0; // tours du thread de contrôle (environ 2 ms chacun)
+
     void controlLoop()
     {
-        int tick = 0;
         while (running) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             // Événements des mixeurs (un seul consommateur : ce thread).
@@ -384,22 +399,37 @@ struct AudioEngine::Impl {
                 }
             }
         }
-        std::lock_guard lock(sourcesMutex);
+        QStringList underrunLines; // écrites après le verrou
+        std::unique_lock lock(sourcesMutex);
         for (auto& s : sources) {
             if (!s->mixer || s->voice < 0 || s->voiceDone)
                 continue;
-            // Sous-alimentations de la voix (décodage en retard) : ajoutées au compteur de sa sortie.
+            // Sous-alimentations de la voix (décodage en retard) : ajoutées au compteur de sa sortie,
+            // et dites au journal dès qu'elles se produisent (K41), au plus une ligne par seconde
+            // et par voix ; le bilan « Mesures » de la sortie garde le total.
             const std::uint64_t under = s->mixer->underruns(s->voice);
             if (under > s->seenUnderruns && s->device) {
                 s->device->voiceUnderruns.fetch_add(under - s->seenUnderruns, std::memory_order_relaxed);
                 s->seenUnderruns = under;
+                if (!s->underrunLogTick || tick - *s->underrunLogTick >= kUnderrunLogTicks) {
+                    underrunLines << QStringLiteral("Sous-alimentation de « %1 » sur « %2 » (décodage en retard) : %3 rendu(s) "
+                                                    "incomplet(s) depuis la ligne précédente")
+                                         .arg(QFileInfo(s->spec.media.absolutePath).fileName(), s->device->description)
+                                         .arg(under - s->loggedUnderruns);
+                    s->loggedUnderruns = under;
+                    s->underrunLogTick = tick;
+                }
             }
             const float peak = s->mixer->takeVoicePeak(s->voice);
             raise(s->meterPeak, peak);
             if (peak > 1.0f)
                 s->meterClips.fetch_add(1, std::memory_order_relaxed);
         }
+        lock.unlock();
+        for (const QString& line : underrunLines)
+            qCWarning(lcAudio).noquote() << line;
     }
+    static constexpr int kUnderrunLogTicks = 500; // environ une seconde
 
     void onMixerEvent(const Mixer& m, const MixerEvent& e)
     {
@@ -897,8 +927,12 @@ Result<void> AudioEngine::applyPatch(const AudioPatch& patch)
 {
     std::lock_guard lock(d->devicesMutex);
     std::map<QString, int> channels;
-    for (const auto& e : patch)
+    std::map<QString, QString> names;
+    for (const auto& e : patch) {
         channels[e.devicePersistentId] = std::max({channels[e.devicePersistentId], e.firstChannel + e.channelCount, 2});
+        if (!e.deviceName.isEmpty())
+            names[e.devicePersistentId] = e.deviceName;
+    }
     QStringList errors;
     for (const auto& [id, ch] : channels) {
         auto& o = d->outputs[id];
@@ -913,6 +947,7 @@ Result<void> AudioEngine::applyPatch(const AudioPatch& patch)
         }
         o = std::make_unique<OutputDevice>();
         o->id = id;
+        o->patchName = names[id];
         o->channels = ch;
         if (auto r = d->openOutputLocked(*o); !r.ok())
             errors << r.error().message;

@@ -18,6 +18,14 @@
 - Préversion d'essai `essai-0.3.0-2` publiée pour ces essais (commit `9433441`, passage de CI `48971332107` réussi sur les trois systèmes) : cinq paquets et archives source. Jamais essayée sur un vrai Windows ni un vrai Mac.
 - Le moteur de cues mesure le retard de chacun de ses réveils sur l'échéance demandée et écrit un bilan au journal à la fermeture : nombre, retard moyen et maximal, réveils de 5 ms ou plus (critère D5 ; avertissement s'il y en a). Sert aux mesures de K35/K36 sur vraies machines (`tst_enginehost`).
 
+### Corrigé (après l'essai sur un vrai Windows, 2026-12-12)
+- Mesure « en retard » des sorties audio comparée à la vraie période du système (K40) : sous WASAPI, qui appelle par rafales d'environ 10 ms, la moitié des rendus passait pour « en retard » sans aucun défaut. Nouveau `IRenderer::setSystemPeriod`, donné par le backend miniaudio.
+- Une sortie absente est désignée par son dernier nom connu, et non plus par l'identifiant du système, au journal comme dans le message d'échec des cues (K42). `AudioPatchEntry` porte ce nom.
+
+### Ajouté (après l'essai sur un vrai Windows, 2026-12-12)
+- Journal : chaque réveil du moteur de cues de 5 ms ou plus est écrit au moment où il se produit, au plus une ligne par seconde (K36) ; la réduction et le rétablissement de la fenêtre principale aussi, pour rapprocher les retards de cette cause possible.
+- Journal : chaque sous-alimentation d'une voix est écrite au moment où elle se produit, avec le fichier et la sortie, au plus une ligne par seconde et par voix (K41, cause encore inconnue).
+
 ### Corrigé (CI)
 - macOS : la version minimale visée et annoncée était 13.0, alors que les binaires de Qt 6.12 exigent 14.4 sur processeur Apple comme sur Intel (84 avertissements de l'éditeur de liens sur Mac Apple ; aucun sur Intel, erreur trouvée en lisant les binaires du paquet). Minimum de 14.4 pour les deux ; nouveau contrôle `tools/check-macos-minimum.py` en CI : aucun binaire du paquet ne doit exiger plus que le minimum annoncé.
 - macOS Intel : `brew install` ne met plus à jour les paquets déjà présents (échec de Homebrew sur la machine de GitHub).

@@ -106,7 +106,7 @@ private slots:
         const QString id = b->devices().front().persistentId;
         SteadyClock clock;
         AudioEngine engine(std::move(b), clock);
-        QVERIFY(engine.applyPatch({{AudioOutputId{QStringLiteral("Principale")}, id, 0, 2}}).ok());
+        QVERIFY(engine.applyPatch({{AudioOutputId{QStringLiteral("Principale")}, id, 0, 2, {}}}).ok());
         const QString tone = m_dir.filePath(QStringLiteral("t.wav"));
         QVERIFY(test::writeTones({tone, "wav", "pcm_f32le", 48000, 2, 24000, {440.0, 660.0}, 0.2}).isEmpty());
         AudioSourceSpec spec;

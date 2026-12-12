@@ -37,6 +37,7 @@
 #include <QTimer>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QWindowStateChangeEvent>
 
 namespace cueba::ui {
 
@@ -2073,6 +2074,19 @@ QAction* MainWindow::globalShortcutAction(const QKeyEvent* key) const
         if (sequence.matches(pressed) == QKeySequence::ExactMatch)
             return action;
     return nullptr;
+}
+
+// Fenêtre réduite ou rétablie : noté au journal pour rapprocher les retards du moteur (K36 :
+// Windows ralentit les applications réduites) de ce que faisait l'opérateur.
+void MainWindow::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange)
+        return;
+    const bool was = static_cast<QWindowStateChangeEvent*>(event)->oldState() & Qt::WindowMinimized;
+    const bool is = windowState() & Qt::WindowMinimized;
+    if (was != is)
+        qCInfo(lcUi).noquote() << (is ? QStringLiteral("Fenêtre principale réduite") : QStringLiteral("Fenêtre principale rétablie"));
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)

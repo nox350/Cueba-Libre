@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 
@@ -38,6 +39,7 @@ public:
     std::vector<DeviceEvent> events;
     int nextHandle = 1;
     std::atomic<int> opens{0};
+    std::chrono::microseconds systemPeriod{0}; // période annoncée au rendu à l'ouverture (0 : aucune)
 
     QString name() const override { return QStringLiteral("test"); }
     std::vector<AudioDeviceInfo> devices() override
@@ -49,8 +51,12 @@ public:
     {
         std::lock_guard l(mutex);
         ++opens;
+        if (std::none_of(list.begin(), list.end(), [&](const AudioDeviceInfo& d) { return d.persistentId == c.deviceId; }))
+            return Error{ErrorCode::NotFound, QStringLiteral("Sortie « %1 » absente.").arg(c.deviceId)}; // comme les vrais backends
         const int h = nextHandle++;
         outputs[h] = {c, r, makeStatus(StreamState::Running)};
+        if (systemPeriod.count() > 0)
+            r->setSystemPeriod(systemPeriod);
         return h;
     }
     void closeOutput(int h) override
@@ -115,7 +121,7 @@ AudioDeviceInfo device(const char* id, int channels)
 
 AudioPatchEntry entry(const char* output, const char* dev, int first, int count)
 {
-    return {AudioOutputId{QString::fromUtf8(output)}, QString::fromUtf8(dev), first, count};
+    return {AudioOutputId{QString::fromUtf8(output)}, QString::fromUtf8(dev), first, count, {}};
 }
 
 } // namespace
@@ -730,6 +736,54 @@ private slots:
         QVERIFY(again->snapshot().position >= MediaTime(2000000));
     }
 
+    void absentOutputIsNamedByThePatch()
+    {
+        // K42 (Windows réel, 2026-12-12) : une sortie absente à l'ouverture était désignée par
+        // l'identifiant du système (« {0.0.0.00000000}.{d685…} »). Le patch donne son dernier nom.
+        Rig r;
+        AudioPatchEntry absent = entry("Principale", "carte-z", 0, 2);
+        absent.deviceName = QStringLiteral("Casque (Realtek)");
+        auto applied = r.engine->applyPatch({absent});
+        QVERIFY(!applied.ok());
+        QCOMPARE(applied.error().message, QStringLiteral("Sortie « Casque (Realtek) » absente."));
+        // Une cue vers cette sortie échoue en la nommant de même.
+        QString failure;
+        if (auto created = r.engine->createInstance(r.spec(m_tone)); !created.ok())
+            failure = created.error().message;
+        else if (auto loaded = created.value()->load(); !loaded.ok())
+            failure = loaded.error().message;
+        else if (auto started = created.value()->start(r.clock.now()); !started.ok())
+            failure = started.error().message;
+        QCOMPARE(failure, QStringLiteral("Sortie « Casque (Realtek) » absente ou perdue."));
+        // Sans nom connu (ancien réglage) : l'identifiant, faute de mieux.
+        Rig bare;
+        QCOMPARE(bare.engine->applyPatch({entry("Principale", "carte-z", 0, 2)}).error().message,
+                 QStringLiteral("Sortie « carte-z » absente."));
+    }
+
+    void burstsOfTheSystemPeriodAreNotLate()
+    {
+        // K40 (Windows réel, 2026-12-12) : WASAPI partagé travaille par blocs de 10 ms que
+        // miniaudio découpe en appels de 256 trames (5,3 ms) : deux appels collés, puis 10 ms
+        // d'attente. Comparés à la période des appels, la moitié passait pour « en retard ».
+        // Comparés à la période du système (annoncée par le backend), aucun ; un vrai trou si.
+        Rig r;
+        r.backend->systemPeriod = std::chrono::microseconds(10000);
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        for (int i = 0; i < 200; ++i) {
+            (void)r.backend->render(QStringLiteral("carte-a"), 256);
+            (void)r.backend->render(QStringLiteral("carte-a"), 256);
+            r.clock.advance(Duration(10000));
+        }
+        AudioDeviceDiagnostics d = r.engine->diagnostics().devices.at(0);
+        QVERIFY(d.renders >= 400);
+        QCOMPARE(d.lateRenders, std::uint64_t(0));
+        r.clock.advance(Duration(10000)); // 20 ms sans appel : deux périodes du système
+        (void)r.backend->render(QStringLiteral("carte-a"), 256);
+        d = r.engine->diagnostics().devices.at(0);
+        QCOMPARE(d.lateRenders, std::uint64_t(1));
+    }
+
     void realCountersForP2AndDrift()
     {
         // Étape 8 (P2, N11) : compteurs réels par sortie. Avec l'horloge du test, chaque tampon de
@@ -776,6 +830,7 @@ private slots:
         config.bufferSeconds = 0.01;
         AudioEngine engine(std::move(b), clock, config);
         QVERIFY(engine.applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        test::LogCapture log;
         auto q = std::move(engine.createInstance(r.spec(m_long))).value();
         QVERIFY(q->start(clock.now()).ok());
         for (int i = 0; i < 20; ++i) {
@@ -783,6 +838,12 @@ private slots:
             clock.advance(Duration(85333));
         }
         QTRY_VERIFY(engine.diagnostics().devices.at(0).voiceUnderruns > 0);
+        // K41 : dit au journal dès que cela se produit (heure, fichier, sortie), une ligne par
+        // seconde au plus : ici, 20 rendus en moins d'une seconde donnent une seule ligne.
+        QTRY_VERIFY(log.contains(QStringLiteral("cueba.audio"),
+                                 QStringLiteral("Sous-alimentation de « long.wav » sur « Nom lisible de carte-a » (décodage en retard) : ")));
+        const auto lines = log.lines().filter(QStringLiteral("Sous-alimentation de « long.wav »"));
+        QCOMPARE(lines.size(), 1);
     }
 
     void panicAndErrors()

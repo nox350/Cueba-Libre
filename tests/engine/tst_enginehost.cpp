@@ -14,11 +14,24 @@ using namespace std::chrono_literals;
 
 namespace {
 
+// Horloge réelle qu'un test peut faire sauter en avant (depuis son thread) : simule un réveil
+// en retard du minuteur sans dépendre de la charge de la machine.
+class ShiftableClock final : public IClock {
+public:
+    ClockTime now() const override { return m_base.now() + Duration(m_shiftUs.load()); }
+    void jump(Duration d) { m_shiftUs.fetch_add(d.count()); }
+
+private:
+    SteadyClock m_base;
+    std::atomic<Duration::rep> m_shiftUs{0};
+};
+
 struct HostBench {
     std::shared_ptr<CueTypeRegistry> types = createBuiltinCueTypeRegistry();
     ProjectBuilder builder{ProjectId::generate(), QStringLiteral("Hôte"), types};
     CueListId list = CueListId::generate();
-    EngineHost host{createBuiltinExecutorRegistry()};
+    std::shared_ptr<ShiftableClock> clock = std::make_shared<ShiftableClock>();
+    EngineHost host{createBuiltinExecutorRegistry(), clock};
     std::vector<EngineEvent> events;
     QObject guard;
 
@@ -188,6 +201,24 @@ private slots:
         b.reset();
     }
 
+    void lateWakeupIsLoggedWithItsTime()
+    {
+        // K36 : un réveil en retard est écrit au journal dès qu'il se produit (l'heure de la
+        // ligne permet de le rapprocher de ce que faisait l'opérateur).
+        auto b = std::make_unique<HostBench>();
+        const CueId w = b->wait("1", 30ms, ContainerRef::list(b->list));
+        b->publish();
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral(
+                                               "^Réveil du moteur de cues en retard de \\d+\\.\\d\\d ms \\(critère D5 : moins de 5 ms\\)$")));
+        b->host.start(w);
+        b->host.sync();        // départ traité, minuteur armé sur l'échéance de 30 ms
+        b->clock->jump(200ms); // le minuteur se réveillera 200 ms « après » l'échéance
+        QTRY_COMPARE_WITH_TIMEOUT(b->count(EngineEvent::Type::Finished, w), 1, 2000);
+        QVERIFY(b->host.wakeupStats().late >= 1);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^Réveils du moteur de cues : ")));
+        b.reset();
+    }
+
     void wakeupStatsCountsLateWakeups()
     {
         EngineWakeupStats s;
@@ -199,6 +230,23 @@ private slots:
         QCOMPARE(s.late, 2);
         QCOMPARE(s.worst, Duration(12000));
         QCOMPARE(s.total, Duration(18000));
+    }
+
+    void lateWakeupsAreDetailedAtMostOncePerSecond()
+    {
+        // K36 : chaque retard est écrit au journal avec son heure, mais au plus une ligne par
+        // seconde ; la ligne suivante dit combien de retards ont été tus entre-temps.
+        EngineWakeupStats s;
+        const ClockTime t0{std::chrono::seconds(100)};
+        int undetailed = -1;
+        QVERIFY(s.shouldDetail(t0, undetailed));
+        QCOMPARE(undetailed, 0);
+        QVERIFY(!s.shouldDetail(t0 + std::chrono::milliseconds(10), undetailed));
+        QVERIFY(!s.shouldDetail(t0 + std::chrono::milliseconds(999), undetailed));
+        QVERIFY(s.shouldDetail(t0 + std::chrono::milliseconds(1000), undetailed));
+        QCOMPARE(undetailed, 2);
+        QVERIFY(s.shouldDetail(t0 + std::chrono::seconds(5), undetailed));
+        QCOMPARE(undetailed, 0);
     }
 };
 

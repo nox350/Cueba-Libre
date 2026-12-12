@@ -253,6 +253,23 @@ private slots:
         QVERIFY(w.isWindowModified());
     }
 
+    void minimizingAndRestoringAreLogged()
+    {
+        // K36 : réduire ou rétablir la fenêtre est noté au journal, pour rapprocher les retards
+        // du moteur de cette cause possible (Windows ralentit les applications réduites).
+        MainWindow w;
+        w.show();
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false\ncueba.ui.info=true"));
+        {
+            test::LogCapture log;
+            w.setWindowState(Qt::WindowMinimized);
+            QTRY_VERIFY(log.contains(QStringLiteral("cueba.ui"), QStringLiteral("Fenêtre principale réduite")));
+            w.setWindowState(Qt::WindowNoState);
+            QTRY_VERIFY(log.contains(QStringLiteral("cueba.ui"), QStringLiteral("Fenêtre principale rétablie")));
+        }
+        QLoggingCategory::setFilterRules(QStringLiteral("cueba.*=false"));
+    }
+
     void everyMenuActionHasARealAction()
     {
         // E2 / I2 : aucun élément de menu visible sans action branchée, sous-menus et menu

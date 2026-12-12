@@ -301,6 +301,10 @@ Result<int> MiniaudioBackend::openOutput(const OutputConfig& config, IRenderer* 
             return openError(r);
     }
     s->channels = s->device.playback.channels;
+    // Période réelle du système (en trames de son côté, à sa fréquence) : mesure « en retard » (K40).
+    if (const ma_uint32 rate = s->device.playback.internalSampleRate; rate > 0)
+        renderer->setSystemPeriod(std::chrono::microseconds(
+            std::int64_t(s->device.playback.internalPeriodSizeInFrames) * 1000000 / rate));
     if (const ma_result r = ma_device_start(&s->device); r != MA_SUCCESS) {
         s->closing.store(true);
         ma_device_uninit(&s->device);

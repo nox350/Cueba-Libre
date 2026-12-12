@@ -5,6 +5,9 @@
 #include <QCoreApplication>
 #include <QTimer>
 
+#include <algorithm>
+#include <utility>
+
 namespace cueba {
 
 namespace {
@@ -40,6 +43,17 @@ void EngineWakeupStats::add(Duration lateness)
         ++late;
 }
 
+bool EngineWakeupStats::shouldDetail(ClockTime now, int& undetailed)
+{
+    if (lastDetail && now - *lastDetail < detailInterval) {
+        ++notDetailed;
+        return false;
+    }
+    undetailed = std::exchange(notDetailed, 0);
+    lastDetail = now;
+    return true;
+}
+
 // Vit dans le thread moteur. Le gestionnaire d'événements du moteur ne fait que collecter :
 // il ne rappelle jamais le moteur. Les événements collectés partent après chaque opération.
 class EngineHost::Worker final : public QObject {
@@ -52,7 +66,7 @@ public:
         m_timer.setTimerType(Qt::PreciseTimer);
         connect(&m_timer, &QTimer::timeout, this, [this] {
             if (m_deadline)
-                m_wakeups.add(m_clock.now() - *m_deadline);
+                noteWakeup(m_clock.now(), *m_deadline);
             run([](CueEngine& e) { e.tick(); });
         });
         m_engine.setEventHandler([this](const EngineEvent& e) { m_pending.push_back(e); });
@@ -85,6 +99,21 @@ public:
     }
 
     const EngineWakeupStats& wakeups() const { return m_wakeups; }
+
+    void noteWakeup(ClockTime now, ClockTime deadline)
+    {
+        const Duration lateness = now - deadline;
+        m_wakeups.add(lateness);
+        int undetailed = 0;
+        if (lateness < EngineWakeupStats::lateThreshold || !m_wakeups.shouldDetail(now, undetailed))
+            return;
+        QString text = QStringLiteral("Réveil du moteur de cues en retard de %1 ms (critère D5 : moins de %2 ms)")
+                           .arg(QString::number(lateness.count() / 1000.0, 'f', 2))
+                           .arg(EngineWakeupStats::lateThreshold.count() / 1000);
+        if (undetailed > 0)
+            text += QStringLiteral(" ; %1 autre(s) retard(s) non détaillé(s) depuis la ligne précédente").arg(undetailed);
+        qCWarning(lcEngine).noquote() << text;
+    }
 
     void logWakeups() const
     {

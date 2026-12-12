@@ -6,6 +6,7 @@
 #include <QThread>
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace cueba {
@@ -28,6 +29,15 @@ struct EngineWakeupStats {
     Duration total{0};
     Duration worst{0};
     void add(Duration lateness);
+
+    // Détail au journal de chaque réveil en retard, avec son heure (K36 : savoir ce qui l'a
+    // causé), au plus une ligne par seconde pour ne pas inonder le journal si le système retarde
+    // tout. Vrai s'il faut écrire une ligne pour le retard constaté à « now » ; « undetailed »
+    // reçoit alors le nombre de retards tus depuis la ligne précédente.
+    static constexpr Duration detailInterval = std::chrono::seconds(1);
+    std::optional<ClockTime> lastDetail;
+    int notDetailed = 0;
+    bool shouldDetail(ClockTime now, int& undetailed);
 };
 
 // Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock) et un

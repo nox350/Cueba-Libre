@@ -83,7 +83,7 @@ PatchResolution resolveAudioPatch(const Project& project, const Preferences& pre
             else
                 s.state = OutputPatchState::Patched;
             if (s.state != OutputPatchState::NotEnoughChannels && s.point->firstChannel >= 1)
-                r.engine.push_back({AudioOutputId{output.id.toString()}, s.point->device, s.point->firstChannel - 1, output.channels});
+                r.engine.push_back({AudioOutputId{output.id.toString()}, s.point->device, s.point->firstChannel - 1, output.channels, s.deviceName});
         }
         r.outputs.push_back(std::move(s));
     }
