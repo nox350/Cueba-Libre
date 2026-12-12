@@ -88,6 +88,11 @@ jobs:
 
       - name: Outils (macOS)
         if: runner.os == 'macOS'
+        # Sans mise à jour des paquets déjà installés : sur macos-15-intel, « brew install gnupg »
+        # recompilait openssl et ses voisins, puis échouait (passage 48943592613).
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install ninja nasm pkgconf gnupg
 
       - name: Environnement MSVC (Windows)
@@ -323,6 +328,10 @@ jobs:
           app="$mnt/Cueba - Libre.app"
           codesign --verify --deep --strict "$app"
           python3 tools/check-package-licenses.py "$mnt" macos
+          # Version minimale annoncée : 14.4 sur processeur Apple (binaires de Qt 6.12), 13.0 sur Intel.
+          minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+          attendu=13.0; [[ "$(uname -m)" == arm64 ]] && attendu=14.4
+          [[ "$minimum" == "$attendu" ]] || { echo "::error::macOS minimum annoncé $minimum, attendu $attendu"; exit 1; }
           echo "Version minimale de macOS des binaires :"
           for f in "$app/Contents/MacOS/Cueba - Libre" "$app/Contents/Frameworks/QtCore.framework/Versions/A/QtCore" "$app"/Contents/Frameworks/libavcodec.*.dylib; do
             [[ -L "$f" ]] && continue

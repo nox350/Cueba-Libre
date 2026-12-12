@@ -14,6 +14,8 @@
 - Contrôle des licences de chaque paquet par la CI (`tools/check-package-licenses.py`) : fichiers présents, aucun module Qt non revu.
 
 ### Corrigé (CI)
+- macOS sur processeur Apple : la version minimale visée restait 13.0 (84 avertissements de l'éditeur de liens, minimum annoncé faux) ; processeur lu par `uname`, minimum de 14.4 désormais contrôlé par la CI.
+- macOS Intel : `brew install` ne met plus à jour les paquets déjà présents (échec de Homebrew sur la machine de GitHub).
 - Vérification de l'association des `.cueba` sous Linux : `desktop-file-utils` installé sur la machine de GitHub (présent sur tout bureau Linux).
 - Essai instable `seekDuringFadeInContinuesTheFade` sur la machine macOS de GitHub : noté (K39), cause non trouvée.
 
