@@ -18,6 +18,7 @@
 - macOS : double-clic sur un projet `.cueba`, l'application s'ouvrait sans le projet (K43, essai sur un vrai Mac). L'événement d'ouverture est capté dès le démarrage et gardé jusqu'à ce que la fenêtre soit prête ; chaque demande est notée au journal.
 - macOS : la police à chasse fixe des temps du panneau du haut est celle du système ; Qt cherchait au démarrage une famille « monospace » absente du Mac (60 à 90 ms perdues, vu dans les journaux du Mac).
 - Préversion d'essai `essai-0.3.1-1` publiée (correction K36 seulement), pour un essai E3/E4 sous Windows.
+- Préversion d'essai `essai-0.3.1-2` publiée (branche `version-0.3`, passage de CI `49094670693` réussi sur les trois systèmes) : toutes les corrections et demandes ci-dessus, pour les essais Windows (E3, E4) et Mac (E1 à E10). Jamais essayée sur un vrai Windows ni un vrai Mac. Un avertissement MSVC dans un essai automatique, corrigé ensuite.
 
 ## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)
 Première version installable. Essayée sur un vrai Windows (E1 à E10) et sous Linux Mint 22 ; **jamais essayée sur un vrai Mac**. Problème connu sous Windows : K36.
