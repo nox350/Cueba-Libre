@@ -614,7 +614,11 @@ private slots:
         QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
         auto p = std::move(r.engine->createInstance(r.spec(m_long))).value();
         QVERIFY(p->start(r.clock.now()).ok());
-        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().position > MediaTime(100000); }));
+        // L'état « en cours » arrive par le fil de contrôle, parfois après la position (Mac lent
+        // de GitHub, 2026-12-13) : on attend les deux, sinon la pause ne s'appliquerait pas.
+        QVERIFY(r.renderUntil("carte-a", [&] {
+            return p->snapshot().position > MediaTime(100000) && p->snapshot().state == PlaybackState::Running;
+        }));
         p->pause();
         r.renderUntil("carte-a", [] { return false; }, 4);
         QVERIFY(p->seek(MediaTime(2000000)).ok());
