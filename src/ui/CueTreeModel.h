@@ -112,7 +112,7 @@ private:
     void refreshCell(CueId cue, int column, const QList<int>& roles);
     Result<std::unique_ptr<ICommand>> editCommand(const Cue& cue, int column, const QVariant& value) const;
 
-    std::optional<ContainerRef> dropTarget(const QModelIndex& parent, int row, CueId* before) const;
+    std::optional<ContainerRef> dropTarget(const QMimeData* data, const QModelIndex& parent, int row, CueId* before) const;
 
     CommandDispatcher& m_dispatcher;
     QString m_projectDir;

@@ -2056,10 +2056,38 @@ private slots:
         w.selectCue(first);
         dropOnWindow(wav(QStringLiteral("trois.wav")));
         p = &w.dispatcher().project();
-        const auto& cues = p->cueLists().front().children;
-        QCOMPARE(cues.size(), size_t(3));
-        QCOMPARE(p->findCue(cues.back())->name, QStringLiteral("trois")); // à la fin, pas après la cue courante
-        QCOMPARE(cues.front(), first);
+        QCOMPARE(p->cueLists().front().children.size(), size_t(3));
+        QCOMPARE(p->findCue(p->cueLists().front().children.back())->name, QStringLiteral("trois")); // à la fin
+        QCOMPARE(p->cueLists().front().children.front(), first);
+
+        // Comme un vrai glisser (essai Windows, 2026-12-13 : l'essai ci-dessus visait la fenêtre
+        // directement et cachait les deux défauts) :
+        // 1. sur un champ de l'inspecteur, qui prendrait le chemin pour du texte ;
+        auto* name = w.findChild<QLineEdit*>(QStringLiteral("inspectorName"));
+        QVERIFY(name && name->acceptDrops());
+        {
+            QMimeData mime;
+            mime.setUrls({wav(QStringLiteral("quatre.wav"))});
+            QDragEnterEvent enter(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(name, &enter); // passe par les filtres de l'application, comme Qt
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(name, &drop);
+            QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        }
+        p = &w.dispatcher().project();
+        QCOMPARE(p->findCue(p->cueLists().front().children.back())->name, QStringLiteral("quatre"));
+        QVERIFY(!name->text().contains(QStringLiteral("quatre.wav")));
+        // 2. dans la zone vide de la liste, sous les cues (aucune ligne visée).
+        QMimeData files;
+        files.setUrls({wav(QStringLiteral("cinq.wav"))});
+        QAbstractItemModel* m = w.cueView()->model();
+        QVERIFY(m->canDropMimeData(&files, Qt::CopyAction, -1, -1, QModelIndex()));
+        QVERIFY(m->dropMimeData(&files, Qt::CopyAction, -1, -1, QModelIndex()));
+        QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        p = &w.dispatcher().project();
+        QCOMPARE(p->cueLists().front().children.size(), size_t(5));
+        QCOMPARE(p->findCue(p->cueLists().front().children.back())->name, QStringLiteral("cinq"));
     }
 
     void fileDropFromTheFileManager()
