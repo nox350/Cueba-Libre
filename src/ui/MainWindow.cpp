@@ -1005,6 +1005,8 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
         return Error{ErrorCode::InvalidArgument, problems.join(QLatin1Char('\n'))};
     if (next.numberIncrement < 1 || next.numberIncrement > 1000)
         return Error{ErrorCode::InvalidArgument, QStringLiteral("L'écart entre les numéros doit être compris entre 1 et 1000.")};
+    if (next.panicFadeMs < 0 || next.panicFadeMs > 10000)
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Le fondu de PANIC doit être compris entre 0 et 10 s.")};
     // K14 : changer ou retirer un mot de passe existant demande le mot de passe actuel.
     if (password && m_prefs.showModePassword && !verifyPassword(password->current, *m_prefs.showModePassword)) {
         qCWarning(lcUi) << "Changement du mot de passe du Mode Spectacle refusé : mot de passe actuel incorrect";
@@ -1018,6 +1020,7 @@ Result<void> MainWindow::applyPreferences(const Preferences& next, const std::op
     updated.shortcuts = next.shortcuts;
     updated.confirmDelete = next.confirmDelete;
     updated.numberIncrement = next.numberIncrement;
+    updated.panicFadeMs = next.panicFadeMs;
     updated.lockSeekBarInShowMode = next.lockSeekBarInShowMode; // 6b (oublié d'abord : trouvé en P3-9)
     // Le patch audio ne passe pas par les Préférences : Fenêtre › Périphériques (MainWindow::setAudioPatchPoint).
     if (password) {
@@ -2109,7 +2112,7 @@ void MainWindow::actStopAll()
 void MainWindow::actPanic()
 {
     qCWarning(lcUi) << "PANIC demandé par l'opérateur";
-    m_engine->panic();
+    m_engine->panic(std::chrono::milliseconds(m_prefs.panicFadeMs)); // second appui pendant le fondu : coupure
 }
 
 bool MainWindow::isCapturingShortcut()

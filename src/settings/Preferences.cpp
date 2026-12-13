@@ -81,6 +81,7 @@ QByteArray serializePreferences(const Preferences& prefs)
         {QStringLiteral("confirmDelete"), prefs.confirmDelete},
         {QStringLiteral("lockSeekBarInShowMode"), prefs.lockSeekBarInShowMode},
         {QStringLiteral("numberIncrement"), prefs.numberIncrement},
+        {QStringLiteral("panicFadeMs"), prefs.panicFadeMs},
     };
     if (!prefs.lastProjectFolder.isEmpty() || !prefs.lastMediaFolder.isEmpty())
         root.insert(QStringLiteral("lastFolders"), QJsonObject{{QStringLiteral("project"), prefs.lastProjectFolder},
@@ -234,6 +235,13 @@ Result<Preferences> parsePreferences(const QByteArray& data)
             if (!prefs.recentProjects.contains(v.toString()) && prefs.recentProjects.size() < kMaxRecentProjects)
                 prefs.recentProjects << v.toString();
         }
+    }
+    const QJsonValue panicFade = root.value(u"panicFadeMs"); // facultatif (0.3.1)
+    if (!panicFade.isUndefined()) {
+        const auto n = jsonInteger(panicFade);
+        if (!n || *n < 0 || *n > 10000)
+            return invalid(QStringLiteral("panicFadeMs"));
+        prefs.panicFadeMs = static_cast<int>(*n);
     }
     const QJsonValue password = root.value(u"showModePassword");
     if (!password.isUndefined()) {

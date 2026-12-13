@@ -23,7 +23,7 @@ public:
     std::unique_ptr<ICueRun> createRun(RunContext& context) const override;
     // Préchargement de la cue qui partira au prochain GO (au plus kMaxPrepared instances).
     void prepare(const Cue& cue, const Project& project) const override;
-    void panic() const override;
+    void panic(Duration fade) const override;
 
     IAudioEngine* audio() const { return m_audio.get(); }
     // Instance préchargée pour cette cue, si ses paramètres n'ont pas changé depuis.

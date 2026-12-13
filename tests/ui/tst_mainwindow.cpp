@@ -2998,6 +2998,23 @@ private slots:
         QTRY_COMPARE(w.engine().state(second), CueRunState::Idle);
     }
 
+    void panicFadesWithThePreferenceAndASecondPressCuts()
+    {
+        // 0.3.1 (décision de l'auteur) : PANIC baisse le son pendant la durée réglée dans les
+        // Préférences ; un second appui pendant ce fondu coupe tout ; actif en Mode Spectacle.
+        auto fake = std::make_shared<test::FakeAudio>();
+        MainWindow w(nullptr, {}, audioServices(fake));
+        Preferences p = w.preferences();
+        p.panicFadeMs = 2500;
+        QVERIFY(w.applyPreferences(p, std::nullopt).ok());
+        QCOMPARE(PreferencesStore().load().panicFadeMs, 2500);
+        w.enterShowMode();
+        action(w, "actionPanic")->trigger();
+        action(w, "actionPanic")->trigger();
+        w.engine().sync();
+        QCOMPARE(fake->panics, (std::vector<Duration>{std::chrono::milliseconds(2500), Duration(0)}));
+    }
+
     void showModeIsVisibleAndClosesEditors()
     {
         MainWindow w;

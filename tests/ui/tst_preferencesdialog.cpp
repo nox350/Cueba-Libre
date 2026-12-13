@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QtTest>
 
@@ -53,6 +54,7 @@ private slots:
         PreferencesDialog d(prefs, resolveShortcuts(prefs.shortcuts), rec.apply());
         QVERIFY(!field<QCheckBox>(d, "prefConfirmDelete")->isChecked());
         QCOMPARE(field<QSpinBox>(d, "prefNumberIncrement")->value(), 10);
+        QCOMPARE(field<QDoubleSpinBox>(d, "prefPanicFade")->value(), 1.0); // 0.3.1 : 1 s par défaut
         QCOMPARE(field<QKeySequenceEdit>(d, "shortcut_go")->keySequence(), QKeySequence(Qt::Key_Return));
         QCOMPARE(field<QKeySequenceEdit>(d, "shortcut_panic")->keySequence(), QKeySequence(Qt::Key_F12));
         QVERIFY(d.okButton()->isEnabled());

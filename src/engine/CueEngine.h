@@ -90,10 +90,11 @@ public:
     // Position notée au dernier échec de chaque cue (session seulement) ; oubliée quand la cue
     // est relancée, modifiée ou supprimée, ou quand un autre projet est chargé.
     const std::unordered_map<CueId, MediaPoint>& failurePoints() const { return m_failures; }
-    // Procédure d'urgence : arrête immédiatement toutes les cues et retire toutes les tâches
-    // programmées (continuations, arrêts différés…). À partir de la phase 3, elle coupera aussi
-    // les moteurs média. Événement Panic.
-    void panic();
+    // Procédure d'urgence : arrête toutes les cues et retire toutes les tâches programmées
+    // (continuations, arrêts différés…) ; les médias baissent en « fade » (0 : coupure immédiate).
+    // Un second PANIC pendant ce fondu coupe tout aussitôt (0.3.1, décision de l'auteur).
+    // Événement Panic.
+    void panic(Duration fade = Duration(0));
     void tick();           // traite tout ce qui est dû à l'instant courant de l'horloge
 
     std::optional<ClockTime> nextWakeup() const { return m_scheduler.nextDue(); }
@@ -137,6 +138,7 @@ private:
     CueId m_playhead;
     std::unordered_map<CueId, MediaPoint> m_failures;
     ClockTime m_now{};
+    std::optional<ClockTime> m_panicFadeEnd; // fondu de PANIC en cours jusqu'à cet instant
     RunId m_nextRun = 1;
     int m_depth = 0;
 };

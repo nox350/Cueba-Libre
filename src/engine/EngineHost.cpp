@@ -327,9 +327,9 @@ void EngineHost::stopAll()
     post([](CueEngine& e) { e.stopAll(); });
 }
 
-void EngineHost::panic()
+void EngineHost::panic(Duration fade)
 {
-    post([](CueEngine& e) { e.panic(); });
+    post([fade](CueEngine& e) { e.panic(fade); });
 }
 
 void EngineHost::pause(CueId cue)

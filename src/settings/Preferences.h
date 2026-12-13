@@ -49,6 +49,9 @@ struct Preferences {
     // été déverrouillée (cadenas, pour un seul saut). Le champ « Aller à » n'est pas concerné.
     bool lockSeekBarInShowMode = false;
     int numberIncrement = 1;   // écart entre les numéros automatiques des nouvelles cues (1 à 1000)
+    // PANIC (0.3.1) : durée du fondu du premier appui, en millisecondes (0 : coupure immédiate ;
+    // 10 000 au plus) ; un second appui pendant le fondu coupe tout.
+    int panicFadeMs = 1000;
     std::optional<PasswordHash> showModePassword;
     // Patch audio, par projet (identifiant du projet → sorties). Format 2 des préférences.
     std::map<QString, ProjectAudioPatch> audioPatch;

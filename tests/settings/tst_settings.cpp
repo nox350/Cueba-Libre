@@ -48,6 +48,7 @@ private slots:
         p.lockSeekBarInShowMode = true; // étape 6b
         p.numberIncrement = 10;
         p.showModePassword = makePasswordHash(QStringLiteral("régie"));
+        p.panicFadeMs = 2500; // 0.3.1
         p.lastProjectFolder = QStringLiteral("/home/régie/Spectacles"); // 0.3.1
         p.lastMediaFolder = QStringLiteral("/home/régie/Sons d'été");
         p.recentProjects = {QStringLiteral("/home/régie/Spectacles/Le Songe.cueba"), QStringLiteral("/tmp/essai.cueba")};
@@ -84,6 +85,7 @@ private slots:
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1,"shortcuts":{"go":3}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"autre","formatVersion":1})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":"a"})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"panicFadeMs":10001})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":[3]})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"lastFolders":{"media":1}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"x","firstChannel":0}}}}})"), ErrorCode::ParseError},

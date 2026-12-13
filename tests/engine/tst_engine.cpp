@@ -178,6 +178,7 @@ public:
 struct ProbeCounts {
     std::vector<CueId> prepared;
     int panics = 0, pauses = 0, resumes = 0;
+    std::vector<Duration> panicFades;
 };
 ProbeCounts g_probe;
 class ProbeRun final : public ICueRun {
@@ -198,7 +199,11 @@ class ProbeExecutor final : public ICueExecutor {
 public:
     std::unique_ptr<ICueRun> createRun(RunContext& c) const override { return std::make_unique<ProbeRun>(c); }
     void prepare(const Cue& cue, const Project&) const override { g_probe.prepared.push_back(cue.id()); }
-    void panic() const override { ++g_probe.panics; }
+    void panic(Duration fade) const override
+    {
+        ++g_probe.panics;
+        g_probe.panicFades.push_back(fade);
+    }
 };
 
 } // namespace
@@ -975,6 +980,33 @@ private slots:
         b.advance(30s);
         QCOMPARE(b.count(EngineEvent::Type::Started, pre), 0);
         QCOMPARE(b.count(EngineEvent::Type::Started, afterPost), 0);
+    }
+
+    void panicWithFadeThenSecondPanicCuts()
+    {
+        // 0.3.1 : PANIC en fondu ; un second PANIC pendant le fondu coupe ; après le fondu, un
+        // PANIC est de nouveau un premier appui.
+        Bench b;
+        b.executors->add(QStringLiteral("test.probe"), std::make_unique<ProbeExecutor>());
+        QVERIFY(b.types->add(std::make_unique<ProbeType>()).ok());
+        const CueId w = b.wait("1", 10s, b.root());
+        b.startEngine();
+        g_probe = {};
+        b.engine->start(w);
+        b.engine->panic(1s);
+        QCOMPARE(b.engine->activeCount(), size_t(0)); // les cues s'arrêtent tout de suite
+        b.advance(500ms);
+        b.engine->panic(1s); // pendant le fondu
+        b.advance(2s);
+        b.engine->panic(1s); // fondu fini : premier appui
+        QCOMPARE(g_probe.panicFades, (std::vector<Duration>{1s, Duration(0), 1s}));
+        QStringList messages;
+        for (const EngineEvent& e : b.events)
+            if (e.type == EngineEvent::Type::Panic)
+                messages << e.message;
+        QCOMPARE(messages.size(), 3);
+        QVERIFY(messages[0].contains(QStringLiteral("baisse en 1.0 s")));
+        QVERIFY(messages[1].contains(QStringLiteral("second appui")));
     }
 
     // ---- Phase 3, étape 5 : pause, reprise, redémarrage, échec, PANIC, préparation ----

@@ -3,6 +3,7 @@
 ## [Non publié] — 0.3.1 (en préparation : correction K36, puis retours des essais Mac)
 ### Ajouté
 - Un fichier déposé n'importe où dans la fenêtre (et pas seulement sur la liste) s'ajoute à la fin de la liste courante (demande de l'essai sur un vrai Mac).
+- **PANIC en fondu** : le premier appui arrête toutes les cues et baisse le son pendant la durée réglée dans les Préférences (1 s par défaut) ; un second appui pendant le fondu coupe tout. Clé facultative `panicFadeMs` des préférences. Un STOP qui suit un fondu en cours ne le relance plus et ne le coupe plus (décision de l'auteur après l'essai sur un vrai Mac).
 - Fichier › Fichiers récents, et derniers dossiers retenus (projets ; fichiers audio choisis par « Choisir… »), dans les préférences de la machine : clés facultatives `recentProjects` et `lastFolders`, sans changement de version du fichier de préférences (demande de l'essai sur un vrai Mac).
 
 ### Corrigé
