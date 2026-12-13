@@ -1,3 +1,4 @@
+#include "FileOpenFilter.h"
 #include "MainWindow.h"
 #include "Theme.h"
 #include "audio/AudioEngine.h"
@@ -16,7 +17,6 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
-#include <QFileOpenEvent>
 #include <QIcon>
 #include <QMessageBox>
 #include <QUrl>
@@ -24,25 +24,6 @@
 #include <functional>
 
 namespace {
-
-// macOS : un fichier ouvert depuis le Finder arrive par un événement, pas par les arguments
-// (application déjà lancée, ou lancée par ce double-clic).
-class FileOpenFilter : public QObject {
-public:
-    explicit FileOpenFilter(std::function<void(const QString&)> open) : m_open(std::move(open)) {}
-
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        if (event->type() != QEvent::FileOpen)
-            return QObject::eventFilter(watched, event);
-        m_open(static_cast<QFileOpenEvent*>(event)->file());
-        return true;
-    }
-
-private:
-    std::function<void(const QString&)> m_open;
-};
 
 // Fichier passé au lancement (lanceur du bureau, « Ouvrir avec », Explorateur) : chemin absolu,
 // car il peut être remis à une copie lancée depuis un autre dossier. Vide : aucun.
@@ -67,6 +48,8 @@ QString fileFromCommandLine(const QApplication& app)
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
+    cueba::ui::FileOpenFilter fileOpenFilter; // avant tout le reste (K43)
+    app.installEventFilter(&fileOpenFilter);
     QApplication::setApplicationName(QStringLiteral("Cueba - Libre"));
     QApplication::setOrganizationName(QStringLiteral("cueba-libre"));
     QApplication::setApplicationVersion(QStringLiteral(CUEBA_VERSION));
@@ -163,8 +146,7 @@ int main(int argc, char* argv[])
         QMetaObject::invokeMethod(&window, [&window, file] { window.requestOpenFile(file); }, Qt::QueuedConnection);
     };
     QObject::connect(&instance, &cueba::SingleInstance::fileRequested, &window, requestOpen);
-    FileOpenFilter fileOpenFilter(requestOpen);
-    app.installEventFilter(&fileOpenFilter);
+    fileOpenFilter.setHandler(requestOpen);
     if (!startFile.isEmpty())
         requestOpen(startFile);
     const int status = QApplication::exec();
