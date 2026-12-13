@@ -9,6 +9,9 @@
 - **PANIC en fondu** : le premier appui arrête toutes les cues et baisse le son pendant la durée réglée dans les Préférences (1 s par défaut) ; un second appui pendant le fondu coupe tout. Clé facultative `panicFadeMs` des préférences. Un STOP qui suit un fondu en cours ne le relance plus et ne le coupe plus (décision de l'auteur après l'essai sur un vrai Mac).
 - Fichier › Fichiers récents, et derniers dossiers retenus (projets ; fichiers audio choisis par « Choisir… »), dans les préférences de la machine : clés facultatives `recentProjects` et `lastFolders`, sans changement de version du fichier de préférences (demande de l'essai sur un vrai Mac).
 
+### Modifié
+- Raccourcis (essai sur un vrai Mac, où F12 règle le volume sans Fn) : **Échap = PANIC** hors saisie et **Maj+Échap = PANIC** partout ; **F12 = Tout arrêter** hors saisie et **Maj+F12** partout. Dans un champ de saisie, Échap annule seulement la saisie. Les raccourcis déjà personnalisés dans les Préférences sont gardés.
+
 ### Corrigé
 - Plantage quand une sortie disparaît pendant la lecture (K50, Mac réel : casque Bluetooth éteint). Le système pouvait continuer d'appeler le rendu d'une sortie déclarée arrêtée, après que le moteur avait libéré les cues qui y jouaient. La sortie perdue est maintenant fermée avant toute libération.
 - Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.

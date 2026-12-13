@@ -468,7 +468,7 @@ private slots:
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Running);
 
-        // Échap dans un champ de saisie n'arrête rien ; dans la liste, il arrête tout.
+        // Échap dans un champ de saisie n'arrête rien ; dans la liste, PANIC : tout s'arrête.
         w.cueView()->edit(w.viewIndex(wait, CueTreeModel::Name));
         editor = qobject_cast<QLineEdit*>(QApplication::focusWidget());
         QVERIFY(editor);
@@ -483,7 +483,8 @@ private slots:
 
     void globalStopAndPanicWorkEverywhere()
     {
-        // I1 : Maj+Échap et F12 agissent dans un champ de saisie et dans une boîte modale.
+        // I1 : Maj+Échap (PANIC) et Maj+F12 (Tout arrêter) agissent dans un champ de saisie et
+        // dans une boîte modale.
         MainWindow w;
         w.show();
         QVERIFY(QTest::qWaitForWindowExposed(&w));
@@ -515,10 +516,10 @@ private slots:
             QCOMPARE(panics() - before, panic ? 1 : 0);
             QTest::keyClick(editor, Qt::Key_Escape); // annule la saisie
         };
-        check(Qt::Key_Escape, Qt::ShiftModifier, false);
-        check(Qt::Key_F12, Qt::NoModifier, true);
+        check(Qt::Key_F12, Qt::ShiftModifier, false);
+        check(Qt::Key_Escape, Qt::ShiftModifier, true);
 
-        // Boîte de dialogue modale ouverte : F12 agit quand même.
+        // Boîte de dialogue modale ouverte : Maj+Échap agit quand même.
         w.engine().start(wait);
         w.engine().sync();
         QMessageBox box(QMessageBox::Information, QStringLiteral("Essai"), QStringLiteral("Boîte modale"),
@@ -526,7 +527,7 @@ private slots:
         box.setModal(true);
         box.show();
         QVERIFY(QTest::qWaitForWindowExposed(&box));
-        QTest::keyClick(&box, Qt::Key_F12);
+        QTest::keyClick(&box, Qt::Key_Escape, Qt::ShiftModifier);
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Idle);
         box.close();
@@ -575,7 +576,8 @@ private slots:
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Running);
 
-        // F12 dans un champ : plus rien ; F11 : PANIC.
+        // F12 dans un champ (Tout arrêter, hors saisie) et l'ancien F12 du PANIC : plus rien ; F11 : PANIC.
+        searchField(w)->setFocus();
         QTest::keyClick(searchField(w), Qt::Key_F12);
         w.engine().sync();
         QCOMPARE(w.engine().state(wait), CueRunState::Running);
@@ -928,7 +930,7 @@ private slots:
             }
             // PANIC reste actif dans le champ.
             const int before = panics;
-            QTest::keyClick(w.windowHandle(), Qt::Key_F12);
+            QTest::keyClick(w.windowHandle(), Qt::Key_Escape, Qt::ShiftModifier);
             w.engine().sync();
             QCOMPARE(panics, before + 1);
         };
@@ -1269,7 +1271,7 @@ private slots:
         QTest::mouseRelease(bar, Qt::LeftButton, {}, QPoint(150, 7));
         r.w->engine().sync();
         QCOMPARE(r.played(r.a).seeks, std::vector<MediaTime>{MediaTime(750000)});
-        // Échap pendant le glissement : annulé, et « Tout arrêter » (Échap) n'est pas déclenché.
+        // Échap pendant le glissement : annulé, et PANIC (Échap) n'est pas déclenché.
         // La touche passe par la fenêtre, comme un vrai clavier (raccourcis compris).
         r.w->show();
         QVERIFY(QTest::qWaitForWindowExposed(r.w.get()));
@@ -1329,7 +1331,7 @@ private slots:
         r.w->goToTarget(r.b, QStringLiteral("00:00.3"));
         r.w->engine().sync();
         QCOMPARE(r.played(r.b).seeks, std::vector<MediaTime>{MediaTime(300000)});
-        // Échap hors glissement : « Tout arrêter », comme avant.
+        // Échap hors glissement : PANIC, tout s'arrête.
         r.bar()->setFocus();
         QTest::keyClick(r.w->windowHandle(), Qt::Key_Escape);
         r.w->engine().sync();
