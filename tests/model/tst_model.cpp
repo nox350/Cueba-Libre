@@ -344,13 +344,13 @@ private slots:
     {
         // 0.3.1 : la colonne « Départ » et l'inspecteur disent comment une cue démarre, selon la
         // règle du moteur (R1 : la sœur précédente qui démarre ; les désactivées sont sautées).
-        auto types = createBuiltinCueTypeRegistry();
-        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), types);
+        auto registry = createBuiltinCueTypeRegistry();
+        ProjectBuilder b(ProjectId::generate(), QStringLiteral("P"), registry);
         const CueListId list = CueListId::generate();
         QVERIFY(b.addCueList(list, QStringLiteral("L")).ok());
         const ContainerRef root = ContainerRef::list(list);
         const auto memo = [&](const char* n, ContinueMode m = ContinueMode::DoNotContinue, bool enabled = true) {
-            Cue c = makeCue(*types, cuetype::Memo, QString::fromLatin1(n));
+            Cue c = makeCue(*registry, cuetype::Memo, QString::fromLatin1(n));
             c.continueMode = m;
             c.enabled = enabled;
             return addCue(b, std::move(c), root);
@@ -360,18 +360,18 @@ private slots:
         const CueId off = memo("3", ContinueMode::DoNotContinue, false); // désactivée : sautée
         const CueId four = memo("4");
         const CueId five = memo("5");
-        Cue seq = makeCue(*types, cuetype::Group, QStringLiteral("6"));
+        Cue seq = makeCue(*registry, cuetype::Group, QStringLiteral("6"));
         seq.paramsAs<GroupParams>()->mode = GroupMode::Sequential;
         const CueId group = addCue(b, std::move(seq), root);
-        const CueId a = addCue(b, makeCue(*types, cuetype::Memo, QStringLiteral("6.1")), ContainerRef::group(group));
-        const CueId c = addCue(b, makeCue(*types, cuetype::Memo, QStringLiteral("6.2")), ContainerRef::group(group));
-        Cue par = makeCue(*types, cuetype::Group, QStringLiteral("7"));
+        const CueId a = addCue(b, makeCue(*registry, cuetype::Memo, QStringLiteral("6.1")), ContainerRef::group(group));
+        const CueId c = addCue(b, makeCue(*registry, cuetype::Memo, QStringLiteral("6.2")), ContainerRef::group(group));
+        Cue par = makeCue(*registry, cuetype::Group, QStringLiteral("7"));
         par.paramsAs<GroupParams>()->mode = GroupMode::Parallel;
         const CueId pgroup = addCue(b, std::move(par), root);
-        Cue pa = makeCue(*types, cuetype::Memo, QStringLiteral("7.1"));
+        Cue pa = makeCue(*registry, cuetype::Memo, QStringLiteral("7.1"));
         pa.continueMode = ContinueMode::AutoFollow;
         addCue(b, std::move(pa), ContainerRef::group(pgroup));
-        const CueId pb = addCue(b, makeCue(*types, cuetype::Memo, QStringLiteral("7.2")), ContainerRef::group(pgroup));
+        const CueId pb = addCue(b, makeCue(*registry, cuetype::Memo, QStringLiteral("7.2")), ContainerRef::group(pgroup));
         const Project& p = b.project();
 
         QVERIFY(!autoStartOf(p, one));               // première : GO
