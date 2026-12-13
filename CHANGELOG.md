@@ -1,5 +1,10 @@
 # Changelog — Cueba - Libre
 
+## [Non publié] — 0.3.1 (en préparation : correction K36, puis retours des essais Mac)
+### Corrigé
+- Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.
+- TSan : `tst_enginehost` passe sans aucun rapport (203 auparavant, K29).
+
 ## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)
 Première version installable. Essayée sur un vrai Windows (E1 à E10) et sous Linux Mint 22 ; **jamais essayée sur un vrai Mac**. Problème connu sous Windows : K36.
 Publiée sur GitHub Releases le 2026-12-13 (étiquette `v0.3.0`, passage de CI `49080887982` réussi sur les trois systèmes) : cinq paquets, archives source et empreintes.

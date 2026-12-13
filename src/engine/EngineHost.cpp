@@ -3,9 +3,12 @@
 #include "log/Log.h"
 
 #include <QCoreApplication>
-#include <QTimer>
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
+#include <future>
+#include <mutex>
 #include <utility>
 
 namespace cueba {
@@ -54,22 +57,83 @@ bool EngineWakeupStats::shouldDetail(ClockTime now, int& undetailed)
     return true;
 }
 
-// Vit dans le thread moteur. Le gestionnaire d'événements du moteur ne fait que collecter :
-// il ne rappelle jamais le moteur. Les événements collectés partent après chaque opération.
-class EngineHost::Worker final : public QObject {
+// File d'opérations et état du thread moteur. post(), call() et stop() s'appellent depuis le
+// thread propriétaire ; tout le reste vit dans le thread moteur (loop()). Le gestionnaire
+// d'événements du moteur ne fait que collecter : il ne rappelle jamais le moteur. Les événements
+// collectés partent après chaque opération.
+class EngineHost::Worker final {
 public:
     Worker(EngineHost* host, std::shared_ptr<const ExecutorRegistry> executors, std::shared_ptr<const IClock> clock)
         : m_host(host), m_clockHolder(clock ? std::move(clock) : std::make_shared<SteadyClock>()), m_clock(*m_clockHolder),
-          m_engine(m_clock, std::move(executors)), m_timer(this)
+          m_engine(m_clock, std::move(executors))
     {
-        m_timer.setSingleShot(true);
-        m_timer.setTimerType(Qt::PreciseTimer);
-        connect(&m_timer, &QTimer::timeout, this, [this] {
-            if (m_deadline)
-                noteWakeup(m_clock.now(), *m_deadline);
-            run([](CueEngine& e) { e.tick(); });
-        });
         m_engine.setEventHandler([this](const EngineEvent& e) { m_pending.push_back(e); });
+    }
+
+    // Dépose une tâche ; elle s'exécutera dans le thread moteur, dans l'ordre de dépôt.
+    void post(std::function<void()> job)
+    {
+        {
+            const std::lock_guard lock(m_mutex);
+            m_jobs.push_back(std::move(job));
+        }
+        m_wake.notify_one();
+    }
+
+    // Dépose une tâche et attend qu'elle soit faite (jamais depuis le thread moteur).
+    void call(std::function<void()> job)
+    {
+        std::promise<void> done;
+        post([&job, &done] {
+            job();
+            done.set_value();
+        });
+        done.get_future().wait();
+    }
+
+    // Fin de loop() une fois les tâches déjà déposées faites.
+    void stop()
+    {
+        {
+            const std::lock_guard lock(m_mutex);
+            m_stopping = true;
+        }
+        m_wake.notify_one();
+    }
+
+    // Corps du thread moteur : tâches dans l'ordre, sinon attente de la prochaine échéance du
+    // moteur. Arrondie au-dessus à la milliseconde : le moteur n'est jamais réveillé avant
+    // l'échéance ; un réveil en retard ne décale rien, car les enchaînements suivent le temps
+    // logique. Un réveil anticipé (permis par le système) refait simplement l'attente.
+    void loop()
+    {
+        std::unique_lock lock(m_mutex);
+        for (;;) {
+            if (!m_jobs.empty()) {
+                std::function<void()> job = std::move(m_jobs.front());
+                m_jobs.pop_front();
+                lock.unlock();
+                job();
+                lock.lock();
+                continue;
+            }
+            if (m_stopping)
+                return;
+            if (!m_deadline) {
+                m_wake.wait(lock);
+                continue;
+            }
+            const ClockTime now = m_clock.now();
+            if (now >= *m_deadline) {
+                const ClockTime deadline = *m_deadline;
+                lock.unlock();
+                noteWakeup(now, deadline);
+                run([](CueEngine& e) { e.tick(); });
+                lock.lock();
+                continue;
+            }
+            m_wake.wait_for(lock, std::chrono::ceil<std::chrono::milliseconds>(*m_deadline - now));
+        }
     }
 
     void run(const std::function<void(CueEngine&)>& operation)
@@ -172,26 +236,19 @@ private:
             Qt::QueuedConnection);
     }
 
-    void reschedule()
-    {
-        const auto next = m_engine.nextWakeup();
-        m_deadline = next;
-        if (!next) {
-            m_timer.stop();
-            return;
-        }
-        // Arrondi au-dessus : le moteur n'est jamais réveillé avant l'échéance. Un réveil en
-        // retard ne décale rien, car les enchaînements suivent le temps logique.
-        const auto delay = std::chrono::ceil<std::chrono::milliseconds>(*next - m_clock.now());
-        m_timer.start(std::max<std::chrono::milliseconds::rep>(0, delay.count()));
-    }
+    // Appelé dans le thread moteur, hors verrou ; loop() lit l'échéance sous verrou, dans le même
+    // thread : aucune course.
+    void reschedule() { m_deadline = m_engine.nextWakeup(); }
 
     EngineHost* m_host;
     std::shared_ptr<const IClock> m_clockHolder;
     const IClock& m_clock;
     CueEngine m_engine;
-    QTimer m_timer;
-    std::optional<ClockTime> m_deadline; // échéance du minuteur en cours
+    std::optional<ClockTime> m_deadline; // prochaine échéance du moteur (thread moteur seulement)
+    std::mutex m_mutex;                  // protège m_jobs et m_stopping
+    std::condition_variable m_wake;
+    std::deque<std::function<void()>> m_jobs;
+    bool m_stopping = false;
     EngineWakeupStats m_wakeups;
     std::vector<EngineEvent> m_pending;
     EngineStatus m_lastStatus;
@@ -207,35 +264,30 @@ EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, QObjec
 EngineHost::EngineHost(std::shared_ptr<const ExecutorRegistry> executors, std::shared_ptr<const IClock> clock, QObject* parent)
     : QObject(parent)
 {
-    m_thread.setObjectName(QStringLiteral("cueba-engine"));
-    m_worker = new Worker(this, std::move(executors), std::move(clock));
-    m_worker->moveToThread(&m_thread);
-    connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
-    m_thread.start(QThread::TimeCriticalPriority);
+    m_worker = std::make_unique<Worker>(this, std::move(executors), std::move(clock));
+    m_thread.reset(QThread::create([w = m_worker.get()] { w->loop(); }));
+    m_thread->setObjectName(QStringLiteral("cueba-engine"));
+    m_thread->start(QThread::TimeCriticalPriority);
 }
 
 EngineHost::~EngineHost()
 {
-    QMetaObject::invokeMethod(m_worker,
-                              [w = m_worker] {
-                                  w->run([](CueEngine& e) { e.stopAll(); });
-                                  w->logWakeups();
-                              },
-                              Qt::BlockingQueuedConnection);
-    m_thread.quit();
-    m_thread.wait();
+    m_worker->call([w = m_worker.get()] {
+        w->run([](CueEngine& e) { e.stopAll(); });
+        w->logWakeups();
+    });
+    m_worker->stop();
+    m_thread->wait();
 }
 
 void EngineHost::post(std::function<void(CueEngine&)> operation)
 {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, op = std::move(operation)] { w->run(op); },
-                              Qt::QueuedConnection);
+    m_worker->post([w = m_worker.get(), op = std::move(operation)] { w->run(op); });
 }
 
 void EngineHost::setProject(std::shared_ptr<const Project> project)
 {
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, project = std::move(project)] { w->setProject(project); },
-                              Qt::QueuedConnection);
+    m_worker->post([w = m_worker.get(), project = std::move(project)] { w->setProject(project); });
 }
 
 void EngineHost::setPlayhead(CueId cue)
@@ -245,9 +297,8 @@ void EngineHost::setPlayhead(CueId cue)
 
 void EngineHost::go()
 {
-    QMetaObject::invokeMethod(
-        m_worker,
-        [w = m_worker] {
+    m_worker->post(
+        [w = m_worker.get()] {
             Result<void> result;
             CueId playhead;
             w->run([&](CueEngine& e) {
@@ -258,8 +309,7 @@ void EngineHost::go()
                 w->fail(result.error().message);
             else
                 w->notifyPlayhead(playhead);
-        },
-        Qt::QueuedConnection);
+        });
 }
 
 void EngineHost::start(CueId cue)
@@ -324,21 +374,18 @@ void EngineHost::restartAtFailure(CueId cue, Duration before)
 
 void EngineHost::postChecked(std::function<Result<void>(CueEngine&)> operation)
 {
-    QMetaObject::invokeMethod(
-        m_worker,
-        [w = m_worker, op = std::move(operation)] {
-            Result<void> result;
-            w->run([&](CueEngine& e) { result = op(e); });
-            if (!result.ok())
-                w->fail(result.error().message);
-        },
-        Qt::QueuedConnection);
+    m_worker->post([w = m_worker.get(), op = std::move(operation)] {
+        Result<void> result;
+        w->run([&](CueEngine& e) { result = op(e); });
+        if (!result.ok())
+            w->fail(result.error().message);
+    });
 }
 
 EngineWakeupStats EngineHost::wakeupStats() const
 {
     EngineWakeupStats stats;
-    QMetaObject::invokeMethod(m_worker, [w = m_worker, &stats] { stats = w->wakeups(); }, Qt::BlockingQueuedConnection);
+    m_worker->call([w = m_worker.get(), &stats] { stats = w->wakeups(); });
     return stats;
 }
 
@@ -352,7 +399,7 @@ void EngineHost::sync()
 {
     // Les opérations déposées avant celle-ci sont traitées ; leurs publications sont déjà dans la
     // file de ce thread, et sont livrées par le traitement des événements qui suit.
-    QMetaObject::invokeMethod(m_worker, [] {}, Qt::BlockingQueuedConnection);
+    m_worker->call([] {});
     QCoreApplication::sendPostedEvents(this);
 }
 
