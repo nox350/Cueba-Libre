@@ -6,6 +6,7 @@
 
 #include "core/Result.h"
 #include "media_api/MediaTypes.h"
+#include "rt/Mixer.h"
 
 #include <QString>
 #include <QStringList>
@@ -83,11 +84,19 @@ public:
     // Passe en cours (0 = première), à régler avant seek() : un saut dans une cue en boucle garde
     // sa passe et le nombre de passes restantes (étape 6b).
     void setLoopIndex(int index) { m_loopIndex = index < 0 ? 0 : index; }
+    // Fondu de fin (K46) : les « duration » dernières secondes de la lecture (fin de la zone, à la
+    // dernière passe ; jamais en boucle infinie) baissent jusqu'au silence selon « curve ». Pour
+    // cela, read() garde d'avance au moins cette durée de trames décodées, ce qui marche même
+    // quand la durée du fichier n'est pas connue d'avance. Zone plus courte que le fondu : le
+    // fondu commence en cours de route. 0 : aucun.
+    void setEndFade(MediaTime duration, FadeCurve curve);
 
     // Écrit au plus « frames » trames entrelacées (channels() canaux) ; renvoie le nombre écrit.
     // 0 : fin de la lecture (dernière boucle terminée) ou erreur (voir error()).
     std::size_t read(float* destination, std::size_t frames);
-    bool finished() const { return m_finished; }
+    // Vrai quand la lecture est finie ET que read() a rendu jusqu'à la dernière trame (rien ne
+    // reste en attente : l'appelant peut signaler la fin du flux sans rien perdre).
+    bool finished() const { return m_finished && m_pendingPos == m_pending.size(); }
     const std::optional<Error>& error() const { return m_error; }
     int channels() const { return m_channels; }
     int outputRate() const { return m_outputRate; }
@@ -102,6 +111,7 @@ private:
     bool decodeMore();
     int seekStream(std::int64_t target);
     void endOfRegion();
+    void applyEndFade();
     std::unique_ptr<Impl> d;
     std::vector<float> m_pending; // trames converties pas encore lues
     std::size_t m_pendingPos = 0;
@@ -113,6 +123,9 @@ private:
     std::deque<std::pair<int, std::int64_t>> m_passStarts{{0, 0}};
     std::int64_t m_seekTarget = 0; // trames de la source antérieures à cette position écartées (positionnement)
     bool m_finished = false;
+    std::size_t m_endFadeFrames = 0;
+    FadeCurve m_endFadeCurve = FadeCurve::Linear;
+    bool m_endFadeApplied = false;
     std::optional<Error> m_error;
 };
 

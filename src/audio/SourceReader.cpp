@@ -315,10 +315,17 @@ Result<void> SourceReader::seek(MediaTime position)
     m_pending.clear();
     m_pendingPos = 0;
     m_finished = false;
+    m_endFadeApplied = false;
     m_seekTarget = target;
     m_emitted = 0;
     m_passStarts = {{m_loopIndex, -av_rescale(position.count(), m_outputRate, 1000000)}};
     return {};
+}
+
+void SourceReader::setEndFade(MediaTime duration, FadeCurve curve)
+{
+    m_endFadeFrames = duration.count() > 0 ? static_cast<std::size_t>(av_rescale(duration.count(), m_outputRate, 1000000)) : 0;
+    m_endFadeCurve = curve;
 }
 
 std::size_t SourceReader::read(float* destination, std::size_t frames)
@@ -327,20 +334,49 @@ std::size_t SourceReader::read(float* destination, std::size_t frames)
     const auto ch = static_cast<std::size_t>(m_channels);
     while (written < frames) {
         const std::size_t available = (m_pending.size() - m_pendingPos) / ch;
-        if (available > 0) {
-            const std::size_t n = std::min(available, frames - written);
-            std::copy_n(m_pending.data() + m_pendingPos, n * ch, destination + written * ch);
-            m_pendingPos += n * ch;
-            written += n;
-            m_emitted += static_cast<std::int64_t>(n);
-            continue;
+        // Avance gardée pour le fondu de fin : on ne rend une trame que si celles du fondu qui la
+        // suivent sont déjà décodées, ou si la lecture est finie (on sait alors où est la fin).
+        if (!m_finished && available < (frames - written) + m_endFadeFrames) {
+            if (m_pendingPos > 0) { // trames déjà rendues retirées avant d'en ajouter
+                m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(m_pendingPos));
+                m_pendingPos = 0;
+            }
+            if (decodeMore())
+                continue;
+            if (!m_finished)
+                break; // erreur (voir error())
         }
-        m_pending.clear();
-        m_pendingPos = 0;
-        if (m_finished || !decodeMore())
+        if (m_finished && !m_endFadeApplied)
+            applyEndFade();
+        const std::size_t ready = (m_pending.size() - m_pendingPos) / ch;
+        if (ready == 0)
             break;
+        const std::size_t n = std::min(ready, frames - written);
+        std::copy_n(m_pending.data() + m_pendingPos, n * ch, destination + written * ch);
+        m_pendingPos += n * ch;
+        written += n;
+        m_emitted += static_cast<std::int64_t>(n);
     }
     return written;
+}
+
+void SourceReader::applyEndFade()
+{
+    m_endFadeApplied = true;
+    if (m_endFadeFrames == 0 || m_error)
+        return;
+    // Toute la fin de la lecture est dans m_pending : la trame à « d » trames de la fin (d = 1
+    // pour la dernière) reçoit le gain de sortie correspondant ; la dernière est à zéro.
+    const auto ch = static_cast<std::size_t>(m_channels);
+    const std::size_t remaining = (m_pending.size() - m_pendingPos) / ch;
+    const std::size_t count = std::min(remaining, m_endFadeFrames);
+    float* tail = m_pending.data() + m_pending.size() - count * ch;
+    for (std::size_t k = 0; k < count; ++k) {
+        const std::size_t fromEnd = count - k; // 1 … count
+        const float gain = fadeInGain(m_endFadeCurve, static_cast<float>(fromEnd - 1) / static_cast<float>(m_endFadeFrames));
+        for (std::size_t c = 0; c < ch; ++c)
+            tail[k * ch + c] *= gain;
+    }
 }
 
 // Convertit une partie [first, first + count[ de la trame décodée et l'ajoute aux trames en attente.

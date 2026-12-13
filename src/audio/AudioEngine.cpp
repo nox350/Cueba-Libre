@@ -652,6 +652,7 @@ public:
         s.duration = info.value().duration;
         s.sourceChannels = s.reader->channels();
         s.reader->setRegion(s.spec.in, s.spec.out, s.spec.loop.count);
+        s.reader->setEndFade(s.spec.fadeOut, toCurve(s.spec.fadeShape)); // K46 : fin naturelle fondue
         if (at)
             if (const auto bad = outOfBounds(s, *at)) {
                 const Error e{ErrorCode::InvalidArgument, *bad + QStringLiteral(" : rien n'a été joué.")};

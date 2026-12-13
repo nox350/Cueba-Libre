@@ -446,6 +446,57 @@ private slots:
         QVERIFY2(maxDiff < 1e-4, qPrintable(QString::number(maxDiff)));
     }
 
+    void endFadeLowersOnlyTheEnd_data()
+    {
+        // K46 : le fondu de sortie s'applique aussi à la fin naturelle de la lecture.
+        QTest::addColumn<qint64>("outUs");   // fin de zone (0 : fin du fichier)
+        QTest::addColumn<int>("loops");      // 0 : infini
+        QTest::addColumn<qint64>("fadeUs");
+        QTest::addColumn<int>("curve");
+        QTest::newRow("fin du fichier, linéaire") << qint64(0) << 1 << qint64(250000) << int(FadeCurve::Linear);
+        QTest::newRow("fichier raccourci (Fin réglée)") << qint64(500000) << 1 << qint64(100000) << int(FadeCurve::EqualPower);
+        QTest::newRow("deux passes : seulement à la fin de la dernière") << qint64(0) << 2 << qint64(300000) << int(FadeCurve::SCurve);
+        QTest::newRow("zone plus courte que le fondu") << qint64(100000) << 1 << qint64(500000) << int(FadeCurve::Linear);
+        QTest::newRow("boucle infinie : jamais") << qint64(0) << 0 << qint64(250000) << int(FadeCurve::Linear);
+    }
+    void endFadeLowersOnlyTheEnd()
+    {
+        QFETCH(qint64, outUs);
+        QFETCH(int, loops);
+        QFETCH(qint64, fadeUs);
+        QFETCH(int, curve);
+        ToneSpec spec{file("fin.wav"), "wav", "pcm_f32le", 48000, 2, 48000, {440.0, 660.0}};
+        const QString err = writeTones(spec);
+        QVERIFY2(err.isEmpty(), qPrintable(err));
+        const auto out = outUs > 0 ? std::optional<MediaTime>(MediaTime(outUs)) : std::nullopt;
+        const size_t limit = loops == 0 ? 3 * 48000 : 50'000'000;
+        SourceReader plain, faded;
+        QVERIFY(plain.open(spec.path, 48000).ok());
+        QVERIFY(faded.open(spec.path, 48000).ok());
+        plain.setRegion(MediaTime(0), out, loops);
+        faded.setRegion(MediaTime(0), out, loops);
+        faded.setEndFade(MediaTime(fadeUs), FadeCurve(curve));
+        const std::vector<float> a = readAll(plain, limit), b = readAll(faded, limit);
+        QCOMPARE(b.size(), a.size()); // rien n'est perdu ni ajouté
+        const size_t frames = a.size() / 2;
+        QVERIFY(frames > 0);
+        if (loops == 0) {
+            QVERIFY(a == b); // pas de fin : pas de fondu
+            return;
+        }
+        QVERIFY(faded.finished() && !faded.error());
+        const size_t fadeFrames = size_t(fadeUs * 48000 / 1000000);
+        const size_t first = frames > fadeFrames ? frames - fadeFrames : 0;
+        for (size_t i = 0; i < frames; ++i) {
+            const float g = i < first ? 1.0f : fadeInGain(FadeCurve(curve), float(frames - 1 - i) / float(fadeFrames));
+            for (size_t c = 0; c < 2; ++c)
+                if (std::abs(b[i * 2 + c] - a[i * 2 + c] * g) > 1e-6f)
+                    QFAIL(qPrintable(QStringLiteral("trame %1 / %2, canal %3 : %4 au lieu de %5")
+                                         .arg(i).arg(frames).arg(c).arg(b[i * 2 + c]).arg(a[i * 2 + c] * g)));
+        }
+        QCOMPARE(b[(frames - 1) * 2], 0.0f); // la dernière trame est muette
+    }
+
     void errorsAreClearAndInFrench()
     {
         auto missing = probe(file("absent.wav"));
