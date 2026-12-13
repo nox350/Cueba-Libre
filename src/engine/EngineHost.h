@@ -40,10 +40,14 @@ struct EngineWakeupStats {
     bool shouldDetail(ClockTime now, int& undetailed);
 };
 
-// Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock) et un
-// minuteur précis. Toutes les méthodes publiques s'appellent depuis le thread propriétaire
-// (l'interface) ; elles déposent l'opération dans la file du thread moteur et rendent la main
-// aussitôt. Les événements et l'état reviennent par signaux, dans le thread propriétaire.
+// Héberge un CueEngine dans son propre thread, cadencé par l'horloge réelle (SteadyClock). Toutes
+// les méthodes publiques s'appellent depuis le thread propriétaire (l'interface) ; elles déposent
+// l'opération dans la file du thread moteur et rendent la main aussitôt. Les événements et l'état
+// reviennent par signaux, dans le thread propriétaire.
+// Le thread moteur n'a pas de boucle d'événements Qt : il attend sa file ou sa prochaine échéance
+// directement auprès du système (variable de condition). K36 : sous Windows, la livraison d'un
+// minuteur Qt par la file de messages du thread pouvait attendre le minuteur de secours de Qt
+// (10 à 16 ms), d'où des réveils en retard de 5 à 27 ms mesurés sur un vrai PC.
 class EngineHost : public QObject {
     Q_OBJECT
 public:
@@ -96,8 +100,8 @@ private:
     void post(std::function<void(CueEngine&)> operation);
     void postChecked(std::function<Result<void>(CueEngine&)> operation); // refus → operationFailed
 
-    QThread m_thread;
-    Worker* m_worker = nullptr; // appartient au thread moteur, détruit à sa fin
+    std::unique_ptr<Worker> m_worker; // file et état du thread moteur
+    std::unique_ptr<QThread> m_thread;
     EngineStatus m_status;
 };
 
