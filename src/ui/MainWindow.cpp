@@ -645,6 +645,7 @@ void MainWindow::buildMenus()
     run->addSeparator();
     m_panic = addAction(run, QStringLiteral("actionPanic"), QStringLiteral("PANIC"), QStringLiteral("panic"),
                         &MainWindow::actPanic);
+    bindShortcut(QStringLiteral("panicOutsideInput"), m_panic);
     run->addSeparator();
     m_previous = addAction(run, QStringLiteral("actionPrevious"), QStringLiteral("Cue précédente"),
                            QStringLiteral("previous"), &MainWindow::actPrevious);

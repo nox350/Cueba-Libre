@@ -35,9 +35,10 @@ private slots:
         // Valeurs par défaut documentées.
         const ShortcutMap d = defaultShortcuts();
         QCOMPARE(d.at(QStringLiteral("go")), seq(QStringLiteral("Space")));
-        QCOMPARE(d.at(QStringLiteral("stopAll")), seq(QStringLiteral("Esc")));
-        QCOMPARE(d.at(QStringLiteral("stopAllAnywhere")), seq(QStringLiteral("Shift+Esc")));
-        QCOMPARE(d.at(QStringLiteral("panic")), seq(QStringLiteral("F12")));
+        QCOMPARE(d.at(QStringLiteral("stopAll")), seq(QStringLiteral("F12")));
+        QCOMPARE(d.at(QStringLiteral("stopAllAnywhere")), seq(QStringLiteral("Shift+F12")));
+        QCOMPARE(d.at(QStringLiteral("panicOutsideInput")), seq(QStringLiteral("Esc")));
+        QCOMPARE(d.at(QStringLiteral("panic")), seq(QStringLiteral("Shift+Esc")));
         QCOMPARE(d.at(QStringLiteral("moveUp")), seq(QStringLiteral("Alt+Up")));
         QCOMPARE(d.at(QStringLiteral("moveDown")), seq(QStringLiteral("Alt+Down")));
         // Utilisables sur un clavier AZERTY (Ctrl+[ et Ctrl+] y demandent AltGr).
@@ -84,7 +85,7 @@ private slots:
         QVERIFY(problems[0].contains(QStringLiteral("« Dupliquer »")));
         // Fenêtre / partout.
         map = defaultShortcuts();
-        map[QStringLiteral("next")] = seq(QStringLiteral("F12"));
+        map[QStringLiteral("next")] = seq(QStringLiteral("Shift+Esc"));
         problems = validateShortcuts(map);
         QCOMPARE(problems.size(), 1);
         QVERIFY(problems[0].contains(QStringLiteral("PANIC")));
