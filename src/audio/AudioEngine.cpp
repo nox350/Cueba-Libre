@@ -203,6 +203,19 @@ struct AudioEngine::Impl {
     std::thread control, decoder;
     std::atomic<std::thread::id> owner{};
 
+    // Ordres groupés (K47), thread propriétaire seulement : profondeur d'imbrication, mixeurs mis
+    // en attente (Hold) à libérer à la fin du groupe, et trame retenue pour chaque (sortie,
+    // instant) : deux départs au même instant visent exactement la même trame, même si la paire
+    // trame/instant de la sortie a changé entre les deux.
+    int startGroupDepth = 0;
+    std::vector<std::shared_ptr<Mixer>> heldMixers;
+    struct GroupFrame {
+        const OutputDevice* device;
+        ClockTime at;
+        std::uint64_t frame;
+    };
+    std::vector<GroupFrame> groupFrames;
+
     Impl(std::unique_ptr<IAudioBackend> b, const IClock& c, Config cfg) : backend(std::move(b)), clock(c), config(cfg) {}
 
     void checkOwner()
@@ -211,6 +224,31 @@ struct AudioEngine::Impl {
         const auto self = std::this_thread::get_id();
         if (!owner.compare_exchange_strong(expected, self))
             assert(expected == self && "AudioEngine : un seul thread propriétaire (moteur de cues)");
+    }
+
+    // Tout ordre d'une instance passe par ici : dans un groupe, le mixeur reçoit d'abord Hold.
+    void post(const std::shared_ptr<Mixer>& mixer, const MixerCommand& c)
+    {
+        if (startGroupDepth > 0 && std::find(heldMixers.begin(), heldMixers.end(), mixer) == heldMixers.end()) {
+            MixerCommand hold;
+            hold.type = MixerCommand::Type::Hold;
+            mixer->post(hold);
+            heldMixers.push_back(mixer);
+        }
+        mixer->post(c);
+    }
+
+    // Trame de départ d'un start(at) ; dans un groupe, la même pour une même sortie et un même instant.
+    std::uint64_t startFrame(const OutputDevice& device, ClockTime at)
+    {
+        if (startGroupDepth == 0)
+            return device.frameAt(at, config.sampleRate);
+        for (const auto& g : groupFrames)
+            if (g.device == &device && g.at == at)
+                return g.frame;
+        const std::uint64_t frame = device.frameAt(at, config.sampleRate);
+        groupFrames.push_back({&device, at, frame});
+        return frame;
     }
 
     PlaybackSnapshot snapshotOf(const Source& s)
@@ -697,7 +735,7 @@ public:
         setup.ring = s.ring.get();
         setup.endOfStream = &s.endOfStream;
         setup.sourceChannels = s.sourceChannels;
-        s.mixer->post(setup);
+        m_e.post(s.mixer, setup);
         // Routage par défaut vers la sortie logique (connu seulement maintenant : canaux de la
         // source) : canal n → n-ième canal de la sortie ; une source mono va sur tous ses canaux.
         if (s.spec.routing.empty()) {
@@ -713,7 +751,7 @@ public:
             r.type = MixerCommand::Type::Routing;
             r.voice = s.voice;
             r.matrix = s.matrix.data();
-            s.mixer->post(r);
+            m_e.post(s.mixer, r);
         }
         post(MixerCommand::Type::Level, 0, dbToGain(s.spec.levelDb));
         post(MixerCommand::Type::Balance, 0, static_cast<float>(s.spec.balance));
@@ -737,10 +775,10 @@ public:
         MixerCommand c;
         c.type = MixerCommand::Type::Start;
         c.voice = m_s->voice;
-        c.frame = m_s->device->frameAt(at, m_e.config.sampleRate);
+        c.frame = m_e.startFrame(*m_s->device, at);
         c.frames = frames(m_s->spec.fadeIn);
         c.curve = toCurve(m_s->spec.fadeShape);
-        m_s->mixer->post(c);
+        m_e.post(m_s->mixer, c);
         return {};
     }
 
@@ -781,7 +819,7 @@ public:
         c.voice = m_s->voice;
         c.frames = frames(f);
         c.curve = toCurve(m_s->spec.fadeShape);
-        m_s->mixer->post(c);
+        m_e.post(m_s->mixer, c);
         m_s->state = f.count() > 0 ? PlaybackState::Fading : PlaybackState::Stopping;
     }
 
@@ -873,7 +911,7 @@ private:
             old.decoding = false;
             m_e.sources.push_back(n);
         }
-        n->mixer->post(h);
+        m_e.post(n->mixer, h);
         if (paused) {
             n->seekFrame.reset(); // aucun son avant RESUME
             qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2, en pause (rien n'est joué avant la reprise)")
@@ -895,7 +933,7 @@ private:
         c.voice = m_s->voice;
         c.frames = frames;
         c.gain = gain;
-        m_s->mixer->post(c);
+        m_e.post(m_s->mixer, c);
     }
 
     AudioEngine::Impl& m_e;
@@ -1057,6 +1095,26 @@ void AudioEngine::panic(Duration fade)
             c.frames = static_cast<std::uint32_t>(std::max<std::int64_t>(fade.count(), 0) * d->config.sampleRate / 1000000);
             o->mixer->post(c);
         }
+}
+
+void AudioEngine::beginStartGroup()
+{
+    d->checkOwner();
+    ++d->startGroupDepth;
+}
+
+void AudioEngine::endStartGroup()
+{
+    d->checkOwner();
+    if (d->startGroupDepth == 0 || --d->startGroupDepth > 0)
+        return;
+    MixerCommand c;
+    c.type = MixerCommand::Type::Release;
+    for (const auto& mixer : d->heldMixers)
+        if (!mixer->post(c)) // file pleine (4096 ordres en attente : sortie arrêtée ?)
+            qCWarning(lcAudio) << "Ordres groupés : libération perdue, file du mixeur pleine.";
+    d->heldMixers.clear();
+    d->groupFrames.clear();
 }
 
 void AudioEngine::logDiagnosticsForTest() { d->logDiagnostics(); }

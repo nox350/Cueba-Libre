@@ -134,6 +134,14 @@ public:
     virtual void setMasterLevel(double db) = 0;
     virtual void panic(Duration fade) = 0; // coupe toutes les instances audio
     virtual AudioDiagnostics diagnostics() const = 0;
+    // Ordres groupés (K47). Ce que font les instances entre beginStartGroup() et le
+    // endStartGroup() correspondant (imbrication permise) : départs, pauses, reprises, arrêts,
+    // niveaux, est retenu puis appliqué d'un bloc par chaque sortie : sur une même sortie, deux
+    // instances lancées au même instant partent au même échantillon, même si la sortie calcule
+    // un tampon entre les deux start(). Aucune garantie entre sorties distinctes (horloges
+    // matérielles indépendantes).
+    virtual void beginStartGroup() = 0;
+    virtual void endStartGroup() = 0;
 };
 
 } // namespace cueba

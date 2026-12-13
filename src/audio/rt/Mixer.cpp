@@ -61,6 +61,7 @@ Mixer::Mixer(const Config& config)
 {
     for (int i = 0; i < config.maxVoices; ++i)
         m_allocated[static_cast<size_t>(i)].store(false);
+    m_held.reserve(static_cast<size_t>(config.queueCapacity));
     m_voices.reserve(static_cast<size_t>(config.maxVoices));
     for (int i = 0; i < config.maxVoices; ++i) {
         auto v = std::make_unique<Voice>();
@@ -401,8 +402,24 @@ void Mixer::render(float* out, std::uint32_t frames) noexcept
     const std::uint64_t bufferStart = m_position.load(std::memory_order_relaxed);
     frames = std::min(frames, static_cast<std::uint32_t>(m_config.maxFramesPerRender));
     MixerCommand c;
-    while (m_commands.pop(c))
-        apply(c, bufferStart);
+    while (m_commands.pop(c)) {
+        if (c.type == MixerCommand::Type::Hold) {
+            m_holding = true;
+        } else if (c.type == MixerCommand::Type::Release || (m_holding && m_held.size() == m_held.capacity())) {
+            // Release, ou réserve pleine (jamais sans erreur ailleurs) : on applique ce qui
+            // attendait, dans l'ordre, puis l'ordre courant ; plus d'attente.
+            for (const MixerCommand& h : m_held)
+                apply(h, bufferStart);
+            m_held.clear(); // garde la capacité : aucune allocation
+            m_holding = false;
+            if (c.type != MixerCommand::Type::Release)
+                apply(c, bufferStart);
+        } else if (m_holding) {
+            m_held.push_back(c); // dans la capacité réservée : aucune allocation
+        } else {
+            apply(c, bufferStart);
+        }
+    }
     const int outCh = m_config.outputChannels;
     std::fill(out, out + static_cast<size_t>(frames) * static_cast<size_t>(outCh), 0.0f);
     for (int i = 0; i < m_config.maxVoices; ++i)

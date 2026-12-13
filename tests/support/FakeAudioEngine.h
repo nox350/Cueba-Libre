@@ -27,6 +27,8 @@ struct Played {
     std::atomic<int> loopIndex{0};
     std::vector<MediaTime> seeks;     // déplacements demandés (étape 6b)
     std::optional<Error> refuseSeek;  // refus à renvoyer au prochain déplacement
+    const int* groupDepth = nullptr;  // FakeAudio::groupDepth
+    int startDepth = -1;              // profondeur des ordres groupés au start()
 };
 
 class FakeInstance final : public IPlaybackInstance {
@@ -50,6 +52,7 @@ public:
             return Error{ErrorCode::InvalidState, QStringLiteral("La lecture a déjà commencé.")};
         ++m_p->starts;
         m_p->startedAt = at;
+        m_p->startDepth = m_p->groupDepth ? *m_p->groupDepth : -1;
         m_p->state = PlaybackState::Running;
         return {};
     }
@@ -98,6 +101,14 @@ public:
     std::vector<AudioPatch> patches;         // patchs reçus
     std::optional<Error> refuse;
     std::vector<Duration> panics;
+    int groupDepth = 0;  // ordres groupés en cours (imbrication)
+    int groupsEnded = 0; // groupes refermés (niveau extérieur)
+    void beginStartGroup() override { ++groupDepth; }
+    void endStartGroup() override
+    {
+        if (--groupDepth == 0)
+            ++groupsEnded;
+    }
     std::vector<AudioDeviceInfo> devices() const override { return deviceList; }
     Result<void> applyPatch(const AudioPatch& patch) override
     {
@@ -110,6 +121,7 @@ public:
             return *refuse;
         auto p = std::make_shared<Played>();
         p->spec = spec;
+        p->groupDepth = &groupDepth;
         std::lock_guard lock(mutex);
         played.push_back(p);
         return std::unique_ptr<IPlaybackInstance>(std::make_unique<FakeInstance>(p));

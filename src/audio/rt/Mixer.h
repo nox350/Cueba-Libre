@@ -55,6 +55,12 @@ struct MixerCommand {
         // l'état de son gain (niveau, balance, fondu en cours) et monte en « frames » trames, à la
         // trame exacte où l'autre se tait. En pause : « target » attend en pause, sans son.
         Handover,
+        // Ordres groupés (K47) : après Hold, les ordres reçus sont mis de côté ; Release les
+        // applique tous, dans l'ordre, au début du même rendu. Deux cues lancées (ou mises en
+        // pause, reprises, arrêtées) par une même action partent donc au même échantillon, même
+        // si un rendu a eu lieu entre leurs deux ordres.
+        Hold,
+        Release,
     };
     Type type{};
     std::int32_t voice = -1;
@@ -168,6 +174,8 @@ private:
     std::array<std::atomic<std::uint64_t>, kMaxChannels> m_clips{};
     std::atomic<std::uint64_t> m_droppedEvents{0};
     std::uint32_t m_pauseFadeFrames;
+    bool m_holding = false;                // temps réel seulement
+    std::vector<MixerCommand> m_held;      // préalloué (queueCapacity)
 };
 
 } // namespace cueba::audio
