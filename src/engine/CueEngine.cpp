@@ -190,10 +190,51 @@ void CueEngine::setEventHandler(std::function<void(const EngineEvent&)> handler)
 void CueEngine::setPlayhead(CueId cue)
 {
     m_playhead = cue;
-    // Préparation (préchargement d'un média) de la cue qui partira au prochain GO.
-    if (const Cue* c = m_project && !cue.isNull() ? m_project->findCue(cue) : nullptr)
-        if (const ICueExecutor* e = m_executors->find(c->type()))
-            e->prepare(*c, *m_project);
+    prepareGoSet(cue); // préchargement de ce qui partira au prochain GO
+}
+
+void CueEngine::prepareGoSet(CueId first)
+{
+    if (!m_project || first.isNull() || !m_project->findCue(first))
+        return;
+    std::vector<const Cue*> set;
+    // Une cue et ce que ses groupes lancent avec elle.
+    std::function<void(const Cue&)> collect = [&](const Cue& c) {
+        if (set.size() >= kMaxPreparedPerGo || !c.enabled)
+            return;
+        set.push_back(&c);
+        const auto* group = c.paramsAs<GroupParams>();
+        const std::vector<CueId>* children = group ? m_project->childrenOf(ContainerRef::group(c.id())) : nullptr;
+        if (!children)
+            return;
+        for (const CueId& id : *children) {
+            const Cue* child = m_project->findCue(id);
+            if (!child || !child->enabled)
+                continue;
+            collect(*child);
+            if (group->mode == GroupMode::Sequential)
+                break; // seule la première part avec le groupe
+        }
+    };
+    const Cue* c = m_project->findCue(first);
+    collect(*c);
+    // Puis la chaîne d'enchaînements (même règle que la tête de lecture, R8).
+    const auto location = m_project->locationOf(first);
+    const auto& siblings = *m_project->childrenOf(location->parent);
+    for (size_t i = static_cast<size_t>(location->index); c && c->enabled && c->continueMode != ContinueMode::DoNotContinue
+                                                         && set.size() < kMaxPreparedPerGo;) {
+        size_t j = i + 1;
+        while (j < siblings.size() && !m_project->findCue(siblings[j])->enabled)
+            ++j;
+        if (j >= siblings.size())
+            break;
+        i = j;
+        c = m_project->findCue(siblings[i]);
+        collect(*c);
+    }
+    for (const Cue* cue : set)
+        if (const ICueExecutor* e = m_executors->find(cue->type()))
+            e->prepare(*cue, *m_project);
 }
 
 CueEngine::Record* CueEngine::find(RunId id) const
@@ -248,10 +289,9 @@ Result<void> CueEngine::go()
 
     trigger(current, m_project, 0);
     pump();
-    // Préparation de la cue suivante, après le déclenchement : le GO n'attend jamais un chargement.
-    if (const Cue* c = !m_playhead.isNull() ? m_project->findCue(m_playhead) : nullptr)
-        if (const ICueExecutor* e = m_executors->find(c->type()))
-            e->prepare(*c, *m_project);
+    // Préparation de ce que lancera le GO suivant, après le déclenchement : le GO n'attend
+    // jamais un chargement.
+    prepareGoSet(m_playhead);
     return {};
 }
 

@@ -1154,6 +1154,33 @@ private slots:
         QCOMPARE(b.engine->activeCount(), size_t(0));
     }
 
+    void playheadPreparesEverythingTheGoWillStart()
+    {
+        // K47 (essai Mac, piste de l'auteur) : tout ce qu'un GO lancera est préchargé d'avance,
+        // pour que les cues qui partent ensemble ne chargent rien au moment du GO.
+        Bench b;
+        b.executors->add(QStringLiteral("test.probe"), std::make_unique<ProbeExecutor>());
+        QVERIFY(b.types->add(std::make_unique<ProbeType>()).ok());
+        const CueId par = b.add(cuetype::Group, "1", b.root(), [](Cue& c) {
+            c.paramsAs<GroupParams>()->mode = GroupMode::Parallel;
+            c.continueMode = ContinueMode::AutoContinue;
+        });
+        const CueId p11 = b.add(QStringLiteral("test.probe"), "1.1", ContainerRef::group(par));
+        const CueId p12 = b.add(QStringLiteral("test.probe"), "1.2", ContainerRef::group(par));
+        b.add(QStringLiteral("test.probe"), "1.3", ContainerRef::group(par), [](Cue& c) { c.enabled = false; });
+        const CueId seq = b.group("1.4", GroupMode::Sequential, ContainerRef::group(par));
+        const CueId s1 = b.add(QStringLiteral("test.probe"), "1.4.1", ContainerRef::group(seq));
+        b.add(QStringLiteral("test.probe"), "1.4.2", ContainerRef::group(seq)); // plus tard : pas maintenant
+        // Le groupe 1 enchaîne sur la 2 (pendant), qui enchaîne sur la 3 (à sa fin) ; la 4 attend un GO.
+        const CueId p2 = b.add(QStringLiteral("test.probe"), "2", b.root(), [](Cue& c) { c.continueMode = ContinueMode::AutoFollow; });
+        const CueId p3 = b.add(QStringLiteral("test.probe"), "3", b.root());
+        b.add(QStringLiteral("test.probe"), "4", b.root());
+        b.startEngine();
+        g_probe = {};
+        b.engine->setPlayhead(par);
+        QCOMPARE(g_probe.prepared, (std::vector<CueId>{p11, p12, s1, p2, p3}));
+    }
+
     void customTypeRunsWithoutEngineChanges()
     {
         auto types = createBuiltinCueTypeRegistry();
