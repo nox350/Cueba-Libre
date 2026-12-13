@@ -1563,6 +1563,7 @@ private slots:
         r.w->selectCue(r.b);
         r.w->setTransportTargetForTest({});
         r.w->updateActionsForTest();
+        r.w->engine().sync(); // préchargement de la cue sélectionnée fait (sinon compté après « now »)
         const size_t now = r.audio->played.size();
         action(*r.w, "actionStartAt")->trigger();
         r.w->engine().sync();
@@ -3551,7 +3552,10 @@ private slots:
         // Déposée dans le groupe pendant sa première passe : ignorée pour cette exécution.
         setWaitDuration(w, w4, QStringLiteral("0.01"));
         w.engine().start(group);
-        QTRY_COMPARE(w.engine().state(w2), CueRunState::Running);
+        // Le groupe (2 passes de 120 ms) plutôt que w2 (60 ms) : une machine lente pourrait laisser
+        // passer w2 entre deux sondages (vu sur le Mac de GitHub, 2026-12-13).
+        w.engine().sync();
+        QCOMPARE(w.engine().state(group), CueRunState::Running);
         mime.reset(dragOf(w, {w4}));
         QVERIFY(dropAt(w, mime.get(), Qt::MoveAction, -1, w.viewIndex(group)));
         QCOMPARE(childrenOf(w, group), (std::vector<CueId>{w2, w3, w4}));
