@@ -239,6 +239,45 @@ private slots:
         QVERIFY(!p.snapshot().error);
     }
 
+    void naturalEndOfAShortenedCueIsFaded()
+    {
+        // K46 (essai Mac) : le fondu de sortie s'entend aussi à la fin naturelle d'une cue
+        // raccourcie (Fin réglée), sans rien couper : la fin reste exacte.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        AudioSourceSpec spec = r.spec(m_tone);
+        spec.out = MediaTime(250000);    // 12 000 trames sur 24 000
+        spec.fadeOut = Duration(100000); // 4 800 trames, linéaire
+        auto inst = r.engine->createInstance(spec);
+        QVERIFY(inst.ok());
+        auto& p = *inst.value();
+        QVERIFY(p.load().ok());
+        QVERIFY(p.start(r.clock.now()).ok());
+        std::vector<float> out;
+        QVERIFY(r.renderUntil("carte-a", [&] { return p.snapshot().state == PlaybackState::Ended; }, 2000, &out));
+        size_t first = out.size();
+        for (size_t i = 0; i < out.size(); i += 2)
+            if (out[i] != 0.0f) {
+                first = i / 2;
+                break;
+            }
+        QVERIFY(first < out.size());
+        const size_t end = first - 1 + 12000; // la trame 0 de la source (sinus nul) est juste avant « first »
+        QVERIFY(end * 2 <= out.size());
+        const auto peak = [&](size_t from, size_t to) {
+            float m = 0;
+            for (size_t f = from; f < to; ++f)
+                m = std::max(m, std::fabs(out[f * 2]));
+            return m;
+        };
+        QVERIFY2(peak(end - 4800 - 2400, end - 4800) > 0.45f, "avant le fondu : pleine amplitude");
+        const float middle = peak(end - 2400 - 120, end - 2400 + 120);
+        QVERIFY2(middle > 0.2f && middle < 0.3f, qPrintable(QString::number(middle)));
+        QVERIFY2(peak(end - 240, end) < 0.03f, "fin du fondu : presque muet");
+        QCOMPARE(peak(end, out.size() / 2), 0.0f); // rien après la Fin
+        QVERIFY(!p.snapshot().error);
+    }
+
     void stopPauseResumeAndLevel()
     {
         Rig r;

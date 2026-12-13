@@ -65,7 +65,7 @@ struct AudioSourceSpec {
     double levelDb = 0.0;
     double balance = 0.0;         // −1 gauche … +1 droite (sources de 2 canaux ou plus)
     Duration fadeIn{0};
-    Duration fadeOut{0};          // fondu appliqué par un STOP en mode Fade sans durée explicite
+    Duration fadeOut{0};          // fondu d'un STOP en mode Fade sans durée explicite, et de la fin naturelle (dernière passe, K46)
     FadeShape fadeShape = FadeShape::EqualPower;
     // « Lancer à… » (étape 6b) : la lecture commence à cette position de la zone (à partir de
     // « in »), dans la passe startPass ; vide : au début de la zone.

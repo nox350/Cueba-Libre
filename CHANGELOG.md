@@ -4,6 +4,9 @@
 ### Corrigé
 - Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.
 - TSan : `tst_enginehost` passe sans aucun rapport (203 auparavant, K29).
+- Le fondu de sortie d'une cue Audio s'entend aussi à sa fin naturelle : fin du fichier ou de la zone raccourcie, à la dernière passe (K46, trouvé lors de l'essai sur un vrai Mac). Jusqu'ici, il ne servait qu'au STOP.
+- Les toutes dernières trames d'un fichier pouvaient être perdues quand le décodage finissait avant qu'elles soient rendues (`SourceReader::finished()`).
+- Préversion d'essai `essai-0.3.1-1` publiée (correction K36 seulement), pour un essai E3/E4 sous Windows.
 
 ## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)
 Première version installable. Essayée sur un vrai Windows (E1 à E10) et sous Linux Mint 22 ; **jamais essayée sur un vrai Mac**. Problème connu sous Windows : K36.
