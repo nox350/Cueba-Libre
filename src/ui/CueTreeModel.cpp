@@ -542,11 +542,14 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
 
 Qt::ItemFlags CueTreeModel::flags(const QModelIndex& index) const
 {
+    const bool editing = m_dispatcher.mode() == AppMode::Edit;
+    // Racine (zone vide sous les cues) : Qt refuse le survol d'un glisser si elle n'accepte pas
+    // de dépôt, et le dépôt n'arrive jamais (Linux réel, 2026-12-13). Le modèle décide ensuite
+    // (canDropMimeData : fichiers seulement, à la fin de la liste au-dessus).
     if (!index.isValid())
-        return Qt::NoItemFlags;
+        return editing ? Qt::ItemIsDropEnabled : Qt::NoItemFlags;
     Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
     const Node* node = nodeAt(index);
-    const bool editing = m_dispatcher.mode() == AppMode::Edit;
     // Glisser-déposer, Mode Édition seulement : les cues se glissent ; seuls les listes et les
     // groupes acceptent un dépôt « sur » leur ligne.
     if (editing && (!node->cue || m_project->canContainChildren(ContainerRef::group(node->cue->id()))))

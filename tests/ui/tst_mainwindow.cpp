@@ -2108,6 +2108,61 @@ private slots:
         QVERIFY(!m->canDropMimeData(drag.get(), Qt::MoveAction, -1, -1, w.viewIndex(first)));
     }
 
+    void fileDraggedOverTheListLikeAMouse()
+    {
+        // Linux réel (2026-12-13) : dans la zone vide de la liste, le curseur montrait l'interdiction
+        // et le dépôt n'arrivait jamais (Qt refuse le survol si la racine n'accepte pas de dépôt) ;
+        // les essais précédents appelaient le modèle directement et ne le voyaient pas. Ici, les
+        // événements passent par la vue, comme un vrai glisser depuis le gestionnaire de fichiers.
+        QTemporaryDir dir;
+        const auto wav = [&](const QString& name) {
+            const QString path = dir.filePath(name);
+            if (!writeSilentWav(path, 4800))
+                qFatal("wav");
+            return QUrl::fromLocalFile(path);
+        };
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        w.resize(1200, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        for (const char* n : {"a.wav", "b.wav"}) {
+            QMimeData mime;
+            mime.setUrls({wav(QString::fromLatin1(n))});
+            QVERIFY(w.cueView()->model()->dropMimeData(&mime, Qt::CopyAction, -1, -1, QModelIndex()));
+            QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        }
+        const CueId first = w.dispatcher().project().cueLists().front().children.front();
+        QWidget* viewport = w.cueView()->viewport();
+        const QRect row = w.cueView()->visualRect(w.viewIndex(first, CueTreeModel::Name));
+        const auto drag = [&](QPoint pos, const QString& name) {
+            QMimeData mime;
+            mime.setUrls({wav(name)});
+            const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction; // comme Nemo, le Finder
+            QDragEnterEvent enter(pos, offered, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(viewport, &enter);
+            QDragMoveEvent move(pos, offered, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(viewport, &move);
+            if (!enter.isAccepted() || !move.isAccepted())
+                return false; // le système ne livrerait pas le dépôt
+            QDropEvent drop(pos, offered, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(viewport, &drop);
+            return drop.isAccepted() && QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000);
+        };
+        const auto names = [&] {
+            QStringList out;
+            const Project& p = w.dispatcher().project();
+            for (const CueId& id : p.cueLists().front().children)
+                out << p.findCue(id)->name;
+            return out;
+        };
+        QVERIFY(drag(row.center(), QStringLiteral("sur.wav"))); // sur une cue : juste après elle
+        QCOMPARE(names(), (QStringList{QStringLiteral("a"), QStringLiteral("sur"), QStringLiteral("b")}));
+        QVERIFY(drag(QPoint(row.center().x(), row.bottom() + 300), QStringLiteral("vide.wav"))); // zone vide : à la fin
+        QCOMPARE(names(), (QStringList{QStringLiteral("a"), QStringLiteral("sur"), QStringLiteral("b"), QStringLiteral("vide")}));
+    }
+
     void fileDropFromTheFileManager()
     {
         // Étape 7 : dépôt réel de fichiers, contenu examiné en arrière-plan par la vraie

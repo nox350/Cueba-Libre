@@ -19,6 +19,7 @@
 
 ### Corrigé
 - Fichiers lâchés **sur une cue** de la liste (essai sur un vrai Mac) : refusés, seule la fine bande entre deux lignes acceptait le dépôt. Ils vont désormais juste après cette cue ; sur un groupe, dans le groupe, comme avant.
+- Fichiers glissés dans la **zone vide** de la liste (Linux réel) : le curseur montrait l'interdiction et le dépôt n'arrivait jamais, Qt refusant le survol d'une racine qui ne se déclare pas « déposable ». La correction de la préversion 3 n'avait été vérifiée qu'en appelant le modèle ; l'essai simule maintenant un vrai glisser (survol puis dépôt) sur la vue.
 - Plantage quand une sortie disparaît pendant la lecture (K50, Mac réel : casque Bluetooth éteint). Le système pouvait continuer d'appeler le rendu d'une sortie déclarée arrêtée, après que le moteur avait libéré les cues qui y jouaient. La sortie perdue est maintenant fermée avant toute libération.
 - Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.
 - TSan : `tst_enginehost` passe sans aucun rapport (203 auparavant, K29).
