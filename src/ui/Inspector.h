@@ -68,6 +68,9 @@ public:
     // Cues sélectionnées et cue courante ; à rappeler après chaque modification du projet.
     void showCues(const std::vector<CueId>& selection, CueId current);
     void setReadOnly(bool readOnly);
+    // K44 (décision de l'auteur, 2026-12-13) : la cue affichée joue ; ses changements ne
+    // s'appliqueront qu'à son prochain départ, et l'inspecteur le dit.
+    void setPlaying(bool playing);
     void flush(); // valide toute saisie en attente (champ ayant le focus, notes) pour la cue affichée
     CueId cue() const { return m_cue; }
 
@@ -100,6 +103,7 @@ private:
     QWidget* m_content = nullptr;
     QLabel* m_type = nullptr;
     QLabel* m_issues = nullptr;
+    QLabel* m_playingNotice = nullptr;
     QLineEdit* m_number = nullptr;
     QLineEdit* m_name = nullptr;
     QComboBox* m_color = nullptr;

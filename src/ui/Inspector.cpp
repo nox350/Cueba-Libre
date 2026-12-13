@@ -566,6 +566,8 @@ void registerBuiltinSections(InspectorSectionRegistry& registry)
 
 // ---- Inspecteur ----
 
+void Inspector::setPlaying(bool playing) { m_playingNotice->setVisible(playing); }
+
 Inspector::Inspector(CommandDispatcher& dispatcher, std::shared_ptr<const InspectorSectionRegistry> sections,
                      QWidget* parent)
     : QWidget(parent), m_dispatcher(dispatcher), m_sections(std::move(sections))
@@ -591,8 +593,13 @@ Inspector::Inspector(CommandDispatcher& dispatcher, std::shared_ptr<const Inspec
     m_issues->setObjectName(QStringLiteral("inspectorIssues"));
     m_issues->setWordWrap(true);
     m_issues->setStyleSheet(QStringLiteral("color: #dc3c3c;"));
+    m_playingNotice = new QLabel(QStringLiteral("Cette cue joue : les changements s'appliqueront à son prochain départ."), m_content);
+    m_playingNotice->setObjectName(QStringLiteral("inspectorPlayingNotice"));
+    m_playingNotice->setWordWrap(true);
+    m_playingNotice->setVisible(false);
     column->addWidget(m_type);
     column->addWidget(m_issues);
+    column->addWidget(m_playingNotice);
 
     auto* general = new QGroupBox(QStringLiteral("Général"), m_content);
     auto* gform = new QFormLayout(general);
