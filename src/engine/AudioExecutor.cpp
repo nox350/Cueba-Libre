@@ -242,11 +242,11 @@ std::unique_ptr<IPlaybackInstance> AudioExecutor::takePrepared(const Cue& cue) c
     return nullptr;
 }
 
-void AudioExecutor::panic() const
+void AudioExecutor::panic(Duration fade) const
 {
     m_prepared.clear();
     if (m_audio)
-        m_audio->panic(Duration(0));
+        m_audio->panic(fade);
 }
 
 } // namespace cueba

@@ -282,14 +282,22 @@ void CueEngine::stopAll()
     stopAllNow();
 }
 
-void CueEngine::panic()
+void CueEngine::panic(Duration fade)
 {
     // Pas de pump() d'abord : rien de ce qui était dû ne doit encore partir.
     m_now = std::max(m_now, m_clock.now());
-    m_executors->forEach([](const ICueExecutor& e) { e.panic(); }); // médias coupés d'abord, sans fondu
+    const bool second = m_panicFadeEnd && m_now < *m_panicFadeEnd; // second appui : on coupe
+    const Duration f = second || fade < Duration(0) ? Duration(0) : fade;
+    m_executors->forEach([f](const ICueExecutor& e) { e.panic(f); }); // médias d'abord
     stopAllNow();
     m_scheduler.clear();
-    emitEvent(EngineEvent::Type::Panic, {}, QStringLiteral("PANIC : toutes les cues sont arrêtées."));
+    m_panicFadeEnd = f > Duration(0) ? std::optional<ClockTime>(m_now + f) : std::nullopt;
+    emitEvent(EngineEvent::Type::Panic, {},
+              f > Duration(0) ? QStringLiteral("PANIC : toutes les cues sont arrêtées, le son baisse en %1 s ; un second "
+                                               "PANIC coupe tout aussitôt.")
+                                    .arg(QString::number(std::chrono::duration<double>(f).count(), 'f', 1))
+              : second        ? QStringLiteral("PANIC : second appui, tout est coupé.")
+                              : QStringLiteral("PANIC : toutes les cues sont arrêtées."));
 }
 
 void CueEngine::pause(CueId cue)

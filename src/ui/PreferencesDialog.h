@@ -12,6 +12,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
@@ -74,6 +75,7 @@ private:
     QCheckBox* m_confirmDelete = nullptr;
     QCheckBox* m_lockSeekBar = nullptr;
     QSpinBox* m_increment = nullptr;
+    QDoubleSpinBox* m_panicFade = nullptr;
     QTableWidget* m_table = nullptr;
     std::map<QString, int> m_rows;
     QLabel* m_problems = nullptr;

@@ -111,8 +111,9 @@ public:
         (void)cue;
         (void)project;
     }
-    // PANIC : couper immédiatement tout ce que cet exécuteur fait sortir (médias).
-    virtual void panic() const {}
+    // PANIC : faire taire tout ce que cet exécuteur fait sortir (médias), en « fade » (0 : coupure
+    // immédiate, qui interrompt aussi un fondu de PANIC en cours).
+    virtual void panic(Duration fade) const { (void)fade; }
 };
 
 class ExecutorRegistry {

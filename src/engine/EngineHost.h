@@ -64,7 +64,7 @@ public:
     void start(CueId cue);
     void stop(CueId cue);
     void stopAll();
-    void panic();
+    void panic(Duration fade = Duration(0)); // voir CueEngine::panic
     void pause(CueId cue);
     void resume(CueId cue);
     void pauseAll();

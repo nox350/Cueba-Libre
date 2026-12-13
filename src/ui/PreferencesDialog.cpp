@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -73,6 +74,16 @@ void PreferencesDialog::buildGeneral(QTabWidget* tabs)
     m_lockSeekBar->setToolTip(QStringLiteral("Contre les sauts accidentels : la barre du panneau ne répond qu'après un clic "
                                              "sur son cadenas, pour un seul saut. Le champ « Aller à » reste actif."));
     form->addRow(m_lockSeekBar);
+    m_panicFade = new QDoubleSpinBox(page);
+    m_panicFade->setObjectName(QStringLiteral("prefPanicFade"));
+    m_panicFade->setRange(0.0, 10.0);
+    m_panicFade->setDecimals(1);
+    m_panicFade->setSingleStep(0.5);
+    m_panicFade->setSuffix(QStringLiteral(" s"));
+    m_panicFade->setValue(m_original.panicFadeMs / 1000.0);
+    m_panicFade->setToolTip(QStringLiteral("Premier appui sur PANIC : toutes les cues s'arrêtent et le son baisse pendant cette "
+                                           "durée. Un second appui pendant le fondu coupe tout aussitôt. 0 : coupure immédiate."));
+    form->addRow(QStringLiteral("Fondu de PANIC :"), m_panicFade);
     tabs->addTab(page, QStringLiteral("Général"));
 }
 
@@ -217,6 +228,7 @@ Preferences PreferencesDialog::preferences() const
     p.confirmDelete = m_confirmDelete->isChecked();
     p.lockSeekBarInShowMode = m_lockSeekBar->isChecked();
     p.numberIncrement = m_increment->value();
+    p.panicFadeMs = static_cast<int>(std::lround(m_panicFade->value() * 1000.0));
     p.shortcuts = storeShortcuts(m_shortcuts, m_original.shortcuts);
     return p;
 }

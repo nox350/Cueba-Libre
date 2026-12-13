@@ -771,6 +771,10 @@ public:
         if (m_s->voice < 0 || m_s->voiceDone || st == PlaybackState::Stopped || st == PlaybackState::Ended ||
             st == PlaybackState::Error)
             return;
+        // Fondu déjà en cours (STOP, PANIC en fondu) : il va jusqu'au bout ; seule une coupure
+        // immédiate l'interrompt (sinon l'arrêt des cues qui suit un PANIC en fondu le couperait).
+        if ((st == PlaybackState::Fading || st == PlaybackState::Stopping) && mode != StopMode::Immediate)
+            return;
         const Duration f = mode == StopMode::Immediate ? Duration(0) : (fade.count() > 0 ? fade : m_s->spec.fadeOut);
         MixerCommand c;
         c.type = MixerCommand::Type::Stop;
@@ -1035,6 +1039,16 @@ void AudioEngine::setMasterLevel(double db)
 void AudioEngine::panic(Duration fade)
 {
     d->checkOwner();
+    {
+        // Les instances le savent : un STOP qui suit ne relance pas un autre fondu (voir stop()).
+        std::lock_guard lock(d->sourcesMutex);
+        for (auto& s : d->sources)
+            if (s->voice >= 0 && !s->voiceDone && s->state != PlaybackState::Stopped && s->state != PlaybackState::Ended
+                && s->state != PlaybackState::Error)
+                s->state = fade > Duration(0) && (s->state == PlaybackState::Running || s->state == PlaybackState::Fading)
+                               ? PlaybackState::Fading
+                               : PlaybackState::Stopping;
+    }
     std::lock_guard lock(d->devicesMutex);
     for (auto& [id, o] : d->outputs)
         if (o->mixer) {

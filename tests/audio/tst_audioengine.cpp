@@ -885,6 +885,38 @@ private slots:
         QCOMPARE(lines.size(), 1);
     }
 
+    void panicWithFadeIsNotCutByTheStopsThatFollowAndASecondPanicCuts()
+    {
+        // 0.3.1 (décision de l'auteur) : PANIC en fondu. L'arrêt des cues qui suit aussitôt (fondu
+        // de sortie de la cue, ici nul) ne coupe pas ce fondu ; un PANIC sans fondu, si.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto spec = r.spec(m_long);
+        spec.loop.count = 0;
+        auto a = std::move(r.engine->createInstance(spec)).value();
+        QVERIFY(a->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return a->snapshot().state == PlaybackState::Running; }));
+        std::vector<float> out;
+        r.renderUntil("carte-a", [] { return false; }, 4, &out);
+        const size_t before = out.size() / 2;
+        r.engine->panic(Duration(200000)); // 9 600 trames
+        a->stop(StopMode::Fade, Duration(0)); // ce que fait la fin de la cue juste après
+        r.renderUntil("carte-a", [] { return false; }, 20, &out); // 4 800 trames : mi-fondu
+        const auto peak = [&](size_t from, size_t to) {
+            float m = 0;
+            for (size_t f = from; f < to && f * 2 < out.size(); ++f)
+                m = std::max(m, std::fabs(out[f * 2]));
+            return m;
+        };
+        QVERIFY2(peak(before + 2000, before + 2600) > 0.1f, "le fondu continue (pas de coupure par le STOP)");
+        QVERIFY(a->snapshot().state == PlaybackState::Fading);
+        const size_t cut = out.size() / 2;
+        r.engine->panic(Duration(0)); // second appui
+        r.renderUntil("carte-a", [] { return false; }, 4, &out);
+        QCOMPARE(peak(cut + 240, out.size() / 2), 0.0f); // coupé dès le rendu suivant
+        QVERIFY(r.renderUntil("carte-a", [&] { return a->snapshot().state == PlaybackState::Stopped; }));
+    }
+
     void panicAndErrors()
     {
         Rig r;
