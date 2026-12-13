@@ -242,7 +242,6 @@ private slots:
         qInfo("Réveils : %d, retard moyen %lld µs, maximal %lld µs, %d de 5 ms ou plus", stats.count,
               static_cast<long long>(stats.total.count() / std::max(stats.count, 1)),
               static_cast<long long>(stats.worst.count()), stats.late);
-        QVERIFY(stats.count >= 100);
         for (const CueId& c : cues)
             QCOMPARE(b->count(EngineEvent::Type::Finished, c), 1);
         if (stats.late > 0 && qEnvironmentVariable("GITHUB_ACTIONS") == QLatin1String("true"))
@@ -251,6 +250,7 @@ private slots:
                                  .arg(stats.late)
                                  .arg(stats.worst.count())));
         QCOMPARE(stats.late, 0);
+        QVERIFY(stats.count >= 100); // réveils ponctuels : les échéances ne se regroupent pas
     }
 
     void wakeupStatsCountsLateWakeups()
