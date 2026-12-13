@@ -9,6 +9,7 @@
 #include <QEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QFontDatabase>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QResizeEvent>
@@ -88,7 +89,11 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     m_targetTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_targetTimes = new QLabel(this);
     m_targetTimes->setObjectName(QStringLiteral("transportTimesLabel"));
-    m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;"));
+    // Police à chasse fixe du système (macOS n'a pas de famille « monospace » : Qt la cherchait
+    // au démarrage, 60 à 90 ms perdues d'après les journaux du Mac).
+    QFont times = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    times.setPixelSize(16);
+    m_targetTimes->setFont(times);
     // Barre de la cible, qui sert aussi à s'y déplacer (6b) ; cadenas (Mode Spectacle, préférence) ;
     // « Aller à » ; « Relancer à… » après un échec.
     m_targetBar = new SeekBar(this);
@@ -188,7 +193,7 @@ void ControlPanel::setTarget(const std::optional<TargetView>& view)
     // Sélection (aucune cue ne joue) : atténuée, pour ne jamais la confondre avec une cible.
     const QString muted = QStringLiteral("color: #%1;").arg(theme::kMuted, 6, 16, QLatin1Char('0'));
     m_targetTitle->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold;") + (live ? QString() : muted));
-    m_targetTimes->setStyleSheet(QStringLiteral("font-size: 16px; font-family: monospace;") + (live ? QString() : muted));
+    m_targetTimes->setStyleSheet(live ? QString() : muted);
     m_targetCue = view && !selection ? view->cueId : QString();
     const bool seekable = live && view->passLength.has_value();
     m_targetBar->setSeekLength(seekable ? view->passLength : std::nullopt);

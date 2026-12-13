@@ -792,6 +792,8 @@ void MainWindow::updateActions()
 {
     const Project& p = m_dispatcher->project();
     const bool editing = m_dispatcher->mode() != AppMode::Show;
+    if (m_inspector) // K44 : changement d'une cue qui joue = au prochain départ (dit dans l'inspecteur)
+        m_inspector->setPlaying(editing && !currentCue().isNull() && m_engine->state(currentCue()) != CueRunState::Idle);
     m_new->setEnabled(editing);
     m_open->setEnabled(editing);
     for (QAction* a : m_createActions)

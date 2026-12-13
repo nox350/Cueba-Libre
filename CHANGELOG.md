@@ -3,6 +3,7 @@
 ## [Non publié] — 0.3.1 (en préparation : correction K36, puis retours des essais Mac)
 ### Ajouté
 - Un fichier déposé n'importe où dans la fenêtre (et pas seulement sur la liste) s'ajoute à la fin de la liste courante (demande de l'essai sur un vrai Mac).
+- L'inspecteur signale qu'une cue en cours ne prend ses changements qu'à son prochain départ (K44, décision de l'auteur).
 - **PANIC en fondu** : le premier appui arrête toutes les cues et baisse le son pendant la durée réglée dans les Préférences (1 s par défaut) ; un second appui pendant le fondu coupe tout. Clé facultative `panicFadeMs` des préférences. Un STOP qui suit un fondu en cours ne le relance plus et ne le coupe plus (décision de l'auteur après l'essai sur un vrai Mac).
 - Fichier › Fichiers récents, et derniers dossiers retenus (projets ; fichiers audio choisis par « Choisir… »), dans les préférences de la machine : clés facultatives `recentProjects` et `lastFolders`, sans changement de version du fichier de préférences (demande de l'essai sur un vrai Mac).
 
@@ -12,6 +13,7 @@
 - Le fondu de sortie d'une cue Audio s'entend aussi à sa fin naturelle : fin du fichier ou de la zone raccourcie, à la dernière passe (K46, trouvé lors de l'essai sur un vrai Mac). Jusqu'ici, il ne servait qu'au STOP.
 - Les toutes dernières trames d'un fichier pouvaient être perdues quand le décodage finissait avant qu'elles soient rendues (`SourceReader::finished()`).
 - macOS : double-clic sur un projet `.cueba`, l'application s'ouvrait sans le projet (K43, essai sur un vrai Mac). L'événement d'ouverture est capté dès le démarrage et gardé jusqu'à ce que la fenêtre soit prête ; chaque demande est notée au journal.
+- macOS : la police à chasse fixe des temps du panneau du haut est celle du système ; Qt cherchait au démarrage une famille « monospace » absente du Mac (60 à 90 ms perdues, vu dans les journaux du Mac).
 - Préversion d'essai `essai-0.3.1-1` publiée (correction K36 seulement), pour un essai E3/E4 sous Windows.
 
 ## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)

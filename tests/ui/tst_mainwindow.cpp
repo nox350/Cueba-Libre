@@ -3015,6 +3015,23 @@ private slots:
         QCOMPARE(fake->panics, (std::vector<Duration>{std::chrono::milliseconds(2500), Duration(0)}));
     }
 
+    void inspectorSaysChangesApplyAtTheNextStart()
+    {
+        // K44 (décision de l'auteur) : une cue qui joue garde la copie figée à son départ ;
+        // l'inspecteur le dit tant qu'elle joue, en Mode Édition.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId wait = w.currentCue();
+        setWaitDuration(w, wait, QStringLiteral("30"));
+        auto* notice = w.findChild<QLabel*>(QStringLiteral("inspectorPlayingNotice"));
+        QVERIFY(notice && notice->isHidden());
+        w.engine().start(wait);
+        QTRY_VERIFY(!notice->isHidden());
+        QVERIFY(notice->text().contains(QStringLiteral("prochain départ")));
+        w.engine().stop(wait);
+        QTRY_VERIFY(notice->isHidden());
+    }
+
     void showModeIsVisibleAndClosesEditors()
     {
         MainWindow w;
