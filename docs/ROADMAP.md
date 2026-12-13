@@ -209,6 +209,9 @@ Critères :
 - [x] V3. Aucun composant GPL ni non libre dans les paquets ; licences jointes. *2026-12-12 : textes joints et contrôlés sur les trois systèmes ; liste des modules Qt revue sous Linux (SBOM) ; à cocher avec la 0.3, quand les archives source seront jointes à la version. 2026-12-13 : archives source jointes à la 0.3.0, empreintes vérifiées.*
 - [x] V4. Trois paquets installables publiés pour la 0.3, avec ce qui a été testé où. *2026-12-13 : version [0.3.0](https://github.com/nox350/Cueba-Libre/releases/tag/v0.3.0) publiée (cinq paquets, sept archives source et leurs empreintes).*
 
+## Version 0.3.1 (corrections, en préparation)
+Décidé avec l'auteur le 2026-12-13 : la 0.3.1 regroupe la correction de K36 (Windows) et les corrections tirées des premiers essais sur un vrai Mac ; elle sort quand ces essais sont faits. Elle se prépare sur la branche `version-0.3`, partie de `v0.3.0`, qui ne reçoit que des corrections (reportées aussi sur `main`) ; la phase 4 avance sur `main` en parallèle. Fait : K36 corrigé dans le code (2026-12-13), à vérifier par un essai E3/E4 sur le PC Windows de l'auteur.
+
 ## Phase 4 — Moteur vidéo, sorties multiples, transport déporté
 Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu par Qt RHI (décision de l'auteur, 2026-12-13 : Direct3D, Metal, OpenGL ou Vulkan selon le système, et une préférence « Moteur graphique »), gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.
 
