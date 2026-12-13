@@ -212,6 +212,13 @@ Critères :
 ## Version 0.3.1 (corrections, en préparation)
 Décidé avec l'auteur le 2026-12-13 : la 0.3.1 regroupe la correction de K36 (Windows) et les corrections tirées des premiers essais sur un vrai Mac ; elle sort quand ces essais sont faits. Elle se prépare sur la branche `version-0.3`, partie de `v0.3.0`, qui ne reçoit que des corrections (reportées aussi sur `main`) ; la phase 4 avance sur `main` en parallèle. Fait : K36 corrigé dans le code (2026-12-13), à vérifier par un essai E3/E4 sur le PC Windows de l'auteur.
 
+Contenu décidé avec l'auteur le 2026-12-13, après le premier essai sur un vrai Mac :
+- défauts : K43 (double-clic sur un projet sous macOS), K44 (routage en direct sous macOS), K45 (colonne Durée), K46 (fondu de sortie à la fin naturelle de la cue), K47 (décalage entre deux cues lancées ensemble) ;
+- petites demandes : déposer un fichier n'importe où dans la fenêtre (ajouté en fin de liste) ; dernier dossier mémorisé ; menu « Fichiers récents » ; Tout arrêter / PANIC en fondu (un clic : fondu, deux clics : arrêt sec) ; bouton Pause dans la fenêtre (demande de l'auteur).
+
+## Personnalisation de l'interface (demande de l'auteur, 2026-12-13, date à fixer)
+Plutôt que des options figées : une interface réglable **en direct, telle qu'elle apparaît** (WYSIWYG). Boutons de commande choisis et placés par l'utilisateur (Pause par exemple), panneaux et vumètres affichés ou non, colonnes au choix, taille de l'affichage (régie loin de l'écran), interface sobre (rien qui attire l'œil inutilement, couleurs moins voyantes). Disposition enregistrée dans les préférences de la machine, modifiable seulement en Mode Édition. Proposition : après la phase 7, quand vidéo, éclairage et timeline auront apporté leurs commandes, pour ne pas refaire l'éditeur à chaque phase.
+
 ## Phase 4 — Moteur vidéo, sorties multiples, transport déporté
 Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu par Qt RHI (décision de l'auteur, 2026-12-13 : Direct3D, Metal, OpenGL ou Vulkan selon le système, et une préférence « Moteur graphique »), gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.
 
@@ -224,7 +231,7 @@ Moteur d'éclairage, univers DMX en nombre non borné, Art-Net, sACN.
 RtMidi (MIDI entrant/sortant, apprentissage), OSC entrant/sortant, timecode. Déclenchement à une heure d'horloge, à côté du timecode (demandé le 2026-11-23). Cas à définir à ce moment-là : heure déjà passée, changement de l'horloge du PC, heure d'été ou d'hiver.
 
 ## Phase 7 — Timeline, Cue Cart, automatisation avancée
-Éditeur de timeline multipiste, groupes Timeline, Cue Cart, auto-continue/auto-follow avancés, cues Fade, Load, Reset, GoTo.
+Éditeur de timeline multipiste, groupes Timeline, Cue Cart, auto-continue/auto-follow avancés, cues Fade, Load, Reset, GoTo. Retours du premier essai Mac (2026-12-13), placés ici avec l'accord de l'auteur : barre de défilement d'un groupe qui déplace toutes ses cues (K48) ; modification commune de plusieurs cues sélectionnées ; forme d'onde des fichiers, Début et Fin réglés au curseur sur cette forme d'onde, fondus visibles.
 
 ## Phase 8 — Mode Répétition et régie intégrée
 Mode Répétition (sorties réelles et automatismes externes inactifs, dans la logique), régie intégrée (section 31).
