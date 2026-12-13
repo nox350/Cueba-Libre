@@ -2450,8 +2450,21 @@ private slots:
             auto* spin = qobject_cast<QDoubleSpinBox*>(win->devicesTable()->cellWidget(0, 7));
             QVERIFY(spin);
             QCOMPARE(spin->value(), 0.0);
-            spin->setValue(-1.25);
+            // Flèches : rien n'est appliqué pas à pas, une seule fois après la pause.
+            spin->stepUp();
+            spin->stepUp();
+            QVERIFY(!audio->latencyCorrections.contains(razer.persistentId));
+            QTRY_COMPARE(audio->latencyCorrections[razer.persistentId], Duration(200));
+            // Saisie validée par Entrée : appliquée tout de suite, et Entrée n'actionne aucun bouton
+            // de la fenêtre (avant : « Ajouter une sortie » ajoutait une sortie au projet).
+            const std::size_t outputs = w.dispatcher().project().audioOutputs().size();
+            win->show();
+            spin->setFocus();
+            spin->findChild<QLineEdit*>()->selectAll();
+            QTest::keyClicks(spin, spin->locale().toString(-1.25, 'f', 2));
+            QTest::keyClick(spin, Qt::Key_Return);
             QCOMPARE(audio->latencyCorrections[razer.persistentId], Duration(-1250));
+            QCOMPARE(w.dispatcher().project().audioOutputs().size(), outputs);
             QCOMPARE(PreferencesStore().load().latencyCorrectionsUs.at(razer.persistentId), std::int64_t(-1250));
             win->refreshNow();
             QCOMPARE(qobject_cast<QDoubleSpinBox*>(win->devicesTable()->cellWidget(0, 7))->value(), -1.25);

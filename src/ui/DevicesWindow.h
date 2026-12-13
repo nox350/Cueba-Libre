@@ -8,6 +8,7 @@
 
 #include <functional>
 
+class QKeyEvent;
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -49,6 +50,9 @@ public:
 
 signals:
     void failed(const QString& message);
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
     enum DeviceColumn { DevName, DevState, DevChannels, DevChannelNames, DevFormat, DevXruns, DevUsedBy, DevCorrection, DevColumnCount };

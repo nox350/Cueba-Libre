@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
@@ -21,6 +22,8 @@
 namespace cueba::ui {
 
 namespace {
+
+constexpr int kCorrectionSettleMs = 600; // pause des flèches avant d'appliquer la correction
 
 QTableWidgetItem* textItem(const QString& text, const QString& tip = {})
 {
@@ -147,6 +150,18 @@ void DevicesWindow::refresh()
     QTimer::singleShot(0, this, &DevicesWindow::refreshNow);
 }
 
+void DevicesWindow::keyPressEvent(QKeyEvent* event)
+{
+    // Entrée valide le champ en cours (correction du retard, etc.) et rien d'autre : sans cela,
+    // QDialog l'envoie au bouton par défaut (« Ajouter une sortie »). Un bouton qui a le focus
+    // traite Entrée lui-même, avant ce passage.
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        event->accept();
+        return;
+    }
+    QDialog::keyPressEvent(event);
+}
+
 void DevicesWindow::refreshNow()
 {
     m_refreshPending = false;
@@ -240,11 +255,27 @@ void DevicesWindow::fillDevices()
             spin->setSingleStep(0.1);
             spin->setSuffix(QStringLiteral(" ms"));
             spin->setKeyboardTracking(false);
-            connect(spin, &QDoubleSpinBox::valueChanged, this, [this, spin](double ms) {
+            // Appliquée à la fin de la saisie (Entrée, sortie du champ) ou après une pause des
+            // flèches et de la molette : une seule application, pas une par pas de 0,1 ms.
+            auto* settle = new QTimer(spin);
+            settle->setSingleShot(true);
+            settle->setInterval(kCorrectionSettleMs);
+            const auto apply = [this, spin, settle] {
+                settle->stop();
                 if (m_filling || !m_c.setLatencyCorrection)
                     return;
-                report(m_c.setLatencyCorrection(spin->property("device").toString(), Duration(std::llround(ms * 1000.0))));
+                const QString device = spin->property("device").toString();
+                const Duration value(std::llround(spin->value() * 1000.0));
+                if (m_c.latencyCorrection && m_c.latencyCorrection(device) == value)
+                    return;
+                report(m_c.setLatencyCorrection(device, value));
+            };
+            connect(spin, &QDoubleSpinBox::valueChanged, settle, [this, settle] {
+                if (!m_filling)
+                    settle->start();
             });
+            connect(settle, &QTimer::timeout, this, apply);
+            connect(spin, &QDoubleSpinBox::editingFinished, this, apply);
             m_devices->setCellWidget(r, DevCorrection, spin);
         }
         if (!spin->hasFocus() && m_c.latencyCorrection)
