@@ -158,7 +158,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     unlockSeek->setObjectName(QStringLiteral("actionUnlockSeekBar"));
     onTriggered(unlockSeek, [] {}); // le panneau (dé)verrouille sa barre ; ici : la saisie en cours d'abord
     m_controlPanel = new ControlPanel(
-        {m_go, m_stop, m_stopAll, m_panic, m_previous, m_next, m_resetPeaks, m_restartAtFailure, unlockSeek}, this);
+        {m_go, m_stop, m_stopAll, m_panic, m_previous, m_next, m_resetPeaks, m_restartAtFailure, unlockSeek, m_pauseTarget,
+         m_pauseAllToggle},
+        this);
     auto* controlDock = new QDockWidget(QStringLiteral("Commandes générales"), this);
     controlDock->setObjectName(QStringLiteral("controlDock"));
     controlDock->setWidget(m_controlPanel);
@@ -656,6 +658,10 @@ void MainWindow::buildMenus()
                            QStringLiteral("pauseAll"), &MainWindow::actPauseAll);
     m_resumeAll = addAction(run, QStringLiteral("actionResumeAll"), QStringLiteral("Tout reprendre"),
                             QStringLiteral("resumeAll"), &MainWindow::actResumeAll);
+    m_pauseTarget = addAction(run, QStringLiteral("actionPauseTarget"), QStringLiteral("Pause cible"), {},
+                              &MainWindow::actTogglePauseTarget);
+    m_pauseAllToggle = addAction(run, QStringLiteral("actionPauseAllToggle"), QStringLiteral("Tout en pause"), {},
+                                 &MainWindow::actTogglePauseAll);
     m_restart = addAction(run, QStringLiteral("actionRestart"), QStringLiteral("Redémarrer la sélection"),
                           QStringLiteral("restart"), &MainWindow::actRestart);
     run->addSeparator();
@@ -829,6 +835,12 @@ void MainWindow::updateActions()
     m_resumeSelection->setEnabled(selectedPaused);
     m_pauseAll->setEnabled(m_engine->hasActiveCues());
     m_resumeAll->setEnabled(anyPaused);
+    // Boutons du panneau (0.3.1) : ils disent ce qu'ils feront.
+    const CueRunState targetState = m_target.isNull() ? CueRunState::Idle : m_engine->state(m_target);
+    m_pauseTarget->setEnabled(targetState != CueRunState::Idle);
+    m_pauseTarget->setText(targetState == CueRunState::Paused ? QStringLiteral("Reprendre la cible") : QStringLiteral("Pause cible"));
+    m_pauseAllToggle->setEnabled(m_engine->hasActiveCues());
+    m_pauseAllToggle->setText(everythingPaused() ? QStringLiteral("Tout reprendre") : QStringLiteral("Tout en pause"));
     m_restart->setEnabled(!selection.empty());
     // Étape 6b : actions d'exploitation, actives aussi en Mode Spectacle.
     {
@@ -1969,6 +1981,31 @@ void MainWindow::actResume()
 }
 
 void MainWindow::actPauseAll() { m_engine->pauseAll(); }
+
+bool MainWindow::everythingPaused() const
+{
+    const auto& active = m_engine->status().active;
+    return !active.empty()
+           && std::all_of(active.begin(), active.end(), [](const auto& entry) { return entry.second == CueRunState::Paused; });
+}
+
+void MainWindow::actTogglePauseTarget()
+{
+    if (m_target.isNull())
+        return;
+    if (m_engine->state(m_target) == CueRunState::Paused)
+        m_engine->resume(m_target);
+    else
+        m_engine->pause(m_target);
+}
+
+void MainWindow::actTogglePauseAll()
+{
+    if (everythingPaused())
+        m_engine->resumeAll();
+    else
+        m_engine->pauseAll();
+}
 void MainWindow::actResumeAll() { m_engine->resumeAll(); }
 
 void MainWindow::actRestart()

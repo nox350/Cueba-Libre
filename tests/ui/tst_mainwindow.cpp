@@ -313,10 +313,12 @@ private slots:
             QVERIFY(menuAction->menu());
             visit(menuAction->menu());
         }
-        // Fichier 6 (Regrouper pour l'export depuis l'étape 7b), Édition 9, Cue 15 (Rechercher les
-        // fichiers manquants depuis l'étape 7) + 7 couleurs, Exécution 15 (Réinitialiser les crêtes
-        // depuis l'étape 6a ; Aller à, Lancer à, Relancer à depuis la 6b.3), Mode 3, Affichage 4, Fenêtre 1 (Périphériques depuis la 6c.3)
-        QCOMPARE(count, 60);
+        // Fichier 6 (Regrouper pour l'export depuis l'étape 7b ; Fichiers récents caché tant qu'il
+        // est vide), Édition 9, Cue 15 (Rechercher les fichiers manquants depuis l'étape 7) + 7
+        // couleurs, Exécution 17 (Réinitialiser les crêtes depuis l'étape 6a ; Aller à, Lancer à,
+        // Relancer à depuis la 6b.3 ; Pause cible et Tout en pause depuis la 0.3.1), Mode 3,
+        // Affichage 4, Fenêtre 1 (Périphériques depuis la 6c.3)
+        QCOMPARE(count, 62);
         count = 0;
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
@@ -3015,6 +3017,43 @@ private slots:
         QCOMPARE(fake->panics, (std::vector<Duration>{std::chrono::milliseconds(2500), Duration(0)}));
     }
 
+    void pauseButtonsForTheTargetAndForEverything()
+    {
+        // 0.3.1 (décision de l'auteur) : deux boutons dans le panneau du haut, « Pause cible » et
+        // « Tout en pause », qui disent ce qu'ils feront ; actifs en Mode Spectacle.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId a = w.currentCue();
+        setWaitDuration(w, a, QStringLiteral("30"));
+        QVERIFY(w.createCue(cuetype::Wait).ok());
+        const CueId b = w.currentCue();
+        setWaitDuration(w, b, QStringLiteral("30"));
+        auto* panel = w.findChild<ControlPanel*>();
+        auto* target = panel->findChild<QToolButton*>(QStringLiteral("pauseTargetButton"));
+        auto* all = panel->findChild<QToolButton*>(QStringLiteral("pauseAllButton"));
+        QVERIFY(target && all);
+        QCOMPARE(target->defaultAction(), action(w, "actionPauseTarget"));
+        QVERIFY(!target->isEnabled() && !all->isEnabled()); // rien ne joue
+        w.enterShowMode();
+        w.engine().start(a);
+        w.engine().start(b);
+        w.setTransportTargetForTest(a);
+        QTRY_VERIFY(target->isEnabled() && all->isEnabled());
+        QCOMPARE(target->text(), QStringLiteral("Pause cible"));
+        target->click();
+        QTRY_COMPARE(w.engine().state(a), CueRunState::Paused);
+        QCOMPARE(w.engine().state(b), CueRunState::Running); // l'autre continue
+        QTRY_COMPARE(target->text(), QStringLiteral("Reprendre la cible"));
+        QCOMPARE(all->text(), QStringLiteral("Tout en pause"));
+        all->click();
+        QTRY_COMPARE(w.engine().state(b), CueRunState::Paused);
+        QTRY_COMPARE(all->text(), QStringLiteral("Tout reprendre"));
+        all->click();
+        QTRY_VERIFY(w.engine().state(a) == CueRunState::Running && w.engine().state(b) == CueRunState::Running);
+        QTRY_COMPARE(all->text(), QStringLiteral("Tout en pause"));
+        QCOMPARE(target->text(), QStringLiteral("Pause cible"));
+    }
+
     void inspectorSaysChangesApplyAtTheNextStart()
     {
         // K44 (décision de l'auteur) : une cue qui joue garde la copie figée à son départ ;
@@ -3498,7 +3537,7 @@ private slots:
         auto* panel = w.findChild<QWidget*>(QStringLiteral("controlPanel"));
         QVERIFY(panel);
         const auto buttons = panel->findChildren<QToolButton*>();
-        QCOMPARE(buttons.size(), 9); // dont « Réinitialiser les crêtes » (6a), le cadenas et « Relancer à… » (6b)
+        QCOMPARE(buttons.size(), 11); // dont « Réinitialiser les crêtes » (6a), le cadenas et « Relancer à… » (6b), les deux Pause (0.3.1)
         const QMetaMethod triggered = QMetaMethod::fromSignal(&QAction::triggered);
         for (QToolButton* b : buttons) {
             QVERIFY2(b->defaultAction(), qPrintable(b->objectName()));

@@ -4,6 +4,7 @@
 ### Ajouté
 - Un fichier déposé n'importe où dans la fenêtre (et pas seulement sur la liste) s'ajoute à la fin de la liste courante (demande de l'essai sur un vrai Mac).
 - L'inspecteur signale qu'une cue en cours ne prend ses changements qu'à son prochain départ (K44, décision de l'auteur).
+- Boutons « Pause cible » et « Tout en pause » dans le panneau du haut, qui basculent en « Reprendre la cible » et « Tout reprendre » (demande de l'auteur).
 - **PANIC en fondu** : le premier appui arrête toutes les cues et baisse le son pendant la durée réglée dans les Préférences (1 s par défaut) ; un second appui pendant le fondu coupe tout. Clé facultative `panicFadeMs` des préférences. Un STOP qui suit un fondu en cours ne le relance plus et ne le coupe plus (décision de l'auteur après l'essai sur un vrai Mac).
 - Fichier › Fichiers récents, et derniers dossiers retenus (projets ; fichiers audio choisis par « Choisir… »), dans les préférences de la machine : clés facultatives `recentProjects` et `lastFolders`, sans changement de version du fichier de préférences (demande de l'essai sur un vrai Mac).
 

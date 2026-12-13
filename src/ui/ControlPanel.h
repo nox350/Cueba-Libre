@@ -34,6 +34,9 @@ public:
         QAction* resetPeaks; // réinitialiser les crêtes et les témoins d'écrêtage
         QAction* restartAtFailure = nullptr; // « Relancer à… » (6b) : bouton visible quand l'action est permise
         QAction* unlockSeekBar = nullptr;    // cadenas de la barre de saut (6b), cochable
+        // 0.3.1 (décision de l'auteur) : « Pause cible » et « Tout en pause », qui basculent en « Reprendre ».
+        QAction* pauseTarget = nullptr;
+        QAction* pauseAll = nullptr;
     };
     ControlPanel(const Actions& actions, QWidget* parent = nullptr);
 

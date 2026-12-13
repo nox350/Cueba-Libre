@@ -46,6 +46,11 @@ ControlPanel::ControlPanel(const Actions& actions, QWidget* parent) : QWidget(pa
     buttons->addWidget(bigButton(actions.stop, QStringLiteral("stopButton"), theme::kMuted, 90, this));
     buttons->addWidget(bigButton(actions.stopAll, QStringLiteral("stopAllButton"), theme::kWaiting, 110, this));
     buttons->addWidget(bigButton(actions.panic, QStringLiteral("panicButton"), theme::kShow, 110, this));
+    if (actions.pauseTarget && actions.pauseAll) {
+        buttons->addSpacing(16);
+        buttons->addWidget(bigButton(actions.pauseTarget, QStringLiteral("pauseTargetButton"), theme::kMuted, 150, this));
+        buttons->addWidget(bigButton(actions.pauseAll, QStringLiteral("pauseAllButton"), theme::kMuted, 150, this));
+    }
     buttons->addSpacing(16);
     buttons->addWidget(bigButton(actions.previous, QStringLiteral("previousButton"), theme::kMuted, 90, this));
     buttons->addWidget(bigButton(actions.next, QStringLiteral("nextButton"), theme::kMuted, 90, this));
