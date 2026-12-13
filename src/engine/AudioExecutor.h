@@ -30,7 +30,7 @@ public:
     std::unique_ptr<IPlaybackInstance> takePrepared(const Cue& cue) const;
     size_t preparedCount() const { return m_prepared.size(); }
 
-    static constexpr size_t kMaxPrepared = 4;
+    static constexpr size_t kMaxPrepared = 16; // deux GO d'avance de 8 cues (CueEngine::kMaxPreparedPerGo)
     static constexpr Duration kPollInterval{10000}; // relevé de l'état de la lecture : 10 ms
     static constexpr Duration kPositionLogInterval{5000000}; // position au journal : toutes les 5 s (6b)
 

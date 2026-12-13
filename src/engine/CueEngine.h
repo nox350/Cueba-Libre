@@ -107,6 +107,12 @@ public:
     static constexpr size_t kMaxTasksPerTick = 100000;
 
 private:
+    // K47 : préparation (préchargement des médias) de tout ce qu'un GO sur « first » lancera au
+    // même moment ou en chaîne : la cue, le contenu de ses groupes (parallèle : toutes ; séquentiel :
+    // la première), puis les sœurs que ses enchaînements lancent. Au plus kMaxPreparedPerGo cues.
+    void prepareGoSet(CueId first);
+    static constexpr size_t kMaxPreparedPerGo = 8;
+
     using RunId = std::uint64_t;
     class Record;
     friend class Record;
