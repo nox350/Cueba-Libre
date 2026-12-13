@@ -91,8 +91,11 @@ Les systèmes ralentissent parfois une application qu'on ne regarde pas (notamme
 ## E6 — Gauche et droite
 
 1. Avec un fichier **stéréo** sur la sortie « Principale » (casque, 2 canaux), sélectionner la cue. Dans l'inspecteur, section « Routage », le tableau montre « 0 » en gris sur la diagonale (Fichier 1 → Sortie 1, Fichier 2 → Sortie 2).
-2. GO : écouter, le casque à une main près de chaque oreille. Puis vider la case « Fichier 2 / Sortie 2 » (sélectionner la case, effacer, Entrée).
-3. **Attendu** : on n'entend plus que l'**oreille gauche**. Le bouton « Direct » remet le routage d'origine.
+2. GO : écouter, le casque à une main près de chaque oreille. Échap.
+3. Vider la case « Fichier 2 / Sortie 2 » (sélectionner la case, effacer, Entrée), puis GO.
+4. **Attendu** : on n'entend plus que l'**oreille gauche**. Le bouton « Direct » remet le routage d'origine.
+
+Une modification faite **pendant** la lecture ne s'applique qu'au prochain départ de la cue (décision du 2026-12-13 ; le direct viendra plus tard).
 
 À noter : gauche et droite étaient-ils dans le bon sens ?
 
