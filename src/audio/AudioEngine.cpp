@@ -289,13 +289,23 @@ struct AudioEngine::Impl {
             assert(expected == self && "AudioEngine : un seul thread propriétaire (moteur de cues)");
     }
 
-    // Synchronisation entre cartes : active dès que deux sorties au moins sont ouvertes.
+    // Sortie qui compte pour la synchronisation entre cartes : ouverte, et reliée par le patch
+    // actuel. Une carte qui n'est plus dans le patch reste ouverte (ses cues en cours finissent),
+    // mais ne retarde plus les départs (Mac réel, 2026-12-13 : sortie déplacée des haut-parleurs
+    // vers un casque Bluetooth, chaque GO attendait le casque, 0,22 s, sur une seule carte jouée).
+    bool synchronized(const OutputDevice& o) const
+    {
+        return o.handle >= 0 && !o.lost && o.mixer
+               && std::any_of(patch.begin(), patch.end(), [&](const AudioPatchEntry& e) { return e.devicePersistentId == o.id; });
+    }
+
+    // Synchronisation entre cartes : active dès que deux cartes du patch au moins sont ouvertes.
     bool multiDevice() const
     {
         std::lock_guard lock(devicesMutex);
         int open = 0;
         for (const auto& [id, o] : outputs)
-            if (o->handle >= 0 && !o->lost)
+            if (synchronized(*o))
                 ++open;
         return open >= 2;
     }
@@ -313,7 +323,7 @@ struct AudioEngine::Impl {
         {
             std::lock_guard lock(devicesMutex);
             for (const auto& [id, o] : outputs) {
-                if (o->handle < 0 || o->lost || !o->mixer)
+                if (!synchronized(*o))
                     continue;
                 const ClockFilter::State st = o->clockState();
                 if (!st.valid)

@@ -554,6 +554,63 @@ private slots:
         }
     }
 
+    void cardOutOfThePatchNoLongerDelaysTheStart()
+    {
+        // Mac réel (2026-12-13) : la sortie a été déplacée des haut-parleurs vers un casque
+        // Bluetooth ; les haut-parleurs restaient ouverts et chaque GO attendait le casque (0,22 s)
+        // comme s'il fallait synchroniser deux cartes. Seules les cartes du patch comptent.
+        const QString ramp = m_dir.filePath(QStringLiteral("ramp.wav"));
+        writeRamp(ramp);
+        Rig r;
+        r.backend->latencies = {{QStringLiteral("carte-a"), std::chrono::microseconds(3000)},
+                                {QStringLiteral("carte-b"), std::chrono::microseconds(200000)}};
+        QVERIFY(r.engine->applyPatch({entry("A", "carte-a", 0, 2), entry("B", "carte-b", 0, 2)}).ok());
+        double next[2] = {1e6, 1e6 + 1234.0};
+        const char* ids[2] = {"carte-a", "carte-b"};
+        std::vector<std::pair<double, float>> heardA;
+        int renders = 0;
+        const auto run = [&](double untilUs, bool keep) {
+            while (std::min(next[0], next[1]) < untilUs) {
+                const int c = next[0] <= next[1] ? 0 : 1;
+                r.clock.set(ClockTime(Duration(std::llround(next[c]))));
+                const auto out = r.backend->render(QString::fromLatin1(ids[c]), 240);
+                if (c == 0 && keep)
+                    for (int j = 0; j < 240; ++j)
+                        heardA.emplace_back(next[0] + j * 5000.0 / 240.0 + 3000.0, out[size_t(j) * (out.size() / 240)]);
+                next[c] += 5000.0;
+                if (++renders % 8 == 0)
+                    QTest::qWait(1);
+            }
+        };
+        // Délai entre l'ordre et le premier échantillon entendu sur « carte-a ».
+        const auto startDelayMs = [&]() -> double {
+            AudioSourceSpec sa = r.spec(ramp);
+            sa.output = AudioOutputId{QStringLiteral("A")};
+            auto pa = std::move(r.engine->createInstance(sa)).value();
+            if (!pa->load().ok())
+                return -1.0;
+            heardA.clear();
+            const double atUs = double(r.clock.now().time_since_epoch().count());
+            r.engine->beginStartGroup();
+            const bool started = pa->start(r.clock.now()).ok();
+            r.engine->endStartGroup();
+            if (!started)
+                return -1.0;
+            run(atUs + 400000.0, true);
+            for (const auto& [t, v] : heardA)
+                if (v != 0.0f)
+                    return (t - atUs) / 1000.0;
+            return -1.0;
+        };
+        run(12e6, false); // horloges filtrées établies (10 s)
+        const double both = startDelayMs();
+        QVERIFY2(both >= 200.0, qPrintable(QString::number(both))); // deux cartes du patch : on attend la plus lente
+        QVERIFY(r.engine->applyPatch({entry("A", "carte-a", 0, 2)}).ok()); // « carte-b » reste ouverte, hors du patch
+        run(next[0] + 500000.0, false);
+        const double alone = startDelayMs();
+        QVERIFY2(alone > 0.0 && alone < 30.0, qPrintable(QString::number(alone)));
+    }
+
     void snapshotGivesPositionWithinThePlayedPass()
     {
         // Étape 6a (progression) : la position est donnée dans la passe réellement jouée (et non
