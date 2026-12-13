@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Version minimale de macOS")
 
 project(CuebaLibre
-    VERSION 0.3.0
+    VERSION 0.3.1
     DESCRIPTION "Cueba - Libre : régie audiovisuelle et contrôle de spectacle"
     LANGUAGES C CXX)
 
