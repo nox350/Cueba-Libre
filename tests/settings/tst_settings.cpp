@@ -69,7 +69,7 @@ private slots:
         QCOMPARE(p.recentProjects.front(), QStringLiteral("/s/5.cueba"));
         QCOMPARE(p.recentProjects.count(QStringLiteral("/s/5.cueba")), 1);
         QCOMPARE(p.recentProjects.size(), kMaxRecentProjects);
-        QCOMPARE(p.lastProjectFolder, QStringLiteral("/s"));
+        QCOMPARE(p.lastProjectFolder, QFileInfo(QStringLiteral("/s/5.cueba")).absolutePath()); // « C:/s » sous Windows
     }
 
     void futureVersionAndCorruptionAreNeverOverwritten()
