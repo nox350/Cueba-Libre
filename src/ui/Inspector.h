@@ -111,6 +111,8 @@ private:
     QLineEdit* m_preWait = nullptr;
     QLineEdit* m_postWait = nullptr;
     QComboBox* m_continue = nullptr;
+    QComboBox* m_startMode = nullptr; // 0.3.1 : réglage de l'enchaînement de la précédente, vu d'ici
+    CueId m_startFrom;                // cue dont « Départ de cette cue » règle l'enchaînement
     QLabel* m_continueRule = nullptr;
     QLineEdit* m_description = nullptr;
     QPlainTextEdit* m_notes = nullptr;

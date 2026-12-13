@@ -102,6 +102,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     m_view->header()->setSectionResizeMode(CueTreeModel::Name, QHeaderView::Stretch);
     m_view->setColumnWidth(CueTreeModel::Number, 160);
     // Durée et État (temps écoulé / restant, passage) : assez larges pour ne pas être coupés.
+    m_view->setColumnWidth(CueTreeModel::Start, 110);
     m_view->setColumnWidth(CueTreeModel::Type, 90);
     m_view->setColumnWidth(CueTreeModel::PreWait, 85);
     m_view->setColumnWidth(CueTreeModel::Action, 130);

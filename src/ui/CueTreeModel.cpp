@@ -8,6 +8,7 @@
 #include "TimeText.h"
 #include "commands/CueCommands.h"
 #include "model/BuiltinCueTypes.h"
+#include "model/Continuation.h"
 
 #include "project/ProjectFormat.h"
 
@@ -284,6 +285,7 @@ QVariant CueTreeModel::headerData(int section, Qt::Orientation orientation, int 
     switch (section) {
     case Number: return QStringLiteral("Numéro");
     case Name: return QStringLiteral("Nom");
+    case Start: return QStringLiteral("Départ");
     case Type: return QStringLiteral("Type");
     case PreWait: return QStringLiteral("Pré-attente");
     case Action: return QStringLiteral("Action");
@@ -383,6 +385,18 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             const ICueType* type = m_project->types().find(cue.type());
             return type ? type->displayName() : QStringLiteral("Inconnu (%1)").arg(cue.type());
         }
+        case Start: {
+            // 0.3.1 : comment la cue démarre sans GO (vide : au GO), même règle que le moteur.
+            if (role == Qt::EditRole)
+                return {};
+            const auto start = autoStartOf(*m_project, cue.id());
+            if (!start)
+                return {};
+            const Cue* from = m_project->findCue(start->from);
+            const QString ref = from->number.isEmpty() ? from->name : from->number.text();
+            return start->mode == ContinueMode::AutoContinue ? QStringLiteral("⇉ pendant %1").arg(ref)
+                                                             : QStringLiteral("↳ après %1").arg(ref);
+        }
         case PreWait: return formatDuration(cue.preWait);
         case Action: return actionText(cue);
         case Loops:
@@ -409,6 +423,17 @@ QVariant CueTreeModel::data(const QModelIndex& index, int role) const
             return {};
         return role == MeterLevelRole ? QVariant(m->second.levelDb)
                                       : role == MeterHoldRole ? QVariant(m->second.holdDb) : QVariant(m->second.clipped);
+    }
+    if (role == Qt::ToolTipRole && index.column() == Start) {
+        const auto start = autoStartOf(*m_project, cue.id());
+        if (!start)
+            return QStringLiteral("Démarre au GO.");
+        const QString from = cueLabel(*m_project->findCue(start->from));
+        if (start->mode == ContinueMode::AutoContinue)
+            return QStringLiteral("Démarre pendant la cue « %1 », après sa post-attente comptée depuis son départ.").arg(from);
+        return start->bySequentialGroup
+                   ? QStringLiteral("Démarre à la fin de la cue « %1 » (groupe séquentiel), plus sa post-attente.").arg(from)
+                   : QStringLiteral("Démarre à la fin de la cue « %1 », plus sa post-attente.").arg(from);
     }
     if (role == Qt::ToolTipRole && index.column() == Meter) {
         const auto m = m_meters.find(cue.id());

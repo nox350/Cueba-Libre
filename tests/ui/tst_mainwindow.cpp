@@ -3017,6 +3017,41 @@ private slots:
         QCOMPARE(fake->panics, (std::vector<Duration>{std::chrono::milliseconds(2500), Duration(0)}));
     }
 
+    void startModeIsSetFromEitherCueAndShownInTheList()
+    {
+        // 0.3.1 (décision de l'auteur) : l'enchaînement se règle depuis la cue précédente
+        // (« Après cette cue ») ou depuis la suivante (« Départ de cette cue ») ; la colonne
+        // « Départ » de la liste le montre sur la cue qui démarre seule.
+        MainWindow w;
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId one = w.currentCue();
+        QVERIFY(w.createCue(cuetype::Memo).ok());
+        const CueId two = w.currentCue();
+        auto* start = w.findChild<QComboBox*>(QStringLiteral("inspectorStartMode"));
+        auto* after = w.findChild<QComboBox*>(QStringLiteral("inspectorContinue"));
+        QVERIFY(start && after);
+        QCOMPARE(after->itemText(1), QStringLiteral("Lancer la suivante pendant celle-ci"));
+        QVERIFY(start->isEnabled());
+        QCOMPARE(start->currentText(), QStringLiteral("Au GO"));
+        const auto startCell = [&](CueId id) {
+            const QModelIndex i = w.viewIndex(id);
+            return i.sibling(i.row(), CueTreeModel::Start).data().toString();
+        };
+        QCOMPARE(startCell(two), QString());
+        start->setCurrentIndex(start->findData(static_cast<int>(ContinueMode::AutoFollow)));
+        QVERIFY(w.dispatcher().project().findCue(one)->continueMode == ContinueMode::AutoFollow); // la précédente
+        QVERIFY(w.dispatcher().project().findCue(two)->continueMode == ContinueMode::DoNotContinue);
+        QCOMPARE(startCell(two), QStringLiteral("↳ après 1"));
+        QCOMPARE(w.dispatcher().undoText(), QStringLiteral("Modifier l'enchaînement"));
+        w.selectCue(one);
+        QCOMPARE(after->currentData().toInt(), static_cast<int>(ContinueMode::AutoFollow)); // même réglage, vu de la 1
+        QVERIFY(!start->isEnabled()); // première de la liste
+        after->setCurrentIndex(after->findData(static_cast<int>(ContinueMode::AutoContinue)));
+        QCOMPARE(startCell(two), QStringLiteral("⇉ pendant 1"));
+        QVERIFY(w.dispatcher().undo().ok());
+        QCOMPARE(startCell(two), QStringLiteral("↳ après 1"));
+    }
+
     void pauseButtonsForTheTargetAndForEverything()
     {
         // 0.3.1 (décision de l'auteur) : deux boutons dans le panneau du haut, « Pause cible » et
@@ -3300,7 +3335,7 @@ private slots:
         action(w, "actionIndent")->trigger();
         QCOMPARE(childrenOf(w, group), (V{m2, m3}));
         QCOMPARE(w.selectedCues(), (V{m2, m3}));
-        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("Auto-Continue est ignoré")));
+        QVERIFY(w.statusBar()->currentMessage().contains(QStringLiteral("« lancer la suivante pendant celle-ci » est ignoré")));
         QVERIFY(w.cueView()->isExpanded(w.viewIndex(group)));
         QVERIFY(action(w, "actionOutdent")->isEnabled());
         action(w, "actionOutdent")->trigger();

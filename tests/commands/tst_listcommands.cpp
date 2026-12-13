@@ -457,7 +457,7 @@ private slots:
         ListEdit in = must(edit::move(d.project(), {f.m2, f.m5}, ContainerRef::group(f.g4), {}));
         QCOMPARE(in.notes.size(), 1); // 5 n'a pas d'enchaînement
         QVERIFY(in.notes[0].contains(QStringLiteral("« 2 Deux »")));
-        QVERIFY(in.notes[0].contains(QStringLiteral("Auto-Continue est ignoré")));
+        QVERIFY(in.notes[0].contains(QStringLiteral("« lancer la suivante pendant celle-ci » est ignoré")));
         QVERIFY(d.execute(std::move(in.command)).ok());
         QVERIFY(must(edit::move(d.project(), {f.m2}, ContainerRef::group(f.g4), {})).notes.isEmpty()); // même contexte
         ListEdit out = must(edit::move(d.project(), {f.m2}, ContainerRef::group(f.g1), {}));
@@ -552,7 +552,7 @@ private slots:
         QVERIFY(d.execute(edit::continueMode(d.project(), f.m5, ContinueMode::AutoFollow).value()).ok());
         ListEdit note = must(edit::intoPreviousGroup(d.project(), {f.m5}));
         QCOMPARE(note.notes.size(), 1);
-        QVERIFY(note.notes[0].contains(QStringLiteral("Auto-Follow est ignoré")));
+        QVERIFY(note.notes[0].contains(QStringLiteral("« lancer la suivante à la fin de celle-ci » est ignoré")));
     }
 
     void showModeRefusesListEdits()

@@ -6,6 +6,7 @@
 #include "TimeText.h"
 #include "commands/OutputCommands.h"
 #include "model/BuiltinCueTypes.h"
+#include "model/Continuation.h"
 #include "model/Validation.h"
 
 #include <QApplication>
@@ -623,15 +624,22 @@ Inspector::Inspector(CommandDispatcher& dispatcher, std::shared_ptr<const Inspec
     m_postWait = lineEdit(QStringLiteral("inspectorPostWait"), timing);
     m_continue = new QComboBox(timing);
     m_continue->setObjectName(QStringLiteral("inspectorContinue"));
-    m_continue->addItem(QStringLiteral("Aucun (attendre un GO)"), static_cast<int>(ContinueMode::DoNotContinue));
-    m_continue->addItem(QStringLiteral("Auto-Continue"), static_cast<int>(ContinueMode::AutoContinue));
-    m_continue->addItem(QStringLiteral("Auto-Follow"), static_cast<int>(ContinueMode::AutoFollow));
+    // Libellés choisis par l'auteur (0.3.1, proposition A), les mêmes vus des deux cues.
+    m_continue->addItem(QStringLiteral("Attendre un GO"), static_cast<int>(ContinueMode::DoNotContinue));
+    m_continue->addItem(QStringLiteral("Lancer la suivante pendant celle-ci"), static_cast<int>(ContinueMode::AutoContinue));
+    m_continue->addItem(QStringLiteral("Lancer la suivante à la fin de celle-ci"), static_cast<int>(ContinueMode::AutoFollow));
+    m_startMode = new QComboBox(timing);
+    m_startMode->setObjectName(QStringLiteral("inspectorStartMode"));
+    m_startMode->addItem(QStringLiteral("Au GO"), static_cast<int>(ContinueMode::DoNotContinue));
+    m_startMode->addItem(QStringLiteral("Pendant la précédente (après sa post-attente)"), static_cast<int>(ContinueMode::AutoContinue));
+    m_startMode->addItem(QStringLiteral("À la fin de la précédente"), static_cast<int>(ContinueMode::AutoFollow));
     m_continueRule = new QLabel(timing);
     m_continueRule->setObjectName(QStringLiteral("inspectorContinueRule"));
     m_continueRule->setWordWrap(true);
     tform->addRow(QStringLiteral("Pré-attente :"), m_preWait);
     tform->addRow(QStringLiteral("Post-attente :"), m_postWait);
-    tform->addRow(QStringLiteral("Enchaînement :"), m_continue);
+    tform->addRow(QStringLiteral("Départ de cette cue :"), m_startMode);
+    tform->addRow(QStringLiteral("Après cette cue :"), m_continue);
     tform->addRow(m_continueRule);
     column->addWidget(timing);
 
@@ -687,6 +695,13 @@ Inspector::Inspector(CommandDispatcher& dispatcher, std::shared_ptr<const Inspec
         if (!m_loading)
             submit(edit::continueMode(m_dispatcher.project(), m_cue,
                                       static_cast<ContinueMode>(m_continue->currentData().toInt())));
+    });
+    // « Départ de cette cue » : change l'enchaînement de la cue précédente (le moteur ne connaît
+    // que celui-là) ; une seule étape d'annulation, nommée comme l'autre réglage.
+    connect(m_startMode, &QComboBox::currentIndexChanged, this, [this] {
+        if (!m_loading && !m_startFrom.isNull())
+            submit(edit::continueMode(m_dispatcher.project(), m_startFrom,
+                                      static_cast<ContinueMode>(m_startMode->currentData().toInt())));
     });
     // Notes : validées après une courte pause de frappe, en une seule étape d'annulation.
     m_notesTimer.setSingleShot(true);
@@ -796,6 +811,14 @@ void Inspector::refresh()
     m_color->setCurrentIndex(m_color->findData(static_cast<int>(cue->color)));
     m_enabled->setChecked(cue->enabled);
     m_continue->setCurrentIndex(m_continue->findData(static_cast<int>(cue->continueMode)));
+    // Départ de cette cue : l'enchaînement de la précédente (sœur qui démarre la plus proche).
+    const auto from = previousStarter(p, cue->id());
+    const Cue* previous = from ? p.findCue(*from) : nullptr;
+    m_startFrom = previous ? previous->id() : CueId();
+    m_startMode->setCurrentIndex(m_startMode->findData(static_cast<int>(previous ? previous->continueMode : ContinueMode::DoNotContinue)));
+    m_startMode->setToolTip(previous ? QStringLiteral("Règle l'enchaînement de la cue précédente, « %1 ».").arg(cueLabel(*previous))
+                                     : QStringLiteral("Première cue de sa liste ou de son groupe : elle démarre au GO, ou avec son groupe."));
+    m_startMode->setEnabled(previous != nullptr);
     if (!m_notes->hasFocus() && m_notes->toPlainText() != cue->notes)
         m_notes->setPlainText(cue->notes);
 
