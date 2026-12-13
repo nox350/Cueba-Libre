@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
@@ -81,6 +82,11 @@ QByteArray serializePreferences(const Preferences& prefs)
         {QStringLiteral("lockSeekBarInShowMode"), prefs.lockSeekBarInShowMode},
         {QStringLiteral("numberIncrement"), prefs.numberIncrement},
     };
+    if (!prefs.lastProjectFolder.isEmpty() || !prefs.lastMediaFolder.isEmpty())
+        root.insert(QStringLiteral("lastFolders"), QJsonObject{{QStringLiteral("project"), prefs.lastProjectFolder},
+                                                               {QStringLiteral("media"), prefs.lastMediaFolder}});
+    if (!prefs.recentProjects.isEmpty())
+        root.insert(QStringLiteral("recentProjects"), QJsonArray::fromStringList(prefs.recentProjects));
     if (!prefs.legacyAudioOutputs.empty()) {
         QJsonObject outputs;
         for (const auto& [output, device] : prefs.legacyAudioOutputs)
@@ -210,6 +216,25 @@ Result<Preferences> parsePreferences(const QByteArray& data)
             return invalid(QStringLiteral("numberIncrement"));
         prefs.numberIncrement = static_cast<int>(*n);
     }
+    const QJsonValue folders = root.value(u"lastFolders"); // facultatif (0.3.1)
+    if (!folders.isUndefined()) {
+        const QJsonValue project = folders.toObject().value(u"project"), media = folders.toObject().value(u"media");
+        if (!folders.isObject() || !(project.isUndefined() || project.isString()) || !(media.isUndefined() || media.isString()))
+            return invalid(QStringLiteral("lastFolders"));
+        prefs.lastProjectFolder = project.toString();
+        prefs.lastMediaFolder = media.toString();
+    }
+    const QJsonValue recent = root.value(u"recentProjects"); // facultatif (0.3.1)
+    if (!recent.isUndefined()) {
+        if (!recent.isArray())
+            return invalid(QStringLiteral("recentProjects"));
+        for (const QJsonValue& v : recent.toArray()) {
+            if (!v.isString() || v.toString().isEmpty())
+                return invalid(QStringLiteral("recentProjects"));
+            if (!prefs.recentProjects.contains(v.toString()) && prefs.recentProjects.size() < kMaxRecentProjects)
+                prefs.recentProjects << v.toString();
+        }
+    }
     const QJsonValue password = root.value(u"showModePassword");
     if (!password.isUndefined()) {
         if (!password.isObject())
@@ -272,6 +297,15 @@ Result<void> PreferencesStore::save(const Preferences& prefs)
         return r;
     m_loadedVersion = kPreferencesFormatVersion; // le fichier est désormais au format courant
     return {};
+}
+
+void noteRecentProject(Preferences& prefs, const QString& path)
+{
+    prefs.recentProjects.removeAll(path);
+    prefs.recentProjects.prepend(path);
+    while (prefs.recentProjects.size() > kMaxRecentProjects)
+        prefs.recentProjects.removeLast();
+    prefs.lastProjectFolder = QFileInfo(path).absolutePath();
 }
 
 } // namespace cueba

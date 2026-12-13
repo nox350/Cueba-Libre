@@ -565,6 +565,10 @@ void MainWindow::buildMenus()
                       &MainWindow::actNew);
     m_open = addAction(file, QStringLiteral("actionOpen"), QStringLiteral("&Ouvrir…"), QStringLiteral("open"),
                        &MainWindow::actOpen);
+    m_recentMenu = file->addMenu(QStringLiteral("Fichiers &récents"));
+    m_recentMenu->setObjectName(QStringLiteral("menuRecent"));
+    connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildRecentMenu);
+    rebuildRecentMenu();
     m_save = file->addAction(QStringLiteral("&Enregistrer"));
     m_save->setObjectName(QStringLiteral("actionSave"));
     bindShortcut(QStringLiteral("save"), m_save);
@@ -1446,6 +1450,7 @@ Result<void> MainWindow::openFile(const QString& path)
         return r;
     }
     m_filePath = path;
+    rememberProject(path);
     m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_collapsed.clear();
     m_lastError.clear();
@@ -1503,6 +1508,7 @@ Result<void> MainWindow::saveToFile(const QString& path)
     if (!backup.isEmpty())
         qCInfo(lcProject).noquote() << "Copie de l'original avant migration :" << backup;
     m_filePath = path;
+    rememberProject(path);
     m_model->setProjectDir(QFileInfo(path).absolutePath());
     m_dispatcher->markSaved();
     updateTitle();
@@ -1629,10 +1635,64 @@ void MainWindow::actOpen()
         return;
     if (!confirmDiscardChanges() || !confirmStopRunningCues(QStringLiteral("Ouvrir un projet")))
         return;
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Ouvrir un projet"),
-                                                      QFileInfo(m_filePath).absolutePath(), kFileFilter);
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Ouvrir un projet"), projectDialogFolder(), kFileFilter);
     if (!path.isEmpty())
         openFileWithMessage(path);
+}
+
+// Dossier de départ des boîtes Ouvrir et Enregistrer sous : celui du projet ouvert, sinon le
+// dernier dossier de projet utilisé, sinon le dossier personnel.
+QString MainWindow::projectDialogFolder() const
+{
+    if (!m_filePath.isEmpty())
+        return QFileInfo(m_filePath).absolutePath();
+    if (!m_prefs.lastProjectFolder.isEmpty() && QFileInfo(m_prefs.lastProjectFolder).isDir())
+        return m_prefs.lastProjectFolder;
+    return QDir::homePath();
+}
+
+void MainWindow::rememberProject(const QString& path)
+{
+    noteRecentProject(m_prefs, QFileInfo(path).absoluteFilePath());
+    if (m_prefsStore->canSave())
+        savePreferences();
+    rebuildRecentMenu();
+}
+
+// Fichier › Fichiers récents : reconstruit à chaque ouverture du menu (un fichier disparu entre-
+// temps y est grisé). Mêmes refus et confirmations que Fichier › Ouvrir.
+void MainWindow::rebuildRecentMenu()
+{
+    m_recentMenu->clear();
+    for (const QString& path : m_prefs.recentProjects) {
+        const bool present = QFileInfo::exists(path);
+        QAction* a = m_recentMenu->addAction(present ? QFileInfo(path).fileName() + QStringLiteral("  —  ") + QFileInfo(path).absolutePath()
+                                                     : QFileInfo(path).fileName() + QStringLiteral(" (introuvable)"));
+        a->setEnabled(present);
+        a->setToolTip(path);
+        connect(a, &QAction::triggered, this, [this, path] { openRecent(path); });
+    }
+    if (!m_prefs.recentProjects.isEmpty()) {
+        m_recentMenu->addSeparator();
+        QAction* clear = m_recentMenu->addAction(QStringLiteral("Effacer la liste"));
+        clear->setObjectName(QStringLiteral("actionClearRecent"));
+        connect(clear, &QAction::triggered, this, [this] {
+            m_prefs.recentProjects.clear();
+            if (m_prefsStore->canSave())
+                savePreferences();
+            rebuildRecentMenu();
+        });
+    }
+    m_recentMenu->menuAction()->setVisible(!m_prefs.recentProjects.isEmpty()); // jamais de menu vide
+}
+
+void MainWindow::openRecent(const QString& path)
+{
+    if (refuseInShowMode(QStringLiteral("Ouverture d'un projet")))
+        return;
+    if (!confirmDiscardChanges() || !confirmStopRunningCues(QStringLiteral("Ouvrir « %1 »").arg(QFileInfo(path).fileName())))
+        return;
+    openFileWithMessage(path);
 }
 
 void MainWindow::openFileWithMessage(const QString& path)
@@ -1678,7 +1738,9 @@ bool MainWindow::actSave()
 
 bool MainWindow::actSaveAs()
 {
-    const QString suggested = m_filePath.isEmpty() ? m_dispatcher->project().name() + QStringLiteral(".cueba") : m_filePath;
+    const QString suggested = m_filePath.isEmpty()
+                                  ? QDir(projectDialogFolder()).filePath(m_dispatcher->project().name() + QStringLiteral(".cueba"))
+                                  : m_filePath;
     QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Enregistrer le projet sous"), suggested, kFileFilter);
     if (path.isEmpty())
         return false;

@@ -48,10 +48,27 @@ private slots:
         p.lockSeekBarInShowMode = true; // étape 6b
         p.numberIncrement = 10;
         p.showModePassword = makePasswordHash(QStringLiteral("régie"));
+        p.lastProjectFolder = QStringLiteral("/home/régie/Spectacles"); // 0.3.1
+        p.lastMediaFolder = QStringLiteral("/home/régie/Sons d'été");
+        p.recentProjects = {QStringLiteral("/home/régie/Spectacles/Le Songe.cueba"), QStringLiteral("/tmp/essai.cueba")};
         QVERIFY(store.save(p).ok());
         PreferencesStore again(store.path());
         QVERIFY(again.load() == p);
         QVERIFY(!again.problem());
+    }
+
+    void recentProjectsStayBoundedAndUnique()
+    {
+        Preferences p;
+        for (int i = 0; i < kMaxRecentProjects + 3; ++i)
+            noteRecentProject(p, QStringLiteral("/s/%1.cueba").arg(i));
+        QCOMPARE(p.recentProjects.size(), kMaxRecentProjects);
+        QCOMPARE(p.recentProjects.front(), QStringLiteral("/s/%1.cueba").arg(kMaxRecentProjects + 2));
+        noteRecentProject(p, QStringLiteral("/s/5.cueba")); // déjà présent : remonte, sans doublon
+        QCOMPARE(p.recentProjects.front(), QStringLiteral("/s/5.cueba"));
+        QCOMPARE(p.recentProjects.count(QStringLiteral("/s/5.cueba")), 1);
+        QCOMPARE(p.recentProjects.size(), kMaxRecentProjects);
+        QCOMPARE(p.lastProjectFolder, QStringLiteral("/s"));
     }
 
     void futureVersionAndCorruptionAreNeverOverwritten()
@@ -66,6 +83,9 @@ private slots:
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1,"numberIncrement":0})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":1,"shortcuts":{"go":3}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"autre","formatVersion":1})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":"a"})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":[3]})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"lastFolders":{"media":1}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"x","firstChannel":0}}}}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"","firstChannel":1}}}}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":[]}})"), ErrorCode::ParseError},

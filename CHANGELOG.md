@@ -3,6 +3,7 @@
 ## [Non publié] — 0.3.1 (en préparation : correction K36, puis retours des essais Mac)
 ### Ajouté
 - Un fichier déposé n'importe où dans la fenêtre (et pas seulement sur la liste) s'ajoute à la fin de la liste courante (demande de l'essai sur un vrai Mac).
+- Fichier › Fichiers récents, et derniers dossiers retenus (projets ; fichiers audio choisis par « Choisir… »), dans les préférences de la machine : clés facultatives `recentProjects` et `lastFolders`, sans changement de version du fichier de préférences (demande de l'essai sur un vrai Mac).
 
 ### Corrigé
 - Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.

@@ -434,9 +434,12 @@ void MainWindow::chooseMediaFile(CueId cueId)
         return;
     // Dossier de départ : celui du fichier actuel s'il existe encore, sinon celui du projet.
     const QString current = mediaPath(*cue);
-    QString start = current.isEmpty() ? projectFolder() : QFileInfo(current).absolutePath();
+    // Sans fichier : le dernier dossier de médias utilisé (essai Mac), sinon celui du projet.
+    QString start = current.isEmpty() ? m_prefs.lastMediaFolder : QFileInfo(current).absolutePath();
     if (start.isEmpty() || !QFileInfo(start).isDir())
-        start = projectFolder().isEmpty() ? QDir::homePath() : projectFolder();
+        start = projectFolder();
+    if (start.isEmpty() || !QFileInfo(start).isDir())
+        start = QDir::homePath();
     // Formats lisibles d'abord (liste tirée de notre FFmpeg), puis « Tous les fichiers » pour une
     // extension inhabituelle : le contenu est de toute façon vérifié après le choix.
     QString filter = QStringLiteral("Tous les fichiers (*)");
@@ -451,6 +454,11 @@ void MainWindow::chooseMediaFile(CueId cueId)
                                        : QFileDialog::getOpenFileName(this, QStringLiteral("Fichier audio"), start, filter);
     if (path.isEmpty())
         return;
+    if (m_prefs.lastMediaFolder != QFileInfo(path).absolutePath()) {
+        m_prefs.lastMediaFolder = QFileInfo(path).absolutePath();
+        if (m_prefsStore->canSave())
+            savePreferences();
+    }
     if (!m_probe) { // sans bibliothèque multimédia (tests) : le contenu n'est pas vérifié ici
         if (auto r = m_dispatcher->execute(edit::audioFile(m_dispatcher->project(), cueId, path).value()); !r.ok())
             showError(r.error().message);
