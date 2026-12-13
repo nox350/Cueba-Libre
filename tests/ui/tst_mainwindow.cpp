@@ -1961,6 +1961,46 @@ private slots:
         QVERIFY(w.windowTitle().contains(QStringLiteral("Le Songe")));
     }
 
+    void fileDroppedOutsideTheListGoesToTheEnd()
+    {
+        // Essai Mac (2026-12-13) : un fichier déposé n'importe où dans la fenêtre (ici sur la
+        // fenêtre elle-même, comme depuis l'inspecteur ou le panneau du haut) s'ajoute à la fin
+        // de la liste courante, même si la cue courante est au début.
+        QTemporaryDir dir;
+        const auto wav = [&](const QString& name) {
+            const QString path = dir.filePath(name);
+            if (!writeSilentWav(path, 4800))
+                qFatal("wav");
+            return QUrl::fromLocalFile(path);
+        };
+        auto services = audioServices(std::make_shared<test::FakeAudio>());
+        services.probe = std::make_shared<media::MediaProbeService>();
+        MainWindow w(nullptr, {}, services);
+        QVERIFY(w.acceptDrops());
+        const auto dropOnWindow = [&](const QUrl& url) {
+            QMimeData mime;
+            mime.setUrls({url});
+            QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&w, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&w, &drop);
+            QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        };
+        dropOnWindow(wav(QStringLiteral("un.wav")));
+        dropOnWindow(wav(QStringLiteral("deux.wav")));
+        const Project* p = &w.dispatcher().project();
+        QCOMPARE(p->cueCount(), size_t(2));
+        const CueId first = p->cueLists().front().children.front();
+        w.selectCue(first);
+        dropOnWindow(wav(QStringLiteral("trois.wav")));
+        p = &w.dispatcher().project();
+        const auto& cues = p->cueLists().front().children;
+        QCOMPARE(cues.size(), size_t(3));
+        QCOMPARE(p->findCue(cues.back())->name, QStringLiteral("trois")); // à la fin, pas après la cue courante
+        QCOMPARE(cues.front(), first);
+    }
+
     void fileDropFromTheFileManager()
     {
         // Étape 7 : dépôt réel de fichiers, contenu examiné en arrière-plan par la vraie

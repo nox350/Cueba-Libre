@@ -18,6 +18,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -74,6 +77,7 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     m_probe = std::move(services.probe);
     m_meters = std::move(services.meters);
     resize(1280, 800);
+    setAcceptDrops(true); // fichiers déposés n'importe où : fin de la liste courante
     m_prefs = m_prefsStore->load();
     if (const auto& problem = m_prefsStore->problem())
         qCWarning(lcUi).noquote() << problem->message;
@@ -2087,6 +2091,37 @@ void MainWindow::changeEvent(QEvent* event)
     const bool is = windowState() & Qt::WindowMinimized;
     if (was != is)
         qCInfo(lcUi).noquote() << (is ? QStringLiteral("Fenêtre principale réduite") : QStringLiteral("Fenêtre principale rétablie"));
+}
+
+// Fichiers déposés ailleurs que sur la liste (inspecteur, panneau du haut, barre d'état…) :
+// ajoutés à la fin de la liste courante (demande de l'essai Mac, 2026-12-13). La liste garde son
+// propre dépôt, à l'endroit visé.
+void MainWindow::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (event->mimeData()->hasUrls())
+        event->acceptProposedAction();
+}
+
+void MainWindow::dragMoveEvent(QDragMoveEvent* event)
+{
+    if (event->mimeData()->hasUrls())
+        event->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent* event)
+{
+    if (!event->mimeData()->hasUrls())
+        return;
+    const Project& p = m_dispatcher->project();
+    CueListId list = p.cueLists().front().id;
+    const QModelIndex current = m_view->selectionModel()->currentIndex();
+    if (const CueId c = cueAtView(current); !c.isNull())
+        list = p.listOf(c);
+    else if (const CueListId l = listAtView(current); !l.isNull())
+        list = l;
+    event->acceptProposedAction();
+    if (const Result<void> r = dropFiles(event->mimeData()->urls(), ContainerRef::list(list), CueId{}); !r.ok())
+        showError(r.error().message);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
