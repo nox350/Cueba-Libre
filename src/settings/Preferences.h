@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 #include <map>
 #include <optional>
@@ -55,8 +56,18 @@ struct Preferences {
     // tous les projets. Gardé tel quel : il relie encore les projets migrés des formats 1 et 2 tant
     // qu'ils n'ont pas été enregistrés au format 3 (voir hardware/AudioPatch). Jamais modifié.
     std::map<QString, QString> legacyAudioOutputs;
+    // Derniers dossiers utilisés (essai Mac, 2026-12-13) : projets (ouvrir, enregistrer sous) et
+    // médias (« Choisir… »). Vides : aucun encore.
+    QString lastProjectFolder;
+    QString lastMediaFolder;
+    // Projets récents, le plus récent d'abord, sans doublon, kMaxRecentProjects au plus.
+    QStringList recentProjects;
     friend bool operator==(const Preferences&, const Preferences&) = default;
 };
+
+inline constexpr int kMaxRecentProjects = 10;
+// Met « path » en tête des projets récents (sans doublon, liste bornée) et retient son dossier.
+void noteRecentProject(Preferences& prefs, const QString& path);
 
 // 2 (phase 3, étape 6c) : patch audio par projet (« audioPatch »). Le format 1 est lu ; avant le
 // premier enregistrement au format 2, une copie « preferences.json.v1.bak » est faite, jamais écrasée.

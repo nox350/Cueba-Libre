@@ -281,6 +281,10 @@ public:
 private:
     void actNew();
     void actOpen();
+    void openRecent(const QString& path);
+    void rebuildRecentMenu();
+    void rememberProject(const QString& path); // dossier et projets récents (préférences)
+    QString projectDialogFolder() const;
     void openFileWithMessage(const QString& path); // openFile, erreur montrée dans une boîte
     bool actSave();
     bool actSaveAs();
@@ -455,6 +459,7 @@ private:
 
     QAction* m_new = nullptr;
     QAction* m_open = nullptr;
+    QMenu* m_recentMenu = nullptr;
     QAction* m_save = nullptr;
     std::vector<QAction*> m_createActions;
     QAction* m_enterShow = nullptr;

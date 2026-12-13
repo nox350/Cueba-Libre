@@ -299,7 +299,7 @@ private slots:
         std::function<void(QMenu*)> visit = [&](QMenu* menu) {
             QVERIFY2(!menu->actions().isEmpty(), qPrintable(menu->title()));
             for (QAction* a : menu->actions()) {
-                if (a->isSeparator())
+                if (a->isSeparator() || !a->isVisible()) // caché : Fichiers récents sans fichier
                     continue;
                 if (a->menu()) {
                     visit(a->menu());
@@ -321,6 +321,64 @@ private slots:
         std::unique_ptr<QMenu> context(w.createContextMenu());
         visit(context.get());
         QCOMPARE(count, 22); // 5 presse-papiers/suppression, 3 groupes, 7 couleurs, activation, 4 déplacements, 2 affichage
+    }
+
+    void recentProjectsAndLastFolders()
+    {
+        // Essai Mac (2026-12-13) : Fichier › Fichiers récents, et derniers dossiers retenus dans
+        // les préférences de la machine, jamais dans le projet.
+        QTemporaryDir dir;
+        const QString a = dir.filePath(QStringLiteral("A.cueba")), b = dir.filePath(QStringLiteral("B.cueba"));
+        {
+            MainWindow w;
+            QMenu* recent = w.findChild<QMenu*>(QStringLiteral("menuRecent"));
+            QVERIFY(recent && !recent->menuAction()->isVisible()); // rien encore : caché
+            QVERIFY(w.saveToFile(a).ok());
+            QVERIFY(w.saveToFile(b).ok());
+        }
+        Preferences p = PreferencesStore().load();
+        QCOMPARE(p.recentProjects, (QStringList{b, a})); // le plus récent d'abord
+        QCOMPARE(p.lastProjectFolder, dir.path());
+        QFile::remove(b); // disparu : grisé, jamais ouvert
+        MainWindow w;
+        QMenu* recent = w.findChild<QMenu*>(QStringLiteral("menuRecent"));
+        QVERIFY(recent->menuAction()->isVisible());
+        emit recent->aboutToShow();
+        const QList<QAction*> items = recent->actions();
+        QCOMPARE(items.size(), 4); // B, A, séparateur, Effacer
+        QVERIFY(!items[0]->isEnabled() && items[0]->text().contains(QStringLiteral("introuvable")));
+        QVERIFY(items[1]->isEnabled());
+        items[1]->trigger();
+        QCOMPARE(PreferencesStore().load().recentProjects, (QStringList{a, b})); // A ouvert : en tête
+        QVERIFY(w.windowTitle().contains(QStringLiteral("A")));
+        // Mode Spectacle : ouverture refusée, sans boîte ni changement.
+        w.enterShowMode();
+        emit recent->aboutToShow();
+        recent->actions()[1]->trigger(); // B (introuvable, grisé) : rien ; A : refusé en Spectacle
+        recent->actions()[0]->trigger();
+        QCOMPARE(PreferencesStore().load().recentProjects, (QStringList{a, b}));
+        QVERIFY(w.leaveShowMode().ok());
+        emit recent->aboutToShow();
+        w.findChild<QAction*>(QStringLiteral("actionClearRecent"))->trigger();
+        QCOMPARE(PreferencesStore().load().recentProjects, QStringList{});
+        QVERIFY(!recent->menuAction()->isVisible());
+
+        // « Choisir… » d'une cue sans fichier : part du dernier dossier de médias choisi.
+        QTemporaryDir media;
+        const QString sound = media.filePath(QStringLiteral("son.wav"));
+        QVERIFY(writeSilentWav(sound, 4800));
+        QVERIFY(w.createCue(cuetype::Audio).ok());
+        QStringList starts;
+        w.setFileChooser([&](const QString& start, const QString&) {
+            starts << start;
+            return sound;
+        });
+        w.chooseMediaFile(w.currentCue());
+        QCOMPARE(PreferencesStore().load().lastMediaFolder, media.path());
+        QVERIFY(w.createCue(cuetype::Audio).ok());
+        w.chooseMediaFile(w.currentCue());
+        QCOMPARE(starts.size(), 2);
+        QCOMPARE(starts[1], media.path());
     }
 
     void createAndEditWithUndo()
