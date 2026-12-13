@@ -2090,6 +2090,21 @@ private slots:
         p = &w.dispatcher().project();
         QCOMPARE(p->cueLists().front().children.size(), size_t(5));
         QCOMPARE(p->findCue(p->cueLists().front().children.back())->name, QStringLiteral("cinq"));
+        // 3. sur une cue Audio (essai Mac réel, 2026-12-13 : refusé, seule la bande entre deux
+        // lignes acceptait) : juste après elle.
+        QMimeData onCue;
+        onCue.setUrls({wav(QStringLiteral("six.wav"))});
+        const QModelIndex firstRow = w.viewIndex(first);
+        QVERIFY(m->canDropMimeData(&onCue, Qt::CopyAction, -1, -1, firstRow));
+        QVERIFY(m->dropMimeData(&onCue, Qt::CopyAction, -1, -1, firstRow));
+        QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        p = &w.dispatcher().project();
+        QCOMPARE(p->cueLists().front().children.size(), size_t(6));
+        QCOMPARE(p->cueLists().front().children[0], first);
+        QCOMPARE(p->findCue(p->cueLists().front().children[1])->name, QStringLiteral("six"));
+        // Une cue glissée sur une autre cue (pas un groupe) reste refusée.
+        std::unique_ptr<QMimeData> drag(dragOf(w, {p->cueLists().front().children[2]}));
+        QVERIFY(!m->canDropMimeData(drag.get(), Qt::MoveAction, -1, -1, w.viewIndex(first)));
     }
 
     void fileDropFromTheFileManager()
