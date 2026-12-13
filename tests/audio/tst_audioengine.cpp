@@ -933,6 +933,37 @@ private slots:
         QVERIFY(again->snapshot().position >= MediaTime(2000000));
     }
 
+    void lostOutputIsClosedBeforeItsSourcesAreReleased()
+    {
+        // Mac réel (2026-12-13) : casque Bluetooth éteint pendant la lecture. CoreAudio annonce la
+        // sortie arrêtée mais continue d'appeler le rendu ; le moteur avait déjà libéré les sources
+        // de ses voix : le mixeur lisait de la mémoire libérée (plantage). Le flux perdu doit être
+        // fermé (rendu terminé, plus aucun appel) avant que la cue passe en échec.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto p = std::move(r.engine->createInstance(r.spec(m_long))).value();
+        QVERIFY(p->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return p->snapshot().state == PlaybackState::Running; }));
+        const auto openCount = [&] {
+            std::lock_guard l(r.backend->mutex);
+            return std::count_if(r.backend->outputs.begin(), r.backend->outputs.end(),
+                                 [](const auto& o) { return o.second.config.deviceId == QStringLiteral("carte-a"); });
+        };
+        QCOMPARE(openCount(), 1);
+        r.backend->lose(QStringLiteral("carte-a"));
+        QTRY_COMPARE(p->snapshot().state, PlaybackState::Error);
+        QCOMPARE(openCount(), 0); // fermé avant l'échec de la cue, donc avant toute libération
+        QCOMPARE(r.engine->outputStatus(QStringLiteral("carte-a"))->state, StreamState::Lost);
+        p.reset(); // l'instance libérée : la source peut l'être aussi
+        for (int i = 0; i < 20; ++i)
+            r.backend->render(QStringLiteral("carte-a"), 480); // le « système » insiste : plus de rendu
+        r.backend->comeBack(QStringLiteral("carte-a"));
+        QTRY_COMPARE(openCount(), 1);
+        auto again = std::move(r.engine->createInstance(r.spec(m_tone))).value();
+        QVERIFY(again->start(r.clock.now()).ok());
+        QVERIFY(r.renderUntil("carte-a", [&] { return again->snapshot().state == PlaybackState::Running; }));
+    }
+
     void absentOutputIsNamedByThePatch()
     {
         // K42 (Windows réel, 2026-12-12) : une sortie absente à l'ouverture était désignée par

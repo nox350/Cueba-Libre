@@ -715,6 +715,16 @@ struct AudioEngine::Impl {
             // Détail technique (identifiant du nœud, texte du système) : journal seulement.
             qCWarning(lcAudio).noquote() << QStringLiteral("Sortie « %1 » perdue (%2)").arg(o.description, o.id)
                                          << (o.status.detail.isEmpty() ? QString() : QStringLiteral("— ") + o.status.detail);
+            // Le flux est fermé tout de suite, avant que les sources de ses voix soient libérées :
+            // la fermeture attend la fin du rendu en cours, et plus aucun rendu ne suit. Un système
+            // peut continuer d'appeler le rendu d'une sortie qu'il a pourtant déclarée arrêtée
+            // (CoreAudio, casque Bluetooth éteint : plantage sur Mac réel, 2026-12-13).
+            if (o.handle >= 0) {
+                if (o.status.state != StreamState::Lost && o.status.state != StreamState::Error)
+                    o.status.state = StreamState::Lost; // perte annoncée par la liste des périphériques
+                backend->closeOutput(o.handle);
+                o.handle = -1;
+            }
         };
         {
             std::lock_guard lock(devicesMutex);
@@ -1387,8 +1397,11 @@ std::optional<StreamStatus> AudioEngine::outputStatus(const QString& deviceId) c
 {
     std::lock_guard lock(d->devicesMutex);
     const auto it = d->outputs.find(deviceId);
-    if (it == d->outputs.end() || it->second->handle < 0)
+    if (it == d->outputs.end())
         return std::nullopt;
+    if (it->second->handle < 0) // perdue (flux fermé) : son dernier état ; jamais ouverte : rien
+        return it->second->lost && it->second->status.state != StreamState::Starting ? std::optional(it->second->status)
+                                                                                     : std::nullopt;
     return d->backend->status(it->second->handle);
 }
 

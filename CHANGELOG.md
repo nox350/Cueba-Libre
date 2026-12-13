@@ -14,6 +14,7 @@
 - Fenêtre Périphériques (version B) : Entrée dans la case « Correction du retard » valide la case sans actionner « Ajouter une sortie » (une sortie s'ajoutait au projet, essai de l'auteur) ; la correction est appliquée à la fin de la saisie ou après une pause des flèches, et non plus à chaque pas de 0,1 ms.
 
 ### Corrigé
+- Plantage quand une sortie disparaît pendant la lecture (K50, Mac réel : casque Bluetooth éteint). Le système pouvait continuer d'appeler le rendu d'une sortie déclarée arrêtée, après que le moteur avait libéré les cues qui y jouaient. La sortie perdue est maintenant fermée avant toute libération.
 - Windows : réveils du moteur de cues en retard de 5 à 27 ms (K36). Le fil du moteur n'a plus de boucle d'événements Qt. Il attend ses opérations ou sa prochaine échéance directement auprès du système, sans passer par la file de messages de Windows, où Qt pouvait différer la livraison du minuteur. Sous Linux : retard maximal 1,05 ms sur 200 échéances, pendant que l'interface dépose une opération par milliseconde (`manyWakeupsStayPunctualWhileOperationsArrive`). Pas encore vérifié sur un vrai Windows.
 - TSan : `tst_enginehost` passe sans aucun rapport (203 auparavant, K29).
 - Le fondu de sortie d'une cue Audio s'entend aussi à sa fin naturelle : fin du fichier ou de la zone raccourcie, à la dernière passe (K46, trouvé lors de l'essai sur un vrai Mac). Jusqu'ici, il ne servait qu'au STOP.
