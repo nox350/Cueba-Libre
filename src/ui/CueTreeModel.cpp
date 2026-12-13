@@ -651,8 +651,18 @@ std::optional<ContainerRef> CueTreeModel::dropTarget(const QMimeData* data, cons
     }
     const Node* node = nodeAt(parent);
     const ContainerRef container = node->cue ? ContainerRef::group(node->cue->id()) : ContainerRef::list(node->list->id);
-    if (!m_project->canContainChildren(container))
-        return std::nullopt;
+    if (!m_project->canContainChildren(container)) {
+        // Fichiers lâchés sur une cue qui n'est pas un groupe : juste après elle, dans son
+        // conteneur (essai Mac réel, 2026-12-13 : seule la bande entre deux lignes acceptait le
+        // dépôt). Des cues glissées n'y vont pas (curseur interdit, comme avant).
+        const bool files = data && data->hasUrls() && !data->hasFormat(QString::fromLatin1(kFragmentMimeType));
+        const Node* up = node->parent;
+        if (!files || !node->cue || !up)
+            return std::nullopt;
+        const size_t next = static_cast<size_t>(node->row) + 1;
+        *before = next < up->children.size() ? up->children[next]->cue->id() : CueId();
+        return up->cue ? ContainerRef::group(up->cue->id()) : ContainerRef::list(up->list->id);
+    }
     *before = row >= 0 && static_cast<size_t>(row) < node->children.size() ? node->children[static_cast<size_t>(row)]->cue->id()
                                                                            : CueId();
     return container;
