@@ -24,7 +24,7 @@ namespace cueba::ui {
 class CueTreeModel : public QAbstractItemModel {
     Q_OBJECT
 public:
-    enum Column { Number, Name, Type, PreWait, Action, Length, Loops, PostWait, State, Meter, ColumnCount };
+    enum Column { Number, Name, Start, Type, PreWait, Action, Length, Loops, PostWait, State, Meter, ColumnCount };
     // Rôles de la colonne État pendant la lecture (étape 6a) : progression (double 0 … 1, absent
     // si inconnue), temps (« 01:23.4 / −00:45.1 · passage 2/∞ »), cible du transport (bool).
     enum Role { ProgressRole = Qt::UserRole + 1, TimesRole, TargetRole, MeterLevelRole, MeterHoldRole, MeterClipRole };

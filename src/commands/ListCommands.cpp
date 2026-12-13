@@ -450,8 +450,8 @@ ListEditResult move(const Project& p, const std::vector<CueId>& ids, const Conta
         const Cue& cue = *p.findCue(root);
         if (cue.continueMode == ContinueMode::DoNotContinue || inParallelGroup(p, p.locationOf(root)->parent) == toParallel)
             continue;
-        const QString mode = cue.continueMode == ContinueMode::AutoContinue ? QStringLiteral("Auto-Continue")
-                                                                            : QStringLiteral("Auto-Follow");
+        const QString mode = cue.continueMode == ContinueMode::AutoContinue ? QStringLiteral("« lancer la suivante pendant celle-ci »")
+                                                                            : QStringLiteral("« lancer la suivante à la fin de celle-ci »");
         out.notes << (toParallel ? QStringLiteral("Cue « %1 » : son enchaînement %2 est ignoré quand le groupe "
                                                   "parallèle lance ses cues.")
                                  : QStringLiteral("Cue « %1 » : son enchaînement %2 s'applique de nouveau hors du "
