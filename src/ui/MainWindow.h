@@ -319,6 +319,9 @@ private:
     void actPause();
     void actResume();
     void actPauseAll();
+    void actTogglePauseTarget();
+    void actTogglePauseAll();
+    bool everythingPaused() const; // des cues jouent et toutes sont en pause
     void actResumeAll();
     void actRestart();
     void actGoTo();
@@ -495,6 +498,8 @@ private:
     QAction* m_pauseSelection = nullptr;
     QAction* m_resumeSelection = nullptr;
     QAction* m_pauseAll = nullptr;
+    QAction* m_pauseTarget = nullptr;     // bouton « Pause cible » / « Reprendre la cible »
+    QAction* m_pauseAllToggle = nullptr;  // bouton « Tout en pause » / « Tout reprendre »
     QAction* m_resumeAll = nullptr;
     QAction* m_restart = nullptr;
     QAction* m_goTo = nullptr;
