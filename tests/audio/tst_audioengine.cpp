@@ -546,9 +546,9 @@ private slots:
         };
         r.engine->logDiagnosticsForTest();
         for (const double t : {startUs + 1.52e6, startUs + 61.52e6}) {
-            const auto pa = positionAt(a, t), pb = positionAt(b, t);
-            QVERIFY(pa && pb);
-            const double offset = *pa - *pb; // en trames
+            const auto heardA = positionAt(a, t), heardB = positionAt(b, t);
+            QVERIFY(heardA && heardB);
+            const double offset = *heardA - *heardB; // en trames
             qInfo().noquote() << QStringLiteral("à %1 s : écart %2 trame(s)").arg((t - startUs) / 1e6, 0, 'f', 2).arg(offset, 0, 'f', 3);
             QVERIFY2(std::fabs(offset) < 2.0, qPrintable(QString::number(offset)));
         }
