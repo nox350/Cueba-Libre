@@ -9,6 +9,28 @@
 
 namespace cueba {
 
+namespace {
+// Ordres groupés (K47) : tout ce qu'une action du moteur fait faire aux médias (départs d'un GO,
+// pauses et reprises de « Tout en pause », arrêts…) est appliqué d'un bloc par chaque sortie :
+// deux cues lancées ensemble partent au même échantillon.
+class OrderGroup {
+public:
+    explicit OrderGroup(const ExecutorRegistry& registry) : m_registry(registry)
+    {
+        m_registry.forEach([](const ICueExecutor& e) { e.beginGroup(); });
+    }
+    ~OrderGroup()
+    {
+        m_registry.forEach([](const ICueExecutor& e) { e.endGroup(); });
+    }
+    OrderGroup(const OrderGroup&) = delete;
+    OrderGroup& operator=(const OrderGroup&) = delete;
+
+private:
+    const ExecutorRegistry& m_registry;
+};
+} // namespace
+
 class CueEngine::Record final : public RunContext {
 public:
     Record(CueEngine& e, RunId id, RunId parent, std::shared_ptr<const Project> p, const Cue& cue)
@@ -134,6 +156,7 @@ QString CueEngine::labelOf(CueId cue) const
 
 Result<void> CueEngine::seek(CueId cue, Duration position)
 {
+    const OrderGroup group(*m_executors);
     pump();
     const auto it = m_byCue.find(cue);
     if (it == m_byCue.end())
@@ -151,6 +174,7 @@ Result<void> CueEngine::seek(CueId cue, Duration position)
 
 Result<void> CueEngine::startAt(CueId cue, MediaPoint at)
 {
+    const OrderGroup group(*m_executors);
     pump();
     const Cue* c = m_project ? m_project->findCue(cue) : nullptr;
     if (!c)
@@ -266,6 +290,7 @@ void CueEngine::emitEvent(EngineEvent::Type type, CueId cue, const QString& mess
 
 Result<void> CueEngine::go()
 {
+    const OrderGroup group(*m_executors);
     pump(); // ce qui était dû avant ce GO passe d'abord
     if (!m_project || m_playhead.isNull() || !m_project->findCue(m_playhead))
         return Error{ErrorCode::InvalidState, QStringLiteral("GO : aucune cue n'est sous la tête de lecture.")};
@@ -297,6 +322,7 @@ Result<void> CueEngine::go()
 
 void CueEngine::start(CueId cue)
 {
+    const OrderGroup group(*m_executors);
     pump();
     if (m_project)
         trigger(cue, m_project, 0);
@@ -305,6 +331,7 @@ void CueEngine::start(CueId cue)
 
 void CueEngine::stop(CueId cue)
 {
+    const OrderGroup group(*m_executors);
     pump();
     stopNow(cue);
     pump(); // interruption éventuelle des groupes parents (différée au même instant)
@@ -318,6 +345,7 @@ void CueEngine::stopNow(CueId cue)
 
 void CueEngine::stopAll()
 {
+    const OrderGroup group(*m_executors);
     pump();
     stopAllNow();
 }
@@ -342,6 +370,7 @@ void CueEngine::panic(Duration fade)
 
 void CueEngine::pause(CueId cue)
 {
+    const OrderGroup group(*m_executors);
     pump();
     if (const auto it = m_byCue.find(cue); it != m_byCue.end())
         setPaused(it->second, true);
@@ -349,6 +378,7 @@ void CueEngine::pause(CueId cue)
 
 void CueEngine::resume(CueId cue)
 {
+    const OrderGroup group(*m_executors);
     pump();
     if (const auto it = m_byCue.find(cue); it != m_byCue.end())
         setPaused(it->second, false);
@@ -357,6 +387,7 @@ void CueEngine::resume(CueId cue)
 
 void CueEngine::pauseAll()
 {
+    const OrderGroup group(*m_executors);
     pump();
     std::vector<RunId> roots;
     for (const auto& [id, rec] : m_runs)
@@ -368,6 +399,7 @@ void CueEngine::pauseAll()
 
 void CueEngine::resumeAll()
 {
+    const OrderGroup group(*m_executors);
     pump();
     std::vector<RunId> roots;
     for (const auto& [id, rec] : m_runs)
@@ -380,6 +412,7 @@ void CueEngine::resumeAll()
 
 void CueEngine::restart(CueId cue)
 {
+    const OrderGroup group(*m_executors);
     pump();
     stopNow(cue);
     pump(); // interruption éventuelle des parents, au même instant
@@ -439,7 +472,11 @@ void CueEngine::stopAllNow()
         endRun(id, EngineEvent::Type::Stopped);
 }
 
-void CueEngine::tick() { pump(); }
+void CueEngine::tick()
+{
+    const OrderGroup group(*m_executors); // enchaînements dus au même instant : ensemble
+    pump();
+}
 
 void CueEngine::pump()
 {

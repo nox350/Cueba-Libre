@@ -266,6 +266,67 @@ private slots:
         QCOMPARE(b.mixer.framePosition(), std::uint64_t(512));
     }
 
+    void heldOrdersApplyTogetherInOneRender()
+    {
+        // K47 : deux départs d'un même GO, avec un rendu entre les deux ordres. Sans Hold, le
+        // second partirait un tampon plus tard ; avec Hold/Release, au même échantillon. Idem
+        // pour deux pauses et deux reprises. Aucune allocation dans render().
+        Bench b(2);
+        Source left(1), right(1);
+        left.pushConstant(0.25f, 8192);
+        right.pushConstant(0.5f, 8192);
+        b.out.reserve(1024 * 2); // tampon de l'essai : alloué avant le comptage
+        g_allocations = 0;
+        g_counting = true;
+        b.post(MixerCommand::Type::Hold, -1);
+        const int l = b.add(left, 0);
+        b.render(256); // rendu entre les deux départs : rien ne part encore
+        g_counting = false;
+        QVERIFY(b.events().empty());
+        for (std::uint32_t f = 0; f < 256; ++f)
+            QVERIFY(near(b.at(f, 0), 0.0f) && near(b.at(f, 1), 0.0f));
+        const int r = b.add(right, 0);
+        b.post(MixerCommand::Type::Release, -1);
+        g_counting = true;
+        b.render(256);
+        g_counting = false;
+        auto e = b.events();
+        QCOMPARE(e.size(), size_t(2));
+        QCOMPARE(e[0].type, MixerEvent::Type::Started);
+        QCOMPARE(e[1].type, MixerEvent::Type::Started);
+        QCOMPARE(e[0].frame, std::uint64_t(256));
+        QCOMPARE(e[1].frame, e[0].frame);
+        // Les deux sources jouent ensemble dès la première trame (mono : sur les deux canaux).
+        QVERIFY(near(b.at(0, 0), 0.75f));
+        QVERIFY(near(b.at(255, 1), 0.75f));
+
+        // Pauses puis reprises groupées : même trame pour les deux voix.
+        b.post(MixerCommand::Type::Hold, -1);
+        b.post(MixerCommand::Type::Pause, l);
+        b.render(256);
+        b.post(MixerCommand::Type::Pause, r);
+        b.post(MixerCommand::Type::Release, -1);
+        b.render(512);
+        e = b.events();
+        QCOMPARE(e.size(), size_t(2));
+        QCOMPARE(e[0].type, MixerEvent::Type::Paused);
+        QCOMPARE(e[1].frame, e[0].frame);
+        const size_t leftLeft = left.ring.readable(), rightLeft = right.ring.readable();
+        QCOMPARE(leftLeft, rightLeft); // exactement autant consommé de part et d'autre
+        b.post(MixerCommand::Type::Hold, -1);
+        b.post(MixerCommand::Type::Resume, l);
+        b.render(256);
+        b.post(MixerCommand::Type::Resume, r);
+        b.post(MixerCommand::Type::Release, -1);
+        b.render(512);
+        e = b.events();
+        QCOMPARE(e.size(), size_t(2));
+        QCOMPARE(e[0].type, MixerEvent::Type::Resumed);
+        QCOMPARE(e[1].frame, e[0].frame);
+        QCOMPARE(left.ring.readable(), right.ring.readable());
+        QCOMPARE(g_allocations.load(), std::uint64_t(0));
+    }
+
     void stopWithFadeAndImmediate()
     {
         Bench b;

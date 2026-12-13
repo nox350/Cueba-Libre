@@ -47,6 +47,8 @@ public:
     void setMasterLevel(double db) override;
     void panic(Duration fade) override;
     AudioDiagnostics diagnostics() const override;
+    void beginStartGroup() override;
+    void endStartGroup() override;
 
     // IPlaybackRegistry. Les événements sont livrés par deliverPendingEvents(), à appeler depuis
     // le thread propriétaire (l'exécuteur des cues audio le fait à chaque relevé).

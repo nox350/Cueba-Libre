@@ -127,6 +127,41 @@ private slots:
         QVERIFY(r.audio->played[0]->stops.empty()); // fin normale : aucun arrêt demandé
     }
 
+    void cuesStartedTogetherAreSentAsOneGroup()
+    {
+        // K47 : les départs d'un même GO (ici 1 en Auto-Continue vers 2) et ceux d'un
+        // enchaînement dû au même instant sont faits dans un groupe d'ordres du moteur audio,
+        // appliqué d'un bloc par la sortie : même échantillon. Le groupe est toujours refermé.
+        Rig r;
+        const CueId a = r.audioCue("1", [](Cue& c) { c.continueMode = ContinueMode::AutoContinue; });
+        const CueId b = r.audioCue("2", [](Cue& c) { c.continueMode = ContinueMode::AutoFollow; });
+        const CueId c = r.audioCue("3");
+        r.build();
+        r.engine->setPlayhead(a);
+        QVERIFY(r.engine->go().ok());
+        QCOMPARE(r.engine->state(a), CueRunState::Running);
+        QCOMPARE(r.engine->state(b), CueRunState::Running);
+        QCOMPARE(r.audio->groupDepth, 0);
+        int started = 0;
+        for (const auto& p : r.audio->played)
+            if (p->starts == 1) {
+                ++started;
+                QVERIFY(p->startDepth > 0);
+                QCOMPARE(p->startedAt, r.audio->played[0]->startedAt);
+            }
+        QCOMPARE(started, 2);
+        // Fin de 2 : 3 part par l'enchaînement, au relevé suivant, lui aussi dans un groupe.
+        for (const auto& p : r.audio->played)
+            if (p->spec.cue == b)
+                p->state = PlaybackState::Ended;
+        r.advance(10ms);
+        QCOMPARE(r.engine->state(c), CueRunState::Running);
+        for (const auto& p : r.audio->played)
+            if (p->spec.cue == c && p->starts == 1)
+                QVERIFY(p->startDepth > 0);
+        QCOMPARE(r.audio->groupDepth, 0);
+    }
+
     void stopFadesPanicCutsAndPauseIsForwarded()
     {
         Rig r;

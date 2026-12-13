@@ -114,6 +114,10 @@ public:
     // PANIC : faire taire tout ce que cet exécuteur fait sortir (médias), en « fade » (0 : coupure
     // immédiate, qui interrompt aussi un fondu de PANIC en cours).
     virtual void panic(Duration fade) const { (void)fade; }
+    // Ordres groupés (K47) : le moteur encadre chaque action (GO, pause, reprise…) ; ce que
+    // l'exécuteur fait faire aux médias entre les deux est appliqué d'un bloc (même échantillon).
+    virtual void beginGroup() const {}
+    virtual void endGroup() const {}
 };
 
 class ExecutorRegistry {

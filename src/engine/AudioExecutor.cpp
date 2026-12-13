@@ -242,6 +242,18 @@ std::unique_ptr<IPlaybackInstance> AudioExecutor::takePrepared(const Cue& cue) c
     return nullptr;
 }
 
+void AudioExecutor::beginGroup() const
+{
+    if (m_audio)
+        m_audio->beginStartGroup();
+}
+
+void AudioExecutor::endGroup() const
+{
+    if (m_audio)
+        m_audio->endStartGroup();
+}
+
 void AudioExecutor::panic(Duration fade) const
 {
     m_prepared.clear();

@@ -400,6 +400,44 @@ private slots:
         QCOMPARE(long(first) - long(before), 480L + 1);
     }
 
+    void startsOfOneGroupShareTheSameSampleEvenAcrossARender()
+    {
+        // K47 (6 ms d'écart mesurés sur un vrai Mac) : deux cues du même fichier lancées par le
+        // même GO, avec un rendu de la sortie entre les deux start(). Dans un groupe d'ordres,
+        // elles partent au même échantillon : la sortie vaut exactement deux fois le fichier dès
+        // la première trame.
+        Rig r;
+        QVERIFY(r.engine->applyPatch({entry("Principale", "carte-a", 0, 2)}).ok());
+        auto p1 = std::move(r.engine->createInstance(r.spec(m_tone))).value();
+        auto p2 = std::move(r.engine->createInstance(r.spec(m_tone))).value();
+        QVERIFY(p1->load().ok());
+        QVERIFY(p2->load().ok());
+        std::vector<float> out;
+        r.renderUntil("carte-a", [] { return false; }, 4, &out);
+        const ClockTime at = r.clock.now(); // instant logique commun aux deux départs
+        r.engine->beginStartGroup();
+        QVERIFY(p1->start(at).ok());
+        r.renderUntil("carte-a", [] { return false; }, 1, &out); // un tampon passe entre les deux
+        QVERIFY(p2->start(at).ok());
+        r.engine->endStartGroup();
+        const size_t before = out.size() / 2;
+        r.renderUntil("carte-a", [] { return false; }, 8, &out);
+        size_t first = 0;
+        for (size_t i = 0; i < out.size() / 2; ++i)
+            if (out[i * 2] != 0.0f || out[i * 2 + 1] != 0.0f) {
+                first = i;
+                break;
+            }
+        QVERIFY(first >= before); // rien avant la libération du groupe
+        // Le premier échantillon d'un sinus vaut 0 : la trame first − 1 est le début du fichier.
+        const size_t start = first - 1;
+        float worst = 0.0f;
+        for (size_t k = 0; k < 1200; ++k)
+            for (int ch = 0; ch < 2; ++ch)
+                worst = std::max(worst, std::fabs(out[(start + k) * 2 + size_t(ch)] - 2.0f * sine(ch, std::int64_t(k))));
+        QVERIFY2(worst < 1e-4f, qPrintable(QString::number(worst)));
+    }
+
     void snapshotGivesPositionWithinThePlayedPass()
     {
         // Étape 6a (progression) : la position est donnée dans la passe réellement jouée (et non
