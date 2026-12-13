@@ -286,6 +286,11 @@ jobs:
             cat paquets/_CPack_Packages/win64/NSIS/NSISOutput.log | tail -40
             exit 1
           fi
+          # Case « Lancer Cueba - Libre » de la dernière page : elle doit viser bin\cueba-libre.exe
+          # (relue dans le script NSIS produit ; le fichier lui-même est vérifié après l'installation).
+          run=$(grep -o 'MUI_FINISHPAGE_RUN "[^"]*"' paquets/_CPack_Packages/win64/NSIS/project.nsi | sed 's/.*"\(.*\)"/\1/')
+          echo "Lancement en fin d'installation : $run"
+          [[ "$run" == '$INSTDIR\bin\cueba-libre.exe' ]] || { echo "::error::Lancement de fin d'installation mal visé : $run"; exit 1; }
           rm -rf paquets/_CPack_Packages
           touch marker
           setup=$(ls paquets/*.exe)

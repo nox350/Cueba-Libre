@@ -27,7 +27,10 @@ if(WIN32)
     # Raccourci du menu Démarrer : bin\cueba-libre.exe, nommé « Cueba - Libre ».
     set(CPACK_PACKAGE_EXECUTABLES "cueba-libre" "Cueba - Libre")
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY "bin")
-    set(CPACK_NSIS_MUI_FINISHPAGE_RUN "bin\\\\cueba-libre.exe")
+    # « Lancer Cueba - Libre » en fin d'installation : CPack préfixe déjà par
+    # $INSTDIR\<CPACK_NSIS_EXECUTABLES_DIRECTORY>\ ; « bin\\cueba-libre.exe » visait donc
+    # bin\bin\cueba-libre.exe, et rien ne se lançait (essai Windows réel, 2026-12-13).
+    set(CPACK_NSIS_MUI_FINISHPAGE_RUN "cueba-libre.exe")
     # Projets .cueba ouverts par Cueba - Libre (double-clic dans l'Explorateur, icône des
     # fichiers) ; retiré à la désinstallation, l'extension seulement si elle est encore à nous.
     # Écriture CMake : chaque guillemet et chaque barre oblique inverse est échappé une fois (la
