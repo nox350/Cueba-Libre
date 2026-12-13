@@ -18,6 +18,7 @@
 #include <QKeySequenceEdit>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMimeData>
@@ -2102,6 +2103,21 @@ private slots:
         QCOMPARE(p->cueLists().front().children.size(), size_t(6));
         QCOMPARE(p->cueLists().front().children[0], first);
         QCOMPARE(p->findCue(p->cueLists().front().children[1])->name, QStringLiteral("six"));
+        // 4. sur la ligne des titres de colonnes : à la fin de la liste courante.
+        {
+            QWidget* header = w.cueView()->header()->viewport();
+            QMimeData mime;
+            mime.setUrls({wav(QStringLiteral("sept.wav"))});
+            QDragEnterEvent enter(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(header, &enter);
+            QVERIFY(enter.isAccepted());
+            QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(header, &drop);
+            QVERIFY(QTest::qWaitFor([&] { return !w.hasPendingDrop(); }, 10000));
+        }
+        p = &w.dispatcher().project();
+        QCOMPARE(p->cueLists().front().children.size(), size_t(7));
+        QCOMPARE(p->findCue(p->cueLists().front().children.back())->name, QStringLiteral("sept"));
         // Une cue glissée sur une autre cue (pas un groupe) reste refusée.
         std::unique_ptr<QMimeData> drag(dragOf(w, {p->cueLists().front().children[2]}));
         QVERIFY(!m->canDropMimeData(drag.get(), Qt::MoveAction, -1, -1, w.viewIndex(first)));
