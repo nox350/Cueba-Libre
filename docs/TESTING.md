@@ -483,6 +483,11 @@ Résultats :
   - dossier des journaux confirmé : `%LOCALAPPDATA%\State\cueba-libre\logs` ;
   - réveils du moteur : retard moyen 1,1 à 1,2 ms, mais un maximum de 15,8 à 76 ms selon la session (K36, toujours ouvert) ;
   - écarts trouvés : K40, K41, K42.
+- **Windows réel, 2026-12-13** (même PC, casque ; préversion `essai-0.3.0-3`) : **E3 et E4 réussis**. Lus dans les 2 journaux :
+  - K40 corrigé : 0 rendu en retard (38 356 et 27 634 rendus), charge maximale 14,6 % ; saut remis au périphérique en 24 ms ;
+  - K41 : 0 sous-alimentation (MP3, pause, saut, boucles) ;
+  - K36 : réveils en retard (5 à 27 ms) fenêtre visible comme réduite, retard moyen 1,0 ms ; la fenêtre cachée n'est pas la cause (toujours ouvert) ;
+  - réduction et rétablissement de la fenêtre bien notés au journal.
 - **Mac réel** : pas encore essayé.
 
 ## Procédures de secours

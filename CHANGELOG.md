@@ -26,6 +26,7 @@
 - Journal : chaque réveil du moteur de cues de 5 ms ou plus est écrit au moment où il se produit, au plus une ligne par seconde (K36) ; la réduction et le rétablissement de la fenêtre principale aussi, pour rapprocher les retards de cette cause possible.
 - Journal : chaque sous-alimentation d'une voix est écrite au moment où elle se produit, avec le fichier et la sortie, au plus une ligne par seconde et par voix (K41, cause encore inconnue).
 - Préversion d'essai `essai-0.3.0-3` publiée (commit `ad0f4e6`, passage de CI `49027440336` réussi sur les trois systèmes) : cinq paquets et archives source. Corrections pas encore essayées sur un vrai Windows.
+- Essai E3/E4 sur un vrai Windows (2026-12-13) avec cette préversion : réussi. K40 vérifié corrigé, aucune sous-alimentation (K41) ; K36 toujours ouvert, la fenêtre réduite n'en est pas la cause.
 
 ### Corrigé (CI)
 - macOS : la version minimale visée et annoncée était 13.0, alors que les binaires de Qt 6.12 exigent 14.4 sur processeur Apple comme sur Intel (84 avertissements de l'éditeur de liens sur Mac Apple ; aucun sur Intel, erreur trouvée en lisant les binaires du paquet). Minimum de 14.4 pour les deux ; nouveau contrôle `tools/check-macos-minimum.py` en CI : aucun binaire du paquet ne doit exiger plus que le minimum annoncé.
