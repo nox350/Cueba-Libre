@@ -105,6 +105,7 @@ struct PipeWireBackend::Impl {
         std::int64_t changedNs = 0;
         bool realtimeRequested = false;
         QString scheduling;
+        std::atomic<std::int64_t> latencyUs{-1}; // écrit par le rappel de données (−1 : inconnu)
     };
 
     pw_thread_loop* loop = nullptr;
@@ -136,6 +137,14 @@ struct PipeWireBackend::Impl {
             if (b->requested)
                 frames = std::min(frames, static_cast<std::uint32_t>(b->requested));
             frames = std::min(frames, kMaxFrames);
+            // Retard annoncé par PipeWire pour ce que l'on écrit maintenant : chemin jusqu'à la
+            // carte, plus ce qui attend déjà dans le flux et dans son rééchantillonneur.
+            pw_time t{};
+            if (pw_stream_get_time_n(s->stream, &t, sizeof t) == 0 && t.rate.denom > 0 && s->config.sampleRate > 0) {
+                const double delayUs = double(t.delay) * 1e6 * double(t.rate.num) / double(t.rate.denom);
+                const double queuedUs = (double(t.queued) / double(stride) + double(t.buffered)) * 1e6 / s->config.sampleRate;
+                s->latencyUs.store(static_cast<std::int64_t>(delayUs + queuedUs), std::memory_order_relaxed);
+            }
             s->renderer->render(out, frames);
             d0.chunk->offset = 0;
             d0.chunk->stride = static_cast<int32_t>(stride);
@@ -419,6 +428,17 @@ void PipeWireBackend::closeOutput(int handle)
         d->streams.erase(it);
     }
     pw_thread_loop_unlock(d->loop);
+}
+
+std::optional<std::chrono::microseconds> PipeWireBackend::outputLatency(int handle)
+{
+    pw_thread_loop_lock(d->loop);
+    const auto it = d->streams.find(handle);
+    const std::int64_t us = it == d->streams.end() ? -1 : it->second->latencyUs.load(std::memory_order_relaxed);
+    pw_thread_loop_unlock(d->loop);
+    if (us < 0)
+        return std::nullopt;
+    return std::chrono::microseconds(us);
 }
 
 StreamStatus PipeWireBackend::status(int handle)

@@ -127,6 +127,31 @@ Les systèmes ralentissent parfois une application qu'on ne regarde pas (notamme
 
 Sur Mac : glisser l'application à la Corbeille suffit.
 
+## E11 — Départ simultané sur une carte (préversion 3, versions A et B)
+
+1. Créer deux cues Audio du même fichier (un son net, une claque ou un clic de préférence), sur la même sortie : l'une réglée à gauche (balance −1), l'autre à droite (balance +1).
+2. Les lancer ensemble, au choix : dans un groupe parallèle ; ou la première réglée sur « Lancer la suivante pendant celle-ci ».
+3. Enregistrer la sortie (Audio Hijack, ou un enregistreur relié à la sortie), une dizaine de départs. Refaire une fois « Tout en pause » puis « Tout reprendre ».
+4. **Attendu** : dans Audacity, aucun écart entre gauche et droite, à aucun départ, ni après la reprise.
+
+## E12 — Départ simultané et dérive entre plusieurs cartes (préversion 3, version B seulement)
+
+Il faut deux cartes son, ou plus, et un moyen d'enregistrer leurs sorties **ensemble** : un enregistreur ou une troisième carte qui reçoit les deux, une console. Le Bluetooth ne convient pas : son retard est grand et varie.
+
+1. Fenêtre Périphériques : relier deux sorties logiques à deux cartes différentes. Laisser l'application ouverte **au moins 10 secondes** avant le premier GO : le temps que l'horloge de chaque carte soit établie.
+2. Deux cues du même fichier (un clic régulier, par exemple un métronome), l'une par carte, lancées ensemble (groupe parallèle, ou « Lancer la suivante pendant celle-ci »).
+3. Enregistrer les deux cartes ensemble :
+   - au départ ;
+   - puis après 5 minutes, puis après 20 minutes de lecture.
+4. Mesurer l'écart dans Audacity à chacun de ces moments.
+5. S'il reste un écart **constant** dès le départ : c'est le retard réel d'une des cartes que le système annonce mal. Le corriger dans Périphériques › colonne « Correction du retard », sur la carte en retard, avec la valeur mesurée (par exemple « 1,25 ms » si la carte B sort 1,25 ms après la A). Puis refaire la mesure : l'écart doit disparaître.
+6. **Attendu** :
+   - après correction éventuelle, aucun écart mesurable au départ ;
+   - aucun écart qui grandit avec le temps, même au bout de 20 minutes.
+7. À noter : le modèle des cartes, et si elles sont reliées par une horloge commune (word clock, ADAT, AES, Dante, AVB) ou non.
+
+Le journal contient, à chaque départ commun, les retards utilisés par carte (« Départ commun entre cartes… »), et chaque minute, la vitesse mesurée de chaque carte et l'écart restant de chaque cue (« Synchronisation entre cartes… », « Dérive de… »).
+
 ---
 
 ## À renvoyer
@@ -148,6 +173,8 @@ E5 Débranchement       : réussi / écart / pas fait :
 E6 Gauche et droite    : réussi / écart :
 E7 Mode Spectacle      : réussi / écart :
 E8 Fichiers .cueba     : réussi / écart :
+E11 Départ simultané   : réussi / écart (en ms) :
+E12 Plusieurs cartes   : réussi / écart au départ / après 5 min / après 20 min / pas fait :
 E9 Veille              : réussi / écart / pas fait :
 E10 Désinstallation    : réussi / écart / pas fait (Mac) :
 Autres remarques       :

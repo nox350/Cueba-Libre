@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <map>
 #include <optional>
 
@@ -65,6 +66,10 @@ struct Preferences {
     QString lastMediaFolder;
     // Projets récents, le plus récent d'abord, sans doublon, kMaxRecentProjects au plus.
     QStringList recentProjects;
+    // Synchronisation entre cartes : correction du retard annoncé par le système, par carte
+    // (identifiant persistant → µs, de −1 s à +1 s), mesurée par l'utilisateur. Clé facultative.
+    std::map<QString, std::int64_t> latencyCorrectionsUs;
+    static constexpr std::int64_t kMaxLatencyCorrectionUs = 1000000;
     friend bool operator==(const Preferences&, const Preferences&) = default;
 };
 

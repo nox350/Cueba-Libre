@@ -446,6 +446,37 @@ private slots:
         QVERIFY2(maxDiff < 1e-4, qPrintable(QString::number(maxDiff)));
     }
 
+    void rateRatioAddsFramesAndKeepsTheContent()
+    {
+        // Synchronisation entre cartes : avec un rapport de 1,0001 (carte 100 ppm trop rapide),
+        // 10 s de fichier donnent 1 trame de plus toutes les 10 000 environ ; le contenu reste
+        // propre (valeurs finies, dans l'amplitude) ; les trames « nominales » comptent la source.
+        ToneSpec spec{file("drift.wav"), "wav", "pcm_f32le", 48000, 2, 480000, {440.0, 660.0}};
+        QVERIFY(cueba::test::writeTones(spec).isEmpty());
+        for (const double ratio : {1.0001, 0.9999, 1.0}) {
+            SourceReader r;
+            QVERIFY(r.open(spec.path, 48000, true).ok());
+            r.setRegion(MediaTime(0), std::nullopt, 1);
+            r.setRateRatio(ratio);
+            std::vector<float> buf(4096 * 2);
+            std::int64_t total = 0;
+            float worst = 0.0f;
+            while (const size_t n = r.read(buf.data(), 4096)) {
+                for (size_t i = 0; i < n * 2; ++i) {
+                    QVERIFY2(std::isfinite(buf[i]), qPrintable(QStringLiteral("trame %1").arg(total + std::int64_t(i / 2))));
+                    worst = std::max(worst, std::fabs(buf[i]));
+                }
+                total += std::int64_t(n);
+            }
+            QVERIFY(r.finished());
+            QVERIFY2(worst <= 0.51f, qPrintable(QString::number(worst)));
+            const double expected = 480000.0 * ratio;
+            // 48 trames de plus (ou de moins) : exact à quelques trames près (délai du filtre).
+            QVERIFY2(std::fabs(double(total) - expected) < 4.0, qPrintable(QStringLiteral("%1 au lieu de %2").arg(total).arg(expected)));
+            QVERIFY2(std::fabs(r.nominalEmitted() - 480000.0) < 4.0, qPrintable(QString::number(r.nominalEmitted())));
+        }
+    }
+
     void endFadeLowersOnlyTheEnd_data()
     {
         // K46 : le fondu de sortie s'applique aussi à la fin naturelle de la lecture.

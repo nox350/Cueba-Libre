@@ -52,6 +52,7 @@ private slots:
         p.lastProjectFolder = QStringLiteral("/home/régie/Spectacles"); // 0.3.1
         p.lastMediaFolder = QStringLiteral("/home/régie/Sons d'été");
         p.recentProjects = {QStringLiteral("/home/régie/Spectacles/Le Songe.cueba"), QStringLiteral("/tmp/essai.cueba")};
+        p.latencyCorrectionsUs = {{QStringLiteral("alsa_output.usb-Focusrite"), -1250}, {QStringLiteral("hdmi"), 4000}}; // 0.3.1
         QVERIFY(store.save(p).ok());
         PreferencesStore again(store.path());
         QVERIFY(again.load() == p);
@@ -86,6 +87,9 @@ private slots:
             {QByteArray(R"({"format":"autre","formatVersion":1})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":"a"})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"panicFadeMs":10001})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"latencyCorrections":[1]})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"latencyCorrections":{"a":1000001}})"), ErrorCode::ParseError},
+            {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"latencyCorrections":{"a":"1"}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"recentProjects":[3]})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"lastFolders":{"media":1}})"), ErrorCode::ParseError},
             {QByteArray(R"({"format":"cueba-libre-preferences","formatVersion":2,"audioPatch":{"p":{"outputs":{"o":{"device":"x","firstChannel":0}}}}})"), ErrorCode::ParseError},

@@ -88,6 +88,12 @@ QByteArray serializePreferences(const Preferences& prefs)
                                                                {QStringLiteral("media"), prefs.lastMediaFolder}});
     if (!prefs.recentProjects.isEmpty())
         root.insert(QStringLiteral("recentProjects"), QJsonArray::fromStringList(prefs.recentProjects));
+    if (!prefs.latencyCorrectionsUs.empty()) {
+        QJsonObject corrections;
+        for (const auto& [device, us] : prefs.latencyCorrectionsUs)
+            corrections.insert(device, static_cast<qint64>(us));
+        root.insert(QStringLiteral("latencyCorrections"), corrections);
+    }
     if (!prefs.legacyAudioOutputs.empty()) {
         QJsonObject outputs;
         for (const auto& [output, device] : prefs.legacyAudioOutputs)
@@ -234,6 +240,18 @@ Result<Preferences> parsePreferences(const QByteArray& data)
                 return invalid(QStringLiteral("recentProjects"));
             if (!prefs.recentProjects.contains(v.toString()) && prefs.recentProjects.size() < kMaxRecentProjects)
                 prefs.recentProjects << v.toString();
+        }
+    }
+    const QJsonValue corrections = root.value(u"latencyCorrections"); // facultatif (0.3.1)
+    if (!corrections.isUndefined()) {
+        if (!corrections.isObject())
+            return invalid(QStringLiteral("latencyCorrections"));
+        const QJsonObject o = corrections.toObject();
+        for (auto it = o.begin(); it != o.end(); ++it) {
+            const auto n = jsonInteger(it.value());
+            if (it.key().isEmpty() || !n || *n < -Preferences::kMaxLatencyCorrectionUs || *n > Preferences::kMaxLatencyCorrectionUs)
+                return invalid(QStringLiteral("latencyCorrections"));
+            prefs.latencyCorrectionsUs[it.key()] = *n;
         }
     }
     const QJsonValue panicFade = root.value(u"panicFadeMs"); // facultatif (0.3.1)

@@ -40,6 +40,16 @@ public:
     int nextHandle = 1;
     std::atomic<int> opens{0};
     std::chrono::microseconds systemPeriod{0}; // période annoncée au rendu à l'ouverture (0 : aucune)
+    std::map<QString, std::chrono::microseconds> latencies; // retard « annoncé » par sortie (synchronisation entre cartes)
+    std::optional<std::chrono::microseconds> outputLatency(int handle) override
+    {
+        std::lock_guard l(mutex);
+        const auto it = outputs.find(handle);
+        if (it == outputs.end())
+            return std::nullopt;
+        const auto latency = latencies.find(it->second.config.deviceId);
+        return latency == latencies.end() ? std::nullopt : std::optional(latency->second);
+    }
 
     QString name() const override { return QStringLiteral("test"); }
     std::vector<AudioDeviceInfo> devices() override
@@ -436,6 +446,112 @@ private slots:
             for (int ch = 0; ch < 2; ++ch)
                 worst = std::max(worst, std::fabs(out[(start + k) * 2 + size_t(ch)] - 2.0f * sine(ch, std::int64_t(k))));
         QVERIFY2(worst < 1e-4f, qPrintable(QString::number(worst)));
+    }
+
+    // Fichier « rampe » : 4 s en float 32 bits, stéréo, la valeur monte de −0,4 à +0,4 : chaque
+    // trame dit sa position (au rééchantillonneur près, sans effet loin du saut de bouclage).
+    static void writeRamp(const QString& path)
+    {
+        constexpr int frames = 4 * 48000;
+        QByteArray data;
+        data.reserve(frames * 8);
+        for (int i = 0; i < frames; ++i) {
+            const float v = float(double(i) / frames * 0.8 - 0.4);
+            data.append(reinterpret_cast<const char*>(&v), 4).append(reinterpret_cast<const char*>(&v), 4);
+        }
+        const auto u32 = [](quint32 x) { return QByteArray(reinterpret_cast<const char*>(&x), 4); };
+        const auto u16 = [](quint16 x) { return QByteArray(reinterpret_cast<const char*>(&x), 2); };
+        QByteArray wav = "RIFF" + u32(quint32(36 + data.size())) + "WAVEfmt " + u32(16) + u16(3) + u16(2) + u32(48000)
+                         + u32(48000 * 8) + u16(8) + u16(32) + "data" + u32(quint32(data.size())) + data;
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(wav), qint64(wav.size()));
+    }
+
+    void twoCardsStartTogetherAndStayAligned()
+    {
+        // Synchronisation entre cartes, cartes simulées : « carte-b » va 100 ppm plus vite que
+        // « carte-a » et annonce 11 ms de retard contre 3 ms. Les deux cues d'un même GO doivent
+        // faire entendre le même échantillon au même instant, au départ et une minute plus tard
+        // (sans correction : 8 ms d'écart au départ, puis 6 ms de dérive par minute).
+        const QString ramp = m_dir.filePath(QStringLiteral("ramp.wav"));
+        writeRamp(ramp);
+        Rig r;
+        r.backend->latencies = {{QStringLiteral("carte-a"), std::chrono::microseconds(3000)},
+                                {QStringLiteral("carte-b"), std::chrono::microseconds(11000)}};
+        QVERIFY(r.engine->applyPatch({entry("A", "carte-a", 0, 2), entry("B", "carte-b", 0, 2)}).ok());
+        struct Card {
+            const char* id;
+            double periodUs, latencyUs, next;
+            std::vector<std::pair<double, float>> heard; // (instant d'écoute, canal 0), fenêtres seulement
+        };
+        Card a{"carte-a", 5000.0, 3000.0, 1e6, {}};
+        Card b{"carte-b", 5000.0 / (1.0 + 100e-6), 11000.0, 1e6 + 1234.0, {}};
+        std::vector<std::pair<double, double>> windows; // [début, fin[ des instants d'écoute gardés
+        int renders = 0;
+        const auto run = [&](double untilUs) {
+            while (std::min(a.next, b.next) < untilUs) {
+                Card& c = a.next <= b.next ? a : b;
+                r.clock.set(ClockTime(Duration(std::llround(c.next))));
+                const auto out = r.backend->render(QString::fromLatin1(c.id), 240);
+                for (int j = 0; j < 240; ++j) {
+                    const double t = c.next + j * c.periodUs / 240.0 + c.latencyUs;
+                    for (const auto& w : windows)
+                        if (t >= w.first && t < w.second)
+                            c.heard.emplace_back(t, out[size_t(j) * (out.size() / 240)]);
+                }
+                c.next += c.periodUs;
+                if (++renders % 8 == 0)
+                    QTest::qWait(1); // le thread de décodage remplit les anneaux
+            }
+        };
+        run(6e6); // horloges filtrées établies
+        AudioSourceSpec sa = r.spec(ramp), sb = r.spec(ramp);
+        sa.output = AudioOutputId{QStringLiteral("A")};
+        sb.output = AudioOutputId{QStringLiteral("B")};
+        sa.loop.count = sb.loop.count = 0; // en boucle
+        auto pa = std::move(r.engine->createInstance(sa)).value();
+        auto pb = std::move(r.engine->createInstance(sb)).value();
+        QVERIFY(pa->load().ok());
+        QVERIFY(pb->load().ok());
+        const ClockTime at = r.clock.now();
+        r.engine->beginStartGroup();
+        QVERIFY(pa->start(at).ok());
+        QVERIFY(pb->start(at).ok());
+        r.engine->endStartGroup();
+        // Instant d'écoute du départ : première trame non nulle de « carte-a ».
+        windows = {{0.0, 1e12}};
+        run(r.clock.now().time_since_epoch().count() + 200000.0);
+        double startUs = 0.0;
+        for (const auto& [t, v] : a.heard)
+            if (v != 0.0f) {
+                startUs = t;
+                break;
+            }
+        QVERIFY(startUs > 0.0);
+        // Fenêtres au milieu de la rampe (loin du saut de bouclage) : 1,5 s puis 61,5 s après.
+        windows = {{startUs + 1.5e6, startUs + 1.55e6}, {startUs + 61.5e6, startUs + 61.55e6}};
+        a.heard.clear();
+        b.heard.clear();
+        run(startUs + 62e6);
+        const auto positionAt = [](const Card& c, double t) -> std::optional<double> {
+            for (size_t i = 1; i < c.heard.size(); ++i)
+                if (c.heard[i - 1].first <= t && t < c.heard[i].first) {
+                    const auto& [t0, v0] = c.heard[i - 1];
+                    const auto& [t1, v1] = c.heard[i];
+                    const double v = v0 + (v1 - v0) * (t - t0) / (t1 - t0);
+                    return (v + 0.4) / 0.8 * 4 * 48000;
+                }
+            return std::nullopt;
+        };
+        r.engine->logDiagnosticsForTest();
+        for (const double t : {startUs + 1.52e6, startUs + 61.52e6}) {
+            const auto pa = positionAt(a, t), pb = positionAt(b, t);
+            QVERIFY(pa && pb);
+            const double offset = *pa - *pb; // en trames
+            qInfo().noquote() << QStringLiteral("à %1 s : écart %2 trame(s)").arg((t - startUs) / 1e6, 0, 'f', 2).arg(offset, 0, 'f', 3);
+            QVERIFY2(std::fabs(offset) < 2.0, qPrintable(QString::number(offset)));
+        }
     }
 
     void snapshotGivesPositionWithinThePlayedPass()

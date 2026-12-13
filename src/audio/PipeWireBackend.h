@@ -24,6 +24,7 @@ public:
     void closeOutput(int handle) override;
     StreamStatus status(int handle) override;
     std::vector<DeviceEvent> takeDeviceEvents() override;
+    std::optional<std::chrono::microseconds> outputLatency(int handle) override;
 
 private:
     PipeWireBackend();

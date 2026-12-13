@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -104,6 +105,8 @@ public:
     int groupDepth = 0;  // ordres groupés en cours (imbrication)
     int groupsEnded = 0; // groupes refermés (niveau extérieur)
     void beginStartGroup() override { ++groupDepth; }
+    std::map<QString, Duration> latencyCorrections;
+    void setLatencyCorrection(const QString& deviceId, Duration correction) override { latencyCorrections[deviceId] = correction; }
     void endStartGroup() override
     {
         if (--groupDepth == 0)

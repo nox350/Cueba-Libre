@@ -3,6 +3,7 @@
 #include "SourceReader.h"
 #include "core/ClockText.h"
 #include "log/Log.h"
+#include "rt/ClockFilter.h"
 #include "rt/Mixer.h"
 
 #include <QDebug>
@@ -14,6 +15,8 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <deque>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -52,6 +55,39 @@ struct OutputDevice {
     std::atomic<std::uint64_t> pairFrame{0};
     std::atomic<std::int64_t> pairTimeUs{0};
     std::atomic<std::uint64_t> renders{0};
+    // Synchronisation entre cartes : horloge filtrée (écrite par le temps réel seulement), publiée
+    // champ par champ sous le compteur « clockSeq » (impair : écriture en cours).
+    ClockFilter filter;
+    std::atomic<std::uint64_t> clockSeq{0};
+    std::atomic<bool> clockValid{false}, clockSettled{false};
+    std::atomic<std::uint64_t> clockFrame{0};
+    std::atomic<double> clockTimeUs{0.0}, clockUsPerFrame{0.0}, clockNominal{0.0};
+    // Retard entre le début d'un rendu et la sortie de sa première trame : annoncé par le système
+    // (−1 : inconnu), et correction réglée par l'utilisateur pour cette carte.
+    std::atomic<std::int64_t> reportedLatencyUs{-1};
+    std::atomic<std::int64_t> correctionUs{0};
+    std::int64_t latencyUs() const
+    {
+        return std::max<std::int64_t>(reportedLatencyUs.load(), 0) + correctionUs.load();
+    }
+    ClockFilter::State clockState() const
+    {
+        ClockFilter::State st;
+        for (int tries = 0; tries < 100; ++tries) {
+            const std::uint64_t a = clockSeq.load(std::memory_order_acquire);
+            if (a & 1)
+                continue;
+            st.valid = clockValid.load(std::memory_order_relaxed);
+            st.settled = clockSettled.load(std::memory_order_relaxed);
+            st.frame = clockFrame.load(std::memory_order_relaxed);
+            st.timeUs = clockTimeUs.load(std::memory_order_relaxed);
+            st.usPerFrame = clockUsPerFrame.load(std::memory_order_relaxed);
+            st.nominalUsPerFrame = clockNominal.load(std::memory_order_relaxed);
+            if (clockSeq.load(std::memory_order_acquire) == a)
+                return st;
+        }
+        return {}; // jamais vu : invalide, l'appelant se rabat sur la paire brute
+    }
     // Vumètres : crête depuis la dernière lecture et écrêtages cumulés, par canal. Relevés par le
     // thread de contrôle sur le mixeur (jamais par le temps réel), lus par l'interface.
     std::array<std::atomic<float>, kMaxChannels> meterPeak{};
@@ -85,6 +121,16 @@ struct OutputDevice {
             device->pairFrame.store(frame, std::memory_order_relaxed);
             device->pairTimeUs.store(t, std::memory_order_relaxed);
             device->seq.fetch_add(1, std::memory_order_release);
+            device->filter.update(frame, t);
+            const ClockFilter::State st = device->filter.state();
+            device->clockSeq.fetch_add(1, std::memory_order_release);
+            device->clockValid.store(st.valid, std::memory_order_relaxed);
+            device->clockSettled.store(st.settled, std::memory_order_relaxed);
+            device->clockFrame.store(st.frame, std::memory_order_relaxed);
+            device->clockTimeUs.store(st.timeUs, std::memory_order_relaxed);
+            device->clockUsPerFrame.store(st.usPerFrame, std::memory_order_relaxed);
+            device->clockNominal.store(st.nominalUsPerFrame, std::memory_order_relaxed);
+            device->clockSeq.fetch_add(1, std::memory_order_release);
             // Mesures (sans allocation ni verrou) : appel en retard, première paire trame/instant.
             // En retard : plus de 1,5 période après le précédent, la période étant la plus longue
             // des deux, celle de l'appel ou celle du système (K40 : WASAPI appelle par rafales).
@@ -165,6 +211,20 @@ struct Source {
     std::optional<std::uint64_t> seekFrame;
     MediaTime seekFrom{0}, seekTo{0};
     std::optional<MediaTime> duration;
+    // Synchronisation entre cartes (correction de dérive), décidée au chargement : plusieurs
+    // sorties ouvertes. Le reste est au thread de décodage, sauf startedFrame (contrôle).
+    bool driftCorrection = false;
+    std::atomic<bool> started{false};
+    std::atomic<std::uint64_t> startedFrame{0}; // trame du périphérique de la trame 0 de l'anneau
+    std::atomic<bool> driftBroken{false};       // pause, sous-alimentation : plus de boucle fermée
+    std::deque<std::pair<std::int64_t, double>> nominalAt{{0, 0.0}}; // (trame de l'anneau, trames nominales)
+    // Instant d'écoute prévu de la trame 0 de l'anneau (µs) : celui du départ commun quand il a
+    // été appliqué (écrit par le thread propriétaire avant le départ), sinon mesuré au premier
+    // réglage. NaN : pas encore connu.
+    std::atomic<double> plannedHeardUs{std::numeric_limits<double>::quiet_NaN()};
+    std::uint64_t nextDriftStep = 0; // trame de la carte du prochain réglage
+    std::atomic<double> driftErrorFrames{0.0}; // dernier écart mesuré (journal)
+    std::atomic<double> driftRatio{1.0};       // dernier rapport appliqué (journal)
     mutable std::mutex errorMutex;
     std::optional<Error> error;
 
@@ -189,6 +249,7 @@ struct AudioEngine::Impl {
     std::vector<std::unique_ptr<OutputDevice>> replacedOutputs;
     AudioPatch patch;
     double masterDb = 0.0;
+    std::map<QString, std::int64_t> latencyCorrections; // µs, par identifiant de périphérique (devicesMutex)
 
     mutable std::mutex sourcesMutex; // liste des sources (contrôle, décodage, propriétaire)
     std::vector<std::shared_ptr<Source>> sources;
@@ -213,8 +274,10 @@ struct AudioEngine::Impl {
         const OutputDevice* device;
         ClockTime at;
         std::uint64_t frame;
+        double planned; // instant d'écoute commun (NaN : pas de départ commun)
     };
     std::vector<GroupFrame> groupFrames;
+    std::vector<std::pair<ClockTime, double>> groupHeard; // instant d'écoute commun (plusieurs cartes)
 
     Impl(std::unique_ptr<IAudioBackend> b, const IClock& c, Config cfg) : backend(std::move(b)), clock(c), config(cfg) {}
 
@@ -225,6 +288,57 @@ struct AudioEngine::Impl {
         if (!owner.compare_exchange_strong(expected, self))
             assert(expected == self && "AudioEngine : un seul thread propriétaire (moteur de cues)");
     }
+
+    // Synchronisation entre cartes : active dès que deux sorties au moins sont ouvertes.
+    bool multiDevice() const
+    {
+        std::lock_guard lock(devicesMutex);
+        int open = 0;
+        for (const auto& [id, o] : outputs)
+            if (o->handle >= 0 && !o->lost)
+                ++open;
+        return open >= 2;
+    }
+
+    // Instant d'écoute commun (µs) des départs prévus à « at » dans ce groupe : assez loin pour
+    // que chaque sortie ouverte puisse encore placer la trame voulue (sa période et son retard
+    // compris), le même pour toutes. Calculé une fois par instant et par groupe.
+    double commonHeardUs(ClockTime at)
+    {
+        for (const auto& h : groupHeard)
+            if (h.first == at)
+                return h.second;
+        double heard = double(std::chrono::duration_cast<std::chrono::microseconds>(at.time_since_epoch()).count());
+        QStringList detail;
+        {
+            std::lock_guard lock(devicesMutex);
+            for (const auto& [id, o] : outputs) {
+                if (o->handle < 0 || o->lost || !o->mixer)
+                    continue;
+                const ClockFilter::State st = o->clockState();
+                if (!st.valid)
+                    continue;
+                const double periodFrames =
+                    std::max<double>(config.periodFrames, double(o->renderer.systemPeriodUs) * config.sampleRate / 1e6);
+                const double earliest = st.timeOfFrame(o->mixer->framePosition()) + 2.0 * periodFrames * st.usPerFrame
+                                        + double(o->latencyUs()) + kCommonStartMarginUs;
+                heard = std::max(heard, earliest);
+                detail << QStringLiteral("« %1 » %2 ms (système %3, correction %4)")
+                              .arg(o->description)
+                              .arg(double(o->latencyUs()) / 1000.0, 0, 'f', 2)
+                              .arg(o->reportedLatencyUs.load() < 0 ? QStringLiteral("inconnu")
+                                                                   : QString::number(double(o->reportedLatencyUs.load()) / 1000.0, 'f', 2))
+                              .arg(double(o->correctionUs.load()) / 1000.0, 0, 'f', 2);
+            }
+        }
+        const double nowUs = double(std::chrono::duration_cast<std::chrono::microseconds>(clock.now().time_since_epoch()).count());
+        groupHeard.emplace_back(at, heard);
+        qCInfo(lcAudio).noquote() << QStringLiteral("Départ commun entre cartes : écoute prévue dans %1 ms ; retards : %2")
+                                         .arg((heard - nowUs) / 1000.0, 0, 'f', 2)
+                                         .arg(detail.join(QStringLiteral(", ")));
+        return heard;
+    }
+    static constexpr double kCommonStartMarginUs = 2000.0;
 
     // Tout ordre d'une instance passe par ici : dans un groupe, le mixeur reçoit d'abord Hold.
     void post(const std::shared_ptr<Mixer>& mixer, const MixerCommand& c)
@@ -239,15 +353,39 @@ struct AudioEngine::Impl {
     }
 
     // Trame de départ d'un start(at) ; dans un groupe, la même pour une même sortie et un même instant.
-    std::uint64_t startFrame(const OutputDevice& device, ClockTime at)
+    std::uint64_t startFrame(const OutputDevice& device, ClockTime at, std::atomic<double>& plannedHeardUs)
     {
         if (startGroupDepth == 0)
             return device.frameAt(at, config.sampleRate);
         for (const auto& g : groupFrames)
-            if (g.device == &device && g.at == at)
+            if (g.device == &device && g.at == at) {
+                plannedHeardUs.store(g.planned, std::memory_order_relaxed);
                 return g.frame;
-        const std::uint64_t frame = device.frameAt(at, config.sampleRate);
-        groupFrames.push_back({&device, at, frame});
+            }
+        std::uint64_t frame = device.frameAt(at, config.sampleRate);
+        double planned = std::numeric_limits<double>::quiet_NaN();
+        // Plusieurs cartes : chaque carte vise la trame qui sortira à l'instant d'écoute commun,
+        // son retard compris (horloge filtrée de la carte).
+        const ClockFilter::State st = device.clockState();
+        if (st.valid && multiDevice()) {
+            if (!st.settled)
+                qCWarning(lcAudio).noquote() << QStringLiteral("Départ commun : l'horloge de « %1 » n'est pas encore établie (sortie "
+                                                               "ouverte depuis moins de 10 s) : alignement approximatif, corrigé "
+                                                               "ensuite en quelques dizaines de secondes")
+                                                    .arg(device.description);
+            const double heard = commonHeardUs(at);
+            const double f = std::round(st.frameAt(heard - double(device.latencyUs())));
+            const std::uint64_t next = device.mixer->framePosition();
+            if (f >= double(next)) {
+                frame = static_cast<std::uint64_t>(f);
+                planned = heard;
+            } else
+                qCWarning(lcAudio).noquote() << QStringLiteral("Départ commun : « %1 » ne peut plus être aligné (%2 trames trop tard)")
+                                                    .arg(device.description)
+                                                    .arg(double(next) - f, 0, 'f', 0);
+        }
+        groupFrames.push_back({&device, at, frame, planned});
+        plannedHeardUs.store(planned, std::memory_order_relaxed);
         return frame;
     }
 
@@ -288,6 +426,8 @@ struct AudioEngine::Impl {
         x.renders = o.renders.load(std::memory_order_relaxed);
         x.lateRenders = o.lateRenders.load(std::memory_order_relaxed);
         x.voiceUnderruns = o.voiceUnderruns.load(std::memory_order_relaxed);
+        if (const std::int64_t l = o.reportedLatencyUs.load(); l >= 0)
+            x.reportedLatency = Duration(l);
         const double periodUs = double(config.periodFrames) * 1e6 / config.sampleRate;
         x.maxRenderLoad = double(o.maxRenderUs.load(std::memory_order_relaxed)) / periodUs;
         const std::int64_t t0 = o.firstTimeUs.load(std::memory_order_acquire);
@@ -333,6 +473,34 @@ struct AudioEngine::Impl {
                                              .arg(x.voiceUnderruns)
                                              .arg(rate);
         }
+        // Synchronisation entre cartes : vitesse filtrée de chaque sortie, retards, et horloges
+        // communes reconnues (aucune dérive relative mesurable).
+        std::vector<std::pair<QString, ClockFilter::State>> clocks;
+        for (const auto& [id, o] : outputs)
+            if (o->handle >= 0 && !o->lost)
+                if (const ClockFilter::State st = o->clockState(); st.settled)
+                    clocks.emplace_back(o->description, st);
+        if (clocks.size() < 2)
+            return;
+        QStringList parts;
+        for (const auto& [name, st] : clocks)
+            parts << QStringLiteral("« %1 » %2 ppm").arg(name).arg((st.ratio() - 1.0) * 1e6, 0, 'f', 2);
+        // Écart relatif : la différence de vitesse entre deux cartes, corrigée par le rééchantillonnage.
+        // Mesure filtrée, à quelques ppm près. Sous PipeWire, toutes les sorties suivent l'horloge du
+        // graphe (PipeWire rééchantillonne lui-même les cartes secondaires) : l'écart y est voisin de 0.
+        for (size_t i = 1; i < clocks.size(); ++i)
+            parts << QStringLiteral("« %1 » par rapport à « %2 » : %3 ppm")
+                         .arg(clocks[i].first, clocks[0].first)
+                         .arg((clocks[i].second.ratio() / clocks[0].second.ratio() - 1.0) * 1e6, 0, 'f', 2);
+        qCInfo(lcAudio).noquote() << QStringLiteral("Synchronisation entre cartes : ") + parts.join(QStringLiteral(" ; "));
+        std::lock_guard sl(sourcesMutex);
+        for (const auto& src : sources)
+            if (src->driftCorrection && !src->voiceDone && src->device)
+                qCInfo(lcAudio).noquote() << QStringLiteral("Dérive de « %1 » sur « %2 » : rapport %3, écart %4 ms%5")
+                                                 .arg(QFileInfo(src->spec.media.absolutePath).fileName(), src->device->description)
+                                                 .arg(src->driftRatio.load(), 0, 'f', 7)
+                                                 .arg(src->driftErrorFrames.load() * 1000.0 / config.sampleRate, 0, 'f', 3)
+                                                 .arg(src->driftBroken ? QStringLiteral(" (boucle ouverte : pause ou sous-alimentation)") : QString());
     }
 
     void queueEvent(PlaybackEvent::Type type, const Source& s)
@@ -371,6 +539,15 @@ struct AudioEngine::Impl {
         o.renderer.mixer = mixer.get();
         o.seq = 0;
         o.pairTimeUs = 0;
+        o.filter = ClockFilter(config.sampleRate);
+        {
+            const auto c = latencyCorrections.find(o.id);
+            o.correctionUs = c == latencyCorrections.end() ? 0 : c->second;
+        }
+        o.clockSeq = 0;
+        o.clockValid = false;
+        o.clockSettled = false;
+        o.reportedLatencyUs = -1;
         auto handle = backend->openOutput({o.id, o.channels, config.sampleRate, config.periodFrames}, &o.renderer);
         if (!handle.ok()) {
             o.lost = true;
@@ -380,6 +557,8 @@ struct AudioEngine::Impl {
         }
         o.handle = handle.value();
         o.lost = false;
+        if (const auto latency = backend->outputLatency(o.handle))
+            o.reportedLatencyUs = latency->count();
         return {};
     }
 
@@ -447,6 +626,7 @@ struct AudioEngine::Impl {
             // et par voix ; le bilan « Mesures » de la sortie garde le total.
             const std::uint64_t under = s->mixer->underruns(s->voice);
             if (under > s->seenUnderruns && s->device) {
+                s->driftBroken = true; // trames de l'anneau décalées des trames de la carte
                 s->device->voiceUnderruns.fetch_add(under - s->seenUnderruns, std::memory_order_relaxed);
                 s->seenUnderruns = under;
                 if (!s->underrunLogTick || tick - *s->underrunLogTick >= kUnderrunLogTicks) {
@@ -492,6 +672,8 @@ struct AudioEngine::Impl {
         case MixerEvent::Type::Started:
             if (s->state == PlaybackState::Ready)
                 s->state = PlaybackState::Running;
+            s->startedFrame.store(e.frame, std::memory_order_relaxed);
+            s->started.store(true, std::memory_order_release);
             if (s->seekFrame) {
                 const double ms = e.frame > *s->seekFrame ? double(e.frame - *s->seekFrame) * 1000.0 / config.sampleRate : 0.0;
                 qCInfo(lcAudio).noquote() << QStringLiteral("Saut de %1 à %2 : premier échantillon remis à « %3 » %4 ms après "
@@ -512,6 +694,9 @@ struct AudioEngine::Impl {
             queueEvent(e.type == MixerEvent::Type::Ended ? PlaybackEvent::Type::Ended : PlaybackEvent::Type::StateChanged, *s);
             break;
         case MixerEvent::Type::Paused:
+            s->driftBroken = true; // la carte avance, l'anneau non : la correspondance est perdue
+            queueEvent(PlaybackEvent::Type::StateChanged, *s);
+            break;
         case MixerEvent::Type::Resumed: queueEvent(PlaybackEvent::Type::StateChanged, *s); break;
         }
     }
@@ -539,6 +724,9 @@ struct AudioEngine::Impl {
                 o->status = backend->status(o->handle);
                 if (!o->lost && (o->status.state == StreamState::Lost || o->status.state == StreamState::Error))
                     lose(*o);
+                // Le retard annoncé peut changer (taille de tampon du système changée en cours de route).
+                if (const auto latency = backend->outputLatency(o->handle))
+                    o->reportedLatencyUs = latency->count();
             }
             for (const DeviceEvent& ev : events) {
                 const auto it = outputs.find(ev.deviceId);
@@ -598,6 +786,55 @@ struct AudioEngine::Impl {
         }
     }
 
+    // Correction de dérive d'une source (thread de décodage), environ toutes les 100 ms. La trame
+    // n de l'anneau est jouée à la trame startedFrame + n de la carte (ni pause ni sous-
+    // alimentation depuis le départ) ; l'horloge filtrée de la carte donne son instant. Le contenu
+    // doit avancer exactement à la vitesse nominale de l'horloge du système, la même pour toutes
+    // les cartes : l'écart (en trames nominales) règle le rapport du rééchantillonneur, autour de
+    // la vitesse mesurée de la carte. Constante de temps de 10 s (l'anneau a 2 s d'avance).
+    void driftStep(Source& s)
+    {
+        // Rythme compté en trames de la carte (le thread de décodage ne lit pas l'horloge).
+        const std::uint64_t position = s.mixer->framePosition();
+        if (position < s.nextDriftStep)
+            return;
+        s.nextDriftStep = position + static_cast<std::uint64_t>(config.sampleRate / 10);
+        const ClockFilter::State st = s.device->clockState();
+        if (!st.valid)
+            return;
+        double ratio = st.ratio();
+        if (s.started.load(std::memory_order_acquire) && !s.driftBroken && st.settled) {
+            const std::uint64_t f0 = s.startedFrame.load(std::memory_order_relaxed);
+            if (position > f0) {
+                const auto played = static_cast<std::int64_t>(position - f0);
+                while (s.nominalAt.size() > 1 && s.nominalAt[1].first <= played)
+                    s.nominalAt.pop_front();
+                const auto& a = s.nominalAt.front();
+                double nominal = a.second;
+                if (s.nominalAt.size() > 1 && a.first <= played) {
+                    const auto& b = s.nominalAt[1];
+                    nominal += (b.second - a.second) * double(played - a.first) / double(b.first - a.first);
+                }
+                // Instant d'écoute de la trame jouée maintenant, avec le retard actuel de la carte.
+                const double heardUs = st.timeOfFrame(position) + double(s.device->latencyUs());
+                double planned = s.plannedHeardUs.load(std::memory_order_relaxed);
+                if (std::isnan(planned)) { // départ hors d'un départ commun : la référence est mesurée
+                    planned = heardUs - nominal * 1e6 / config.sampleRate;
+                    s.plannedHeardUs.store(planned, std::memory_order_relaxed);
+                }
+                // Contenu qui devrait s'entendre maintenant, d'après l'instant d'écoute commun.
+                const double expected = (heardUs - planned) * config.sampleRate / 1e6;
+                const double error = nominal - expected; // > 0 : contenu en avance
+                s.driftErrorFrames.store(error, std::memory_order_relaxed);
+                ratio *= 1.0 + std::clamp(error / (config.sampleRate * kDriftTimeConstantS), -kMaxCorrection, kMaxCorrection);
+            }
+        }
+        s.reader->setRateRatio(ratio);
+        s.driftRatio.store(s.reader->rateRatio(), std::memory_order_relaxed);
+    }
+    static constexpr double kDriftTimeConstantS = 20.0;
+    static constexpr double kMaxCorrection = 200e-6; // au-delà de la vitesse mesurée : 200 ppm au plus
+
     static void publishPasses(Source& s)
     {
         std::lock_guard lock(s.passMutex);
@@ -615,10 +852,14 @@ struct AudioEngine::Impl {
         const size_t chunk = std::min<size_t>(room, 4096);
         if (chunk < 256 && !s.reader->finished())
             return false;
+        if (s.driftCorrection)
+            driftStep(s);
         const size_t n = s.reader->read(s.decodeBuffer.data(), chunk);
         if (n)
             s.ring->write(s.decodeBuffer.data(), n * ch);
         s.delivered += static_cast<std::int64_t>(n);
+        if (s.driftCorrection && n)
+            s.nominalAt.emplace_back(s.delivered.load(), s.reader->nominalEmitted());
         if (s.reader->loopIndex() != s.publishedLoop) {
             s.publishedLoop = s.reader->loopIndex();
             publishPasses(s);
@@ -682,7 +923,8 @@ public:
     {
         s.state = PlaybackState::Loading;
         s.reader = std::make_unique<SourceReader>();
-        auto info = s.reader->open(s.spec.media.absolutePath, m_e.config.sampleRate);
+        s.driftCorrection = m_e.multiDevice();
+        auto info = s.reader->open(s.spec.media.absolutePath, m_e.config.sampleRate, s.driftCorrection);
         if (!info.ok()) {
             s.fail(info.error());
             return info.error();
@@ -775,7 +1017,7 @@ public:
         MixerCommand c;
         c.type = MixerCommand::Type::Start;
         c.voice = m_s->voice;
-        c.frame = m_e.startFrame(*m_s->device, at);
+        c.frame = m_e.startFrame(*m_s->device, at, m_s->plannedHeardUs);
         c.frames = frames(m_s->spec.fadeIn);
         c.curve = toCurve(m_s->spec.fadeShape);
         m_e.post(m_s->mixer, c);
@@ -1097,6 +1339,18 @@ void AudioEngine::panic(Duration fade)
         }
 }
 
+void AudioEngine::setLatencyCorrection(const QString& deviceId, Duration correction)
+{
+    std::lock_guard lock(d->devicesMutex);
+    d->latencyCorrections[deviceId] = correction.count();
+    for (auto& [id, o] : d->outputs)
+        if (id == deviceId)
+            o->correctionUs = correction.count();
+    for (auto& o : d->replacedOutputs)
+        if (o->id == deviceId)
+            o->correctionUs = correction.count();
+}
+
 void AudioEngine::beginStartGroup()
 {
     d->checkOwner();
@@ -1115,6 +1369,7 @@ void AudioEngine::endStartGroup()
             qCWarning(lcAudio) << "Ordres groupés : libération perdue, file du mixeur pleine.";
     d->heldMixers.clear();
     d->groupFrames.clear();
+    d->groupHeard.clear();
 }
 
 void AudioEngine::logDiagnosticsForTest() { d->logDiagnostics(); }

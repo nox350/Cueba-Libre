@@ -1,3 +1,4 @@
+#include "audio/rt/ClockFilter.h"
 #include "audio/rt/Mixer.h"
 
 #include <QtTest>
@@ -325,6 +326,34 @@ private slots:
         QCOMPARE(e[1].frame, e[0].frame);
         QCOMPARE(left.ring.readable(), right.ring.readable());
         QCOMPARE(g_allocations.load(), std::uint64_t(0));
+    }
+
+    void clockFilterTracksRateAndPhaseThroughJitter()
+    {
+        // Synchronisation entre cartes : une carte 50 ppm trop rapide, rendus de 256 trames dont
+        // l'instant relevé varie de ±300 µs (ordonnancement). Après une minute, la vitesse est
+        // connue au ppm près et l'instant de n'importe quelle trame à 50 µs près. Un saut de
+        // 100 ms (flux suspendu) fait repartir la phase sans perdre la vitesse.
+        const double trueRatio = 1.0 + 50e-6;
+        const double usPerFrame = 1e6 / (48000.0 * trueRatio);
+        ClockFilter f(48000);
+        std::uint32_t lcg = 12345;
+        const auto jitter = [&] {
+            lcg = lcg * 1664525u + 1013904223u;
+            return (double(lcg >> 8) / double(1u << 24) - 0.5) * 600.0;
+        };
+        std::uint64_t frame = 0;
+        for (; frame < 48000ull * 60; frame += 256)
+            f.update(frame, std::llround(1e6 + double(frame) * usPerFrame + jitter()));
+        QVERIFY(f.settled());
+        QVERIFY2(std::fabs(f.ratio() - trueRatio) < 1e-6, qPrintable(QString::number((f.ratio() - trueRatio) * 1e6)));
+        const double phaseError = f.timeOfFrame(frame) - (1e6 + double(frame) * usPerFrame);
+        QVERIFY2(std::fabs(phaseError) < 50.0, qPrintable(QString::number(phaseError)));
+        // Saut : 100 ms de plus que prévu.
+        f.update(frame, std::llround(1e6 + double(frame) * usPerFrame + 100000.0));
+        QCOMPARE(f.resyncs(), std::uint64_t(1));
+        QVERIFY(std::fabs(f.ratio() - trueRatio) < 1e-6);
+        QVERIFY(std::fabs(f.timeOfFrame(frame) - (1e6 + double(frame) * usPerFrame + 100000.0)) < 1.0);
     }
 
     void stopWithFadeAndImmediate()

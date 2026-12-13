@@ -32,6 +32,10 @@ public:
         std::function<Result<void>(AudioOutputDefId, std::optional<AudioPatchPoint>)> setPoint;
         std::function<Result<void>(const std::vector<PatchProposal>&)> applyProposals;
         std::function<Result<void>(edit::CommandResult)> submit; // commandes sur les sorties
+        // Synchronisation entre cartes : correction du retard annoncé, par carte (préférences de
+        // la machine ; refusée en Mode Spectacle).
+        std::function<Duration(const QString&)> latencyCorrection;
+        std::function<Result<void>(const QString&, Duration)> setLatencyCorrection;
     };
     explicit DevicesWindow(Context context, QWidget* parent = nullptr);
 
@@ -47,7 +51,7 @@ signals:
     void failed(const QString& message);
 
 private:
-    enum DeviceColumn { DevName, DevState, DevChannels, DevChannelNames, DevFormat, DevXruns, DevUsedBy, DevColumnCount };
+    enum DeviceColumn { DevName, DevState, DevChannels, DevChannelNames, DevFormat, DevXruns, DevUsedBy, DevCorrection, DevColumnCount };
     enum OutputColumn { OutName, OutChannels, OutDevice, OutFirst, OutState, OutProposal, OutColumnCount };
     void fillDevices();
     void fillOutputs();

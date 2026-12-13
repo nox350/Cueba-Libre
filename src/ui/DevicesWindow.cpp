@@ -1,6 +1,7 @@
 #include "DevicesWindow.h"
 
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -62,7 +63,11 @@ DevicesWindow::DevicesWindow(Context context, QWidget* parent) : QDialog(parent)
     m_devices->setObjectName(QStringLiteral("devicesTable"));
     m_devices->setHorizontalHeaderLabels({QStringLiteral("Périphérique"), QStringLiteral("État"), QStringLiteral("Canaux"),
                                           QStringLiteral("Noms des canaux"), QStringLiteral("Format en cours"),
-                                          QStringLiteral("Décrochages"), QStringLiteral("Utilisé par ce projet")});
+                                          QStringLiteral("Décrochages"), QStringLiteral("Utilisé par ce projet"),
+                                          QStringLiteral("Correction du retard")});
+    m_devices->horizontalHeaderItem(DevCorrection)
+        ->setToolTip(QStringLiteral("Synchronisation entre cartes : retard à ajouter à celui annoncé par le système (négatif : à "
+                                    "retirer), mesuré en enregistrant les cartes ensemble. Sans effet avec une seule carte."));
     m_devices->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     m_devices->horizontalHeader()->setStretchLastSection(true);
     m_devices->verticalHeader()->setVisible(false);
@@ -224,6 +229,27 @@ void DevicesWindow::fillDevices()
         m_devices->setItem(r, DevFormat, textItem(format));
         m_devices->setItem(r, DevXruns, textItem(xruns));
         m_devices->setItem(r, DevUsedBy, textItem(users.isEmpty() ? QStringLiteral("—") : users.join(QStringLiteral(" ; "))));
+        // Correction du retard : le champ en cours de saisie n'est jamais remplacé.
+        auto* spin = qobject_cast<QDoubleSpinBox*>(m_devices->cellWidget(r, DevCorrection));
+        if (!spin || spin->property("device").toString() != row.id) {
+            spin = new QDoubleSpinBox(m_devices);
+            spin->setObjectName(QStringLiteral("latencyCorrection"));
+            spin->setProperty("device", row.id);
+            spin->setRange(-1000.0, 1000.0);
+            spin->setDecimals(2);
+            spin->setSingleStep(0.1);
+            spin->setSuffix(QStringLiteral(" ms"));
+            spin->setKeyboardTracking(false);
+            connect(spin, &QDoubleSpinBox::valueChanged, this, [this, spin](double ms) {
+                if (m_filling || !m_c.setLatencyCorrection)
+                    return;
+                report(m_c.setLatencyCorrection(spin->property("device").toString(), Duration(std::llround(ms * 1000.0))));
+            });
+            m_devices->setCellWidget(r, DevCorrection, spin);
+        }
+        if (!spin->hasFocus() && m_c.latencyCorrection)
+            spin->setValue(double(m_c.latencyCorrection(row.id).count()) / 1000.0);
+        spin->setEnabled(!m_c.locked());
     }
 }
 

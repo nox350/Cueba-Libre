@@ -154,6 +154,7 @@ public:
     // Patch audio de cette machine pour le projet ouvert (étape 6c) : relie (point) ou délie
     // (nullopt) une sortie logique. Seule porte de modification (AudioPatchManager) : refusé en
     // Mode Spectacle. Les préférences sont écrites, puis le patch est appliqué au moteur.
+    Result<void> setLatencyCorrection(const QString& device, Duration correction);
     Result<void> setAudioPatchPoint(AudioOutputDefId output, std::optional<AudioPatchPoint> point);
     // Confirmation avant le Mode Spectacle quand des sorties sont inutilisables (tests : réponse
     // donnée sans boîte de dialogue).

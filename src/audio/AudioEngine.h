@@ -48,6 +48,7 @@ public:
     void panic(Duration fade) override;
     AudioDiagnostics diagnostics() const override;
     void beginStartGroup() override;
+    void setLatencyCorrection(const QString& deviceId, Duration correction) override;
     void endStartGroup() override;
 
     // IPlaybackRegistry. Les événements sont livrés par deliverPendingEvents(), à appeler depuis

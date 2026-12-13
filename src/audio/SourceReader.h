@@ -75,7 +75,21 @@ public:
     SourceReader& operator=(const SourceReader&) = delete;
 
     // Ouvre le fichier et prépare la conversion vers outputRate (canaux conservés).
-    Result<MediaInfo> open(const QString& path, int outputRate);
+    // driftCorrection : le rééchantillonneur est toujours actif (même à fréquence égale), pour que
+    // setRateRatio() puisse suivre la vitesse réelle d'une carte (synchronisation entre cartes).
+    Result<MediaInfo> open(const QString& path, int outputRate, bool driftCorrection = false);
+    // Synchronisation entre cartes : trames produites par trame « nominale » (1,00001 : 10 ppm de
+    // trames en plus, pour une carte qui va 10 ppm trop vite). Sans effet sans driftCorrection.
+    void setRateRatio(double ratio);
+    double rateRatio() const { return m_ratio; }
+    // Trames rendues depuis l'ouverture ou le dernier seek(), ramenées à la vitesse nominale :
+    // d'après les trames de la source réellement converties (ce que le rééchantillonneur a fait,
+    // pas ce qui lui a été demandé), moins celles converties mais pas encore rendues.
+    double nominalEmitted() const
+    {
+        return m_convertedNominal - m_resamplerDelay - double(m_convertedOut - m_emitted) / m_ratio;
+    }
+    static constexpr double kMaxRatioDeviation = 0.001; // 1000 ppm : bien au-delà d'une vraie carte
     // Zone lue : [in, out[ (out vide : jusqu'à la fin réelle). loops : 1, n, ou 0 = infini.
     // À régler avant la première lecture, ou suivi d'un seek().
     void setRegion(MediaTime in, std::optional<MediaTime> out, int loops);
@@ -120,6 +134,12 @@ private:
     int m_loops = 1;
     int m_loopIndex = 0;
     std::int64_t m_emitted = 0; // trames rendues par read() depuis l'ouverture ou le dernier seek()
+    bool m_driftCorrection = false;
+    double m_ratio = 1.0;
+    double m_ratioRemainder = 0.0; // fraction de trame pas encore compensée
+    double m_convertedNominal = 0.0;  // trames de la source converties, en trames de sortie nominales
+    std::int64_t m_convertedOut = 0; // trames produites par ces conversions
+    double m_resamplerDelay = 0.0;   // trames de la source encore dans le rééchantillonneur (en trames de sortie)
     std::deque<std::pair<int, std::int64_t>> m_passStarts{{0, 0}};
     std::int64_t m_seekTarget = 0; // trames de la source antérieures à cette position écartées (positionnement)
     bool m_finished = false;

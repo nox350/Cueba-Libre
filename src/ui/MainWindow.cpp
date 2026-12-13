@@ -330,6 +330,9 @@ MainWindow::MainWindow(QWidget* parent, const QString& preferencesPath, Services
     statusBar()->addPermanentWidget(m_patchIndicator);
     // Branchements et débranchements : la liste réelle est relue chaque seconde (PipeWire ne
     // prévient pas l'interface) ; seul un changement recalcule le patch.
+    if (m_audio) // corrections de retard de cette machine (synchronisation entre cartes)
+        for (const auto& [device, us] : m_prefs.latencyCorrectionsUs)
+            m_audio->setLatencyCorrection(device, Duration(us));
     m_deviceWatch = new QTimer(this);
     m_deviceWatch->setInterval(1000);
     connect(m_deviceWatch, &QTimer::timeout, this, &MainWindow::checkAudioDevices);
@@ -451,6 +454,11 @@ DevicesWindow* MainWindow::openDevicesWindow()
                 return r.error();
             return m_dispatcher->execute(std::move(r).value());
         };
+        c.latencyCorrection = [this](const QString& device) {
+            const auto it = m_prefs.latencyCorrectionsUs.find(device);
+            return Duration(it == m_prefs.latencyCorrectionsUs.end() ? 0 : it->second);
+        };
+        c.setLatencyCorrection = [this](const QString& device, Duration d) { return setLatencyCorrection(device, d); };
         m_devicesWindow = new DevicesWindow(std::move(c), this);
         m_devicesWindow->setAttribute(Qt::WA_DeleteOnClose);
         connect(m_devicesWindow, &DevicesWindow::failed, this, &MainWindow::showError);
@@ -501,6 +509,29 @@ Result<void> MainWindow::setAudioPatchPoint(AudioOutputDefId output, std::option
                                          .arg(r.error().message)};
     m_prefs = std::move(next).value();
     applyAudioPatch();
+    return {};
+}
+
+Result<void> MainWindow::setLatencyCorrection(const QString& device, Duration correction)
+{
+    if (m_dispatcher->mode() == AppMode::Show)
+        return Error{ErrorCode::InvalidState, QStringLiteral("Mode Spectacle : le matériel est verrouillé, correction du retard non modifiée.")};
+    if (std::abs(correction.count()) > Preferences::kMaxLatencyCorrectionUs)
+        return Error{ErrorCode::InvalidArgument, QStringLiteral("Correction du retard hors limites (±1 s).")};
+    Preferences next = m_prefs;
+    if (correction.count() == 0)
+        next.latencyCorrectionsUs.erase(device);
+    else
+        next.latencyCorrectionsUs[device] = correction.count();
+    if (auto r = m_prefsStore->save(next); !r.ok())
+        return Error{r.error().code, QStringLiteral("Correction du retard non modifiée : les préférences n'ont pas pu être "
+                                                    "enregistrées. %1").arg(r.error().message)};
+    m_prefs = std::move(next);
+    if (m_audio)
+        m_audio->setLatencyCorrection(device, correction);
+    qCInfo(lcUi).noquote() << QStringLiteral("Correction du retard de « %1 » : %2 ms")
+                                  .arg(device)
+                                  .arg(double(correction.count()) / 1000.0, 0, 'f', 2);
     return {};
 }
 

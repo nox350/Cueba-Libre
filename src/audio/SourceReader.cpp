@@ -256,7 +256,7 @@ struct SourceReader::Impl {
 SourceReader::SourceReader() : d(std::make_unique<Impl>()) {}
 SourceReader::~SourceReader() = default;
 
-Result<MediaInfo> SourceReader::open(const QString& path, int outputRate)
+Result<MediaInfo> SourceReader::open(const QString& path, int outputRate, bool driftCorrection)
 {
     d = std::make_unique<Impl>();
     m_pending.clear();
@@ -284,6 +284,9 @@ Result<MediaInfo> SourceReader::open(const QString& path, int outputRate)
     }
     const int r = swr_alloc_set_opts2(&d->swr, &d->media.codec->ch_layout, AV_SAMPLE_FMT_FLT, outputRate,
                                       &d->media.codec->ch_layout, d->sourceFormat, d->sourceRate, 0, nullptr);
+    m_driftCorrection = driftCorrection;
+    if (r >= 0 && driftCorrection)
+        av_opt_set_int(d->swr, "flags", SWR_FLAG_RESAMPLE, 0);
     if (r < 0 || swr_init(d->swr) < 0)
         return openError(path, QStringLiteral("conversion impossible vers %1 Hz").arg(outputRate));
     return describe(path, d->media);
@@ -318,6 +321,9 @@ Result<void> SourceReader::seek(MediaTime position)
     m_endFadeApplied = false;
     m_seekTarget = target;
     m_emitted = 0;
+    m_convertedNominal = 0.0;
+    m_convertedOut = 0;
+    m_resamplerDelay = 0.0;
     m_passStarts = {{m_loopIndex, -av_rescale(position.count(), m_outputRate, 1000000)}};
     return {};
 }
@@ -326,6 +332,11 @@ void SourceReader::setEndFade(MediaTime duration, FadeCurve curve)
 {
     m_endFadeFrames = duration.count() > 0 ? static_cast<std::size_t>(av_rescale(duration.count(), m_outputRate, 1000000)) : 0;
     m_endFadeCurve = curve;
+}
+
+void SourceReader::setRateRatio(double ratio)
+{
+    m_ratio = std::clamp(ratio, 1.0 - kMaxRatioDeviation, 1.0 + kMaxRatioDeviation);
 }
 
 std::size_t SourceReader::read(float* destination, std::size_t frames)
@@ -428,8 +439,24 @@ bool SourceReader::decodeMore()
             std::int64_t last = f->nb_samples;
             if (d->out)
                 last = std::min<std::int64_t>(last, *d->out - pos);
-            if (last > first)
-                convertInto(d->swr, f, static_cast<int>(first), static_cast<int>(last - first), m_channels, m_pending);
+            if (last > first) {
+                const int count = static_cast<int>(last - first);
+                // Synchronisation entre cartes : les trames produites par cette conversion en
+                // contiennent « delta » de plus (ou de moins) ; le reste fractionnaire est reporté,
+                // pour que la moyenne soit exacte.
+                const double nominalOut = double(count) * m_outputRate / d->sourceRate;
+                if (m_driftCorrection) {
+                    const double wanted = (m_ratio - 1.0) * nominalOut + m_ratioRemainder;
+                    const int delta = static_cast<int>(std::lround(wanted));
+                    m_ratioRemainder = wanted - delta;
+                    swr_set_compensation(d->swr, delta, std::max(static_cast<int>(std::lround(nominalOut)), 1));
+                }
+                const std::size_t before = m_pending.size();
+                convertInto(d->swr, f, static_cast<int>(first), count, m_channels, m_pending);
+                m_convertedNominal += nominalOut;
+                m_convertedOut += static_cast<std::int64_t>((m_pending.size() - before) / static_cast<std::size_t>(m_channels));
+                m_resamplerDelay = double(std::max<std::int64_t>(swr_get_delay(d->swr, m_outputRate), 0));
+            }
             if (d->out && pos + f->nb_samples >= *d->out)
                 d->regionDone = true;
             av_frame_unref(d->frame);
@@ -489,6 +516,8 @@ void SourceReader::endOfRegion()
         uint8_t* output = reinterpret_cast<uint8_t*>(m_pending.data() + at);
         const int got = swr_convert(d->swr, &output, capacity, nullptr, 0);
         m_pending.resize(at + static_cast<std::size_t>(std::max(got, 0)) * static_cast<std::size_t>(m_channels));
+        m_convertedOut += std::max(got, 0); // trames retenues par le filtre : leur source est déjà comptée
+        m_resamplerDelay = 0.0;
         if (got <= 0)
             break;
     }

@@ -105,6 +105,20 @@ private slots:
                                  3000);
         QVERIFY2(outPeak < 0.21f && cuePeak < 0.21f, qPrintable(QStringLiteral("%1 %2").arg(outPeak).arg(cuePeak)));
 
+        // Synchronisation entre cartes : PipeWire annonce le retard de la sortie (valeur du système).
+        std::optional<Duration> latency;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                                     for (const auto& d : engine.diagnostics().devices)
+                                         if (d.persistentId == QLatin1String(kSink))
+                                             latency = d.reportedLatency;
+                                     return latency.has_value();
+                                 }()),
+                                 3000);
+        // Sortie virtuelle : aucune carte derrière, PipeWire annonce 0 (5,33 et 8 ms relevés sur les
+        // vraies cartes de la machine de développement, le 2026-12-13).
+        qInfo().noquote() << "Retard annoncé par PipeWire :" << double(latency->count()) / 1000.0 << "ms";
+        QVERIFY2(latency->count() >= 0 && latency->count() < 500000, qPrintable(QString::number(latency->count())));
+
         // K21 : priorité temps réel obtenue par la demande à rtkit.
         QTRY_VERIFY_WITH_TIMEOUT(engine.outputStatus(QLatin1String(kSink))->scheduling.startsWith(QStringLiteral("SCHED_RR")),
                                  3000);

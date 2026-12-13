@@ -3,7 +3,7 @@
 # échouerait (aucun chemin d'inclusion Qt pour cette cible).
 add_library(cueba_audio_rt STATIC
     rt/SpscQueue.h
-    rt/Mixer.h rt/Mixer.cpp)
+    rt/ClockFilter.h rt/Mixer.h rt/Mixer.cpp)
 target_include_directories(cueba_audio_rt PUBLIC ${PROJECT_SOURCE_DIR}/src)
 set_target_properties(cueba_audio_rt PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 
@@ -38,6 +38,10 @@ function(cueba_add_miniaudio_backend target)
     target_link_libraries(${target} PUBLIC cueba_audio PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
     if(UNIX AND NOT APPLE)
         target_link_libraries(${target} PRIVATE m)
+    endif()
+    if(APPLE)
+        # Retard annoncé par CoreAudio (synchronisation entre cartes) : appels directs.
+        target_link_libraries(${target} PRIVATE "-framework CoreAudio")
     endif()
     # Code tiers non modifié : ses avertissements ne sont pas les nôtres.
     if(MSVC)

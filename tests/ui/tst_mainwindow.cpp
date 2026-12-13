@@ -40,6 +40,7 @@
 #include <QTemporaryDir>
 #include <QTreeView>
 #include <QTableWidget>
+#include <QDoubleSpinBox>
 #include <QtTest>
 
 #ifdef Q_OS_UNIX
@@ -2433,6 +2434,38 @@ private slots:
         qobject_cast<QPushButton*>(win->outputsTable()->cellWidget(0, 5))->click();
         QCOMPARE(w.audioPatch().outputs[0].state, OutputPatchState::Patched);
         QCOMPARE(audio->patches.back()[0].devicePersistentId, newHdmi.persistentId);
+    }
+
+    void latencyCorrectionIsSavedAppliedAndLockedInShowMode()
+    {
+        // Synchronisation entre cartes : la correction du retard d'une carte, réglée dans la
+        // fenêtre Périphériques, est enregistrée dans les préférences de la machine, transmise au
+        // moteur audio, rappliquée au démarrage suivant, et verrouillée en Mode Spectacle.
+        auto audio = std::make_shared<test::FakeAudio>();
+        const AudioDeviceInfo razer = realDevice("alsa_output.usb-Razer", "Razer BlackShark", 2);
+        audio->deviceList = {razer};
+        {
+            MainWindow w(nullptr, {}, audioServices(audio));
+            DevicesWindow* win = w.openDevicesWindow();
+            auto* spin = qobject_cast<QDoubleSpinBox*>(win->devicesTable()->cellWidget(0, 7));
+            QVERIFY(spin);
+            QCOMPARE(spin->value(), 0.0);
+            spin->setValue(-1.25);
+            QCOMPARE(audio->latencyCorrections[razer.persistentId], Duration(-1250));
+            QCOMPARE(PreferencesStore().load().latencyCorrectionsUs.at(razer.persistentId), std::int64_t(-1250));
+            win->refreshNow();
+            QCOMPARE(qobject_cast<QDoubleSpinBox*>(win->devicesTable()->cellWidget(0, 7))->value(), -1.25);
+            // Mode Spectacle : champ désactivé, et refus dans la logique.
+            w.enterShowMode();
+            win->refreshNow();
+            QVERIFY(!qobject_cast<QDoubleSpinBox*>(win->devicesTable()->cellWidget(0, 7))->isEnabled());
+            QVERIFY(!w.setLatencyCorrection(razer.persistentId, Duration(2000)).ok());
+            QCOMPARE(audio->latencyCorrections[razer.persistentId], Duration(-1250));
+            QVERIFY(w.leaveShowMode().ok());
+        }
+        audio->latencyCorrections.clear();
+        MainWindow again(nullptr, {}, audioServices(audio));
+        QCOMPARE(audio->latencyCorrections[razer.persistentId], Duration(-1250));
     }
 
     void devicesWindowPatchesAndIndicator()

@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace cueba::audio {
@@ -63,6 +64,15 @@ public:
     virtual StreamStatus status(int handle) = 0;
     // Apparitions et disparitions de sorties depuis le dernier appel.
     virtual std::vector<DeviceEvent> takeDeviceEvents() = 0;
+    // Retard annoncé par le système entre le début d'un rendu et l'instant où sa première trame
+    // sort de la carte (tampons du système, de la carte, convertisseurs) ; vide si le système ne
+    // le dit pas. Valeur du système, pas une mesure : la synchronisation entre cartes l'utilise,
+    // corrigée au besoin par l'utilisateur (Préférences › Audio).
+    virtual std::optional<std::chrono::microseconds> outputLatency(int handle)
+    {
+        (void)handle;
+        return std::nullopt;
+    }
 };
 
 } // namespace cueba::audio

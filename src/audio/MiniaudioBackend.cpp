@@ -9,16 +9,77 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <audioclient.h>
 #elif defined(__APPLE__)
+#include <CoreAudio/CoreAudio.h>
 #include <pthread.h>
 #else
 #include <unistd.h>
 #endif
 
 namespace cueba::audio {
+
+namespace {
+// Retard annoncé par le système pour une sortie ouverte (IAudioBackend::outputLatency) : entre le
+// rendu d'une trame et sa sortie de la carte. Ce sont les valeurs du système, pas une mesure.
+std::optional<std::chrono::microseconds> reportedLatency(ma_device& device)
+{
+    const double rate = double(device.playback.internalSampleRate);
+    if (rate <= 0.0)
+        return std::nullopt;
+#if defined(__APPLE__)
+    if (device.pContext->backend != ma_backend_coreaudio)
+        return std::nullopt;
+    // CoreAudio : retard de la carte, marge de sécurité, tampon d'entrée-sortie et retard du
+    // premier flux de sortie, en trames de la carte.
+    const auto get = [](AudioObjectID object, AudioObjectPropertySelector selector,
+                        AudioObjectPropertyScope scope) -> std::optional<UInt32> {
+        const AudioObjectPropertyAddress address{selector, scope, kAudioObjectPropertyElementMain};
+        UInt32 value = 0;
+        UInt32 size = sizeof value;
+        if (AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) != noErr)
+            return std::nullopt;
+        return value;
+    };
+    const AudioObjectID id = device.coreaudio.deviceObjectIDPlayback;
+    const auto latency = get(id, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
+    const auto safety = get(id, kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
+    const auto buffer = get(id, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput);
+    if (!latency || !safety || !buffer)
+        return std::nullopt;
+    UInt32 streamLatency = 0;
+    const AudioObjectPropertyAddress streams{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput,
+                                             kAudioObjectPropertyElementMain};
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(id, &streams, 0, nullptr, &size) == noErr && size >= sizeof(AudioStreamID)) {
+        std::vector<AudioStreamID> ids(size / sizeof(AudioStreamID));
+        if (AudioObjectGetPropertyData(id, &streams, 0, nullptr, &size, ids.data()) == noErr)
+            streamLatency = get(ids[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal).value_or(0);
+    }
+    const double frames = double(*latency) + double(*safety) + double(*buffer) + double(streamLatency);
+    return std::chrono::microseconds(std::llround(frames * 1e6 / rate));
+#elif defined(_WIN32)
+    if (device.pContext->backend != ma_backend_wasapi)
+        return std::nullopt;
+    // WASAPI : retard du flux annoncé, plus ce qui attend dans le tampon partagé quand on écrit
+    // (le tampon moins une période).
+    auto* client = static_cast<IAudioClient*>(device.wasapi.pAudioClientPlayback);
+    REFERENCE_TIME latency = 0; // centaines de nanosecondes
+    if (!client || FAILED(client->GetStreamLatency(&latency)))
+        return std::nullopt;
+    const double queued = std::max(0.0, double(device.wasapi.actualBufferSizeInFramesPlayback)
+                                            - double(device.playback.internalPeriodSizeInFrames));
+    return std::chrono::microseconds(std::llround(double(latency) / 10.0 + queued * 1e6 / rate));
+#else
+    (void)device;
+    return std::nullopt;
+#endif
+}
+} // namespace
 
 namespace {
 
@@ -87,6 +148,7 @@ struct MiniaudioBackend::Impl {
         QString error;
         QString detail;
         std::int64_t changedNs = 0;
+        std::optional<std::chrono::microseconds> latency; // annoncé par le système, relevé à l'ouverture
     };
 
     ma_context context{};
@@ -311,6 +373,7 @@ Result<int> MiniaudioBackend::openOutput(const OutputConfig& config, IRenderer* 
         return Error{ErrorCode::IoError, QStringLiteral("Démarrage de la sortie « %1 » impossible (miniaudio : %2).")
                                              .arg(target->name, QString::fromUtf8(ma_result_description(r)))};
     }
+    s->latency = reportedLatency(s->device);
     const int handle = d->nextHandle++;
     s->handle = handle;
     {
@@ -320,6 +383,13 @@ Result<int> MiniaudioBackend::openOutput(const OutputConfig& config, IRenderer* 
     }
     d->streams[handle] = std::move(s);
     return handle;
+}
+
+std::optional<std::chrono::microseconds> MiniaudioBackend::outputLatency(int handle)
+{
+    std::lock_guard lock(d->mutex);
+    const auto it = d->streams.find(handle);
+    return it == d->streams.end() ? std::nullopt : it->second->latency;
 }
 
 void MiniaudioBackend::closeOutput(int handle)

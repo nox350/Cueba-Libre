@@ -142,6 +142,10 @@ public:
     // matérielles indépendantes).
     virtual void beginStartGroup() = 0;
     virtual void endStartGroup() = 0;
+    // Synchronisation entre cartes : retard à ajouter (ou retirer, si négatif) à celui que le
+    // système annonce pour ce périphérique, mesuré par l'utilisateur. Gardé pour les ouvertures
+    // suivantes. Sans effet avec une seule sortie ouverte.
+    virtual void setLatencyCorrection(const QString& deviceId, Duration correction) = 0;
 };
 
 } // namespace cueba
