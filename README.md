@@ -2,7 +2,7 @@
 
 Logiciel de régie audiovisuelle et de contrôle de spectacle. Audio, vidéo et éclairage sont pilotés par un seul moteur de cues, avec un Mode Édition et un Mode Spectacle verrouillé.
 
-## État d'avancement (2026-12-11)
+## État d'avancement (2026-12-13)
 
 | Phase | Contenu | État |
 |---|---|---|
@@ -10,14 +10,19 @@ Logiciel de régie audiovisuelle et de contrôle de spectacle. Audio, vidéo et 
 | 1 | Projets, modèle et moteur de cues (sans média) | Terminée |
 | 2 | Modes Édition / Spectacle, liste des cues, inspecteur, glisser-déposer, raccourcis, préférences | Terminée |
 | 3 | Moteur audio et routage multi-périphériques | Terminée (2026-12-11) |
-| Portabilité | Windows et macOS, versions installables 0.N à chaque fin de phase | **En cours** |
+| Portabilité | Windows et macOS, versions installables 0.N à chaque fin de phase | Terminée : **version 0.3** (2026-12-13) |
 | 4 à 9 | Vidéo, éclairage, MIDI/OSC, timeline, répétition, production | Non commencées |
 
 Types de cues : Mémo, Attente, Groupe, Démarrer, Arrêter et **Audio** (WAV, AIFF, FLAC, MP3, AAC, Vorbis, Opus ; sorties logiques, patch par machine, plusieurs cartes son, saut dans une cue en cours). **Pas encore de vidéo ni d'éclairage.** Le détail, ce qui est incomplet et les problèmes connus sont dans [`docs/FEATURES.md`](docs/FEATURES.md) et [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
 Plateformes :
 - **Linux** (PipeWire) : testé sur Linux Mint 22 (X11), matériel réel (carte USB, sortie numérique, HDMI).
-- **Windows et macOS** : compilation automatique en cours de mise en place ; **pas encore de son** (backend miniaudio à venir) ; jamais essayés sur une vraie machine.
+- **Windows 10 et 11** (miniaudio, WASAPI) : essayé sur un vrai PC (carte Realtek intégrée, casque et haut-parleurs), procédures E1 à E10 réussies. Problème connu : départs de cues parfois en retard de 5 à 30 ms (K36).
+- **macOS 14.4 ou plus récent** (Mac Apple et Mac Intel, miniaudio, CoreAudio) : compilé et testé automatiquement sur GitHub, **jamais essayé sur un vrai Mac**.
+
+## Télécharger
+
+Paquets de la dernière version (Windows, `.deb` et AppImage pour Linux, `.dmg` pour Mac) et archives source : [GitHub Releases](https://github.com/nox350/Cueba-Libre/releases). Paquets non signés : la note de chaque version explique comment les ouvrir et ce qui a été essayé où. **Pas encore prêt pour un vrai spectacle.**
 
 ## Prérequis (Linux)
 

@@ -1,6 +1,8 @@
 # Changelog — Cueba - Libre
 
-## [Non publié] — Étape de portabilité (commencée le 2026-12-11)
+## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)
+Première version installable. Essayée sur un vrai Windows (E1 à E10) et sous Linux Mint 22 ; **jamais essayée sur un vrai Mac**. Problème connu sous Windows : K36.
+
 ### Ajouté (point 4 : paquets)
 - Version **0.3.0**. Paquets fabriqués sur GitHub : `.deb` (Debian, Ubuntu, Linux Mint ; installé dans `/opt/cueba-libre` avec entrée de menu ; installation et désinstallation vérifiées sur GitHub), AppImage Linux, installateur Windows (NSIS), images disque macOS pour Mac Apple et Mac Intel (macOS 14.4 minimum pour les deux). FFmpeg LGPL et Qt embarquées en bibliothèques séparées, runtime Visual C++ à côté du `.exe`, signature ad hoc sous macOS. Chaque paquet est démarré une fois tel quel par la CI.
 - Icône de l'auteur dans les fenêtres, le `.exe`, le paquet macOS et le lanceur Linux (`tools/make-icons.sh`).
