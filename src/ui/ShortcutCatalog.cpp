@@ -50,11 +50,15 @@ std::vector<ShortcutEntry> buildCatalog()
          keys(Qt::CTRL | Qt::SHIFT | Qt::Key_R), W},
         {QStringLiteral("go"), run, QStringLiteral("GO"), keys(QKeyCombination(Qt::Key_Space)), W},
         {QStringLiteral("stop"), run, QStringLiteral("Arrêter la sélection"), {}, W},
+        // PANIC sur Échap, la touche la plus accessible (essai Mac réel, 2026-12-13 : F12 y règle le
+        // volume sans Fn) ; Tout arrêter sur F12.
         {QStringLiteral("stopAll"), run, QStringLiteral("Tout arrêter (hors saisie)"),
-         keys(QKeyCombination(Qt::Key_Escape)), W},
+         keys(QKeyCombination(Qt::Key_F12)), W},
         {QStringLiteral("stopAllAnywhere"), run, QStringLiteral("Tout arrêter (partout)"),
-         keys(Qt::SHIFT | Qt::Key_Escape), A, true},
-        {QStringLiteral("panic"), run, QStringLiteral("PANIC (partout)"), keys(QKeyCombination(Qt::Key_F12)), A, true},
+         keys(Qt::SHIFT | Qt::Key_F12), A, true},
+        {QStringLiteral("panicOutsideInput"), run, QStringLiteral("PANIC (hors saisie)"),
+         keys(QKeyCombination(Qt::Key_Escape)), W},
+        {QStringLiteral("panic"), run, QStringLiteral("PANIC (partout)"), keys(Qt::SHIFT | Qt::Key_Escape), A, true},
         {QStringLiteral("pause"), run, QStringLiteral("Mettre en pause la sélection"), {}, W},
         {QStringLiteral("resume"), run, QStringLiteral("Reprendre la sélection"), {}, W},
         {QStringLiteral("pauseAll"), run, QStringLiteral("Tout mettre en pause"), {}, W},

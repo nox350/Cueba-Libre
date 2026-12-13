@@ -136,7 +136,7 @@ void SeekBar::cancel()
 
 bool SeekBar::event(QEvent* event)
 {
-    // Pendant un glissement, Échap est pour la barre (annuler), jamais pour « Tout arrêter ».
+    // Pendant un glissement, Échap est pour la barre (annuler), jamais pour PANIC.
     if (event->type() == QEvent::ShortcutOverride && m_dragging && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
         event->accept();
         return true;

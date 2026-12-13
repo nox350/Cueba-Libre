@@ -4,7 +4,7 @@ Ces essais servent à vérifier Cueba - Libre sur un vrai ordinateur Windows ou 
 
 Durée : environ 45 minutes, sans compter l'essai facultatif de veille. Les essais peuvent se faire en plusieurs fois.
 
-> **Prudence.** Il s'agit d'une préversion d'essai : ne l'utilisez pas pour un vrai spectacle. Avant chaque essai qui joue du son : **volume du système vers 20 %** et casque **posé à côté**, pas sur les oreilles. Pour tout arrêter à tout moment : **Échap** (avec la liste sélectionnée) ou **F12** (PANIC ; sur un Mac portable, `fn` + F12).
+> **Prudence.** Il s'agit d'une préversion d'essai : ne l'utilisez pas pour un vrai spectacle. Avant chaque essai qui joue du son : **volume du système vers 20 %** et casque **posé à côté**, pas sur les oreilles. Pour tout arrêter à tout moment : **Échap** (PANIC, avec la liste sélectionnée) ou **Maj+Échap** (PANIC, partout). À partir des préversions 4 ; avant : Échap = Tout arrêter, F12 = PANIC.
 
 ## Ce qu'il faut
 
@@ -102,7 +102,7 @@ Les systèmes ralentissent parfois une application qu'on ne regarde pas (notamme
 2. Vérifier que le système a bien reçu le blocage :
    - **Mac** : dans le Terminal, `pmset -g assertions | grep -i cueba`, qui doit afficher une ligne ;
    - **Windows** : ouvrir un terminal **en administrateur** (clic droit sur Démarrer › Terminal (administrateur)), puis `powercfg /requests`, qui doit citer `cueba-libre.exe` sous SYSTEM ou DISPLAY.
-3. Essayer de modifier : double-clic sur un nom, Suppr, Cue › Nouvelle cue… **Attendu** : rien ne change ; les menus d'édition sont grisés. Espace (GO), Échap et F12 restent actifs.
+3. Essayer de modifier : double-clic sur un nom, Suppr, Cue › Nouvelle cue… **Attendu** : rien ne change ; les menus d'édition sont grisés. Espace (GO), Échap (PANIC) et F12 (Tout arrêter ; sur un Mac portable, `fn` + F12) restent actifs.
 4. Mode › Revenir en Mode Édition. **Attendu** : « Veille bloquée » disparaît ; la commande de l'étape 2 n'affiche plus Cueba.
 
 ## E8 — Fichiers .cueba et une seule copie de l'application

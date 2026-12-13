@@ -105,8 +105,8 @@ Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 2
 
 ### P1-2 — Exploitation au clavier
 1. Créer une cue Attente, mettre sa durée (colonne Action) à `10`. Sélectionner la cue, appuyer sur Espace. Attendu : la ligne passe « En cours » (fond vert), la sélection passe à la cue suivante (ou se vide en fin de liste).
-2. Pendant l'attente, double-cliquer sur un nom, taper des espaces puis Échap. Attendu : les espaces s'écrivent, aucun GO ; Échap annule la saisie et **n'arrête pas** la cue.
-3. Cliquer dans la liste, appuyer sur Échap. Attendu : tout s'arrête.
+2. Pendant l'attente, double-cliquer sur un nom, taper des espaces puis Échap. Attendu : les espaces s'écrivent, aucun GO ; Échap annule la saisie et **ne déclenche pas** PANIC.
+3. Cliquer dans la liste, appuyer sur Échap. Attendu : PANIC, tout s'arrête en fondu.
 4. Exécution › Tout arrêter et Arrêter la sélection ne sont actifs que si des cues tournent.
 5. Fermer la fenêtre pendant qu'une cue tourne. Attendu : demande de confirmation avant d'arrêter les cues.
 
@@ -121,7 +121,7 @@ Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 2
 1. Créer une Attente de 30 s et la lancer avec Espace.
 2. Mode › Passer en Mode Spectacle. Attendu : bandeau orange « MODE SPECTACLE », cadre orange autour de la liste, titre « [SPECTACLE] … » ; l'attente continue.
 3. Essayer : double-clic sur un nom, Suppr, Ctrl+1, Ctrl+Z. Attendu : rien ne change ; les menus d'édition sont grisés.
-4. Espace (GO), Échap, F12 : actifs.
+4. Espace (GO), Échap (PANIC), F12 (Tout arrêter) : actifs.
 5. Mode › Mot de passe… est grisé. Revenir en Mode Édition : retour immédiat sans mot de passe.
 6. Définir un mot de passe, repasser en Spectacle, essayer de revenir avec un mot de passe faux (refus), puis le bon.
 Résultat : **réussi** (exécuté par l'utilisateur le 2026-11-22, Linux Mint 22, X11).
@@ -171,9 +171,9 @@ Les tests automatiques passent sur la plateforme offscreen ; le vrai clavier et 
 1. Édition › Préférences… (et Ctrl+virgule) : trois onglets, Général, Raccourcis, Mode Spectacle ; textes en français, rien de coupé.
 2. Raccourcis : cliquer dans la case de GO, appuyer sur Entrée : la case affiche « Return » ou « Entrée ». Valider. Dans la liste, Entrée fait GO et Espace ne fait plus rien ; dans le champ du nom d'une cue, Entrée valide la saisie sans GO.
 3. Mettre Ctrl+D sur GO : le conflit avec « Dupliquer » s'affiche en rouge et Valider est grisé. « Par défaut » sur la ligne le fait disparaître.
-4. Mettre une lettre sur PANIC : message « empêcherait de saisir » ; mettre F11 : accepté. Valider, puis taper F11 dans le champ de recherche pendant qu'une Attente tourne : PANIC. F12 n'agit plus.
-5. Dans la boîte, taper F12 et Maj+Échap dans une case de raccourci : la touche s'inscrit, rien n'est arrêté.
-6. « Rétablir tous les raccourcis par défaut », Valider, fermer puis relancer l'application : Espace refait GO, F12 refait PANIC.
+4. Mettre une lettre sur PANIC : message « empêcherait de saisir » ; mettre F11 : accepté. Valider, puis taper F11 dans le champ de recherche pendant qu'une Attente tourne : PANIC. Maj+Échap n'agit plus.
+5. Dans la boîte, taper Maj+F12 et Maj+Échap dans une case de raccourci : la touche s'inscrit, rien n'est arrêté.
+6. « Rétablir tous les raccourcis par défaut », Valider, fermer puis relancer l'application : Espace refait GO, Échap refait PANIC.
 7. Sur le clavier AZERTY : Alt+Haut et Alt+Bas (Monter / Descendre), Alt+Droite (Mettre dans le groupe précédent) et Alt+Gauche (Sortir du groupe), sur une cue puis sur une sélection de plusieurs cues, dans la liste et dans un groupe. Aucune ne doit demander AltGr, et Cinnamon ne doit intercepter aucune de ces touches.
 8. Mot de passe : onglet Mode Spectacle, définir « essai » (deux saisies). L'indicateur « Mot de passe Spectacle actif » apparaît en bas à droite, lisible. Passer en Spectacle : le bandeau mentionne la sortie protégée et le menu indique « (mot de passe) ».
 9. Revenir en Édition avec « essai ». Mode › Mot de passe du Mode Spectacle… ouvre l'onglet Mode Spectacle. Saisir un mauvais mot de passe actuel et un nouveau : refus, la boîte reste ouverte, rien ne change. Puis le bon et « Retirer le mot de passe » : l'indicateur disparaît.
@@ -354,7 +354,7 @@ Résultat (2026-11-23, Linux Mint 22, Razer réelle, exécuté par l'utilisateur
 Aucun défaut signalé.
 
 ### P3-5 — Dépôt de fichiers, chemins relatifs, fichiers manquants (phase 3, étape 7)
-À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Maj+Échap ou F12 pour tout arrêter.
+À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Échap (PANIC) ou F12 (Tout arrêter).
 1. Glisser **un** fichier audio depuis Nemo dans la liste : la cue est créée là où on l'a déposé, avec le nom du fichier ; la durée apparaît ; GO la joue.
 2. Glisser **plusieurs** fichiers (dont un nom accentué avec espaces) : la boîte des 4 choix apparaît, dans l'ordre naturel des noms ; choisir le groupe séquentiel ; puis Édition › Annuler : tout disparaît en une fois.
 3. Glisser un fichier vidéo et un fichier texte renommé `.mp3` : refus, avec leurs noms.
@@ -373,7 +373,7 @@ Résultat (2026-11-23, Linux Mint 22, Nemo et Firefox, sortie audio réelle, ex�
 - étape 7 : messages de refus corrects (`notes.txt` via « Tous les fichiers », `faux son.mp3`), dernier choix appliqué et joué. **Écart** : `notes.txt` est visible dès le filtre « Fichiers lisibles », car notre FFmpeg déclare `.txt` pour ses formats de texte et de sous-titres (tty, mpl2, vplayer). L'utilisateur a choisi de laisser ainsi : le contenu est vérifié après le choix (K27).
 
 ### P3-10 — Mesures de fin de phase 3 (étape 8) : sauts sur le Razer, P2 et dérive (N11), puis P3-4
-À exécuter une étape à la fois, en suivant les messages de Claude. Durée totale : environ 1 h 15 (étape 1 : 5 min ; étape 2 : 35 min sans toucher à l'ordinateur ; étape 3 : 30 min, sans son). Pendant les étapes 1 et 2 : **volume vers 20 %**, **casque posé sur le bureau**, Maj+Échap ou F12 pour tout arrêter ; **tous les autres lecteurs fermés** (Celluloid, Firefox…), aucun autre son. Claude enregistre les monitors, relève `pw-top` (colonne ERR) chaque minute et lit les lignes « Mesures » du journal (une par sortie et par minute).
+À exécuter une étape à la fois, en suivant les messages de Claude. Durée totale : environ 1 h 15 (étape 1 : 5 min ; étape 2 : 35 min sans toucher à l'ordinateur ; étape 3 : 30 min, sans son). Pendant les étapes 1 et 2 : **volume vers 20 %**, **casque posé sur le bureau**, Échap (PANIC) ou F12 (Tout arrêter) ; **tous les autres lecteurs fermés** (Celluloid, Firefox…), aucun autre son. Claude enregistre les monitors, relève `pw-top` (colonne ERR) chaque minute et lit les lignes « Mesures » du journal (une par sortie et par minute).
 1. **Sauts sur le Razer, sans fond** (5 min) : `~/Documents/P3-7-deux-sorties` ; GO sur la cue 1 ; trois clics sur la barre et un « Aller à » ; Tout arrêter. Claude mesure le silence au passage sur le monitor du Razer (cette fois sans autre lecteur).
 2. **P2 et dérive (N11)** (35 min) : **veille désactivée** (Paramètres système › Gestion de l'alimentation : mise en veille « Jamais », noter la valeur d'avant) ; `~/Documents/P3-10-mesures/P3-10.cueba` (les deux cues en boucle infinie : musique sur le Razer, tonalité sur la sortie numérique AMD) ; Mode Spectacle ; GO ; écouter 30 s ; puis **ne plus toucher à l'ordinateur pendant 30 minutes** ; écouter encore 30 s ; Tout arrêter. Critère P2 : **0 appel en retard, 0 sous-alimentation, ERR à 0** pour les deux flux de Cueba, à 256 trames / 48 kHz. N11 : fréquence réelle de chaque carte (ppm par rapport à l'horloge du système) et leur écart, en secondes par heure ; aucune promesse « à l'échantillon près ».
 3. **P3-4, veille de Cinnamon** (30 min, **sans son**) : procédure P3-4 ci-dessous (témoin sans l'application, puis Mode Spectacle sans toucher à l'ordinateur), puis remettre le réglage d'alimentation d'origine.
@@ -412,7 +412,7 @@ Résultats (2026-11-27, Linux Mint 22, PipeWire 1.0.5) :
 
 
 ### P3-7 — Sorties logiques, patch et routage sur le matériel (phase 3, étape 6c)
-À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Maj+Échap ou F12 pour tout arrêter. Projet d'essai : `~/Documents/MonSpectacle-6c`. Matériel : Razer USB (à débrancher et rebrancher) ; la sortie numérique de la carte mère et la HDMI NVIDIA, mesurées par leur monitor (l'utilisateur n'a rien pour écouter la carte mère).
+À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Échap (PANIC) ou F12 (Tout arrêter). Projet d'essai : `~/Documents/MonSpectacle-6c`. Matériel : Razer USB (à débrancher et rebrancher) ; la sortie numérique de la carte mère et la HDMI NVIDIA, mesurées par leur monitor (l'utilisateur n'a rien pour écouter la carte mère).
 
 Parties silencieuses, faites par Claude (2026-11-26, Linux Mint 22, PipeWire 1.0.5), sans toucher aux fichiers réels :
 - **8 canaux, par mesure (N8b)** : périphérique virtuel de 8 canaux (`pactl load-module module-null-sink … channels=8`, rangé FL, FR, RL, RR, FC, LFE, SL, SR, retiré à la fin) ; vraie application, vrai moteur ; sortie « Multi 8 » reliée à partir du canal 1 ; une cue (sinus 1 kHz mono) routée vers le canal k ; enregistrement par `pw-record` (chaîne étalonnée d'abord avec un fichier de référence de 8 canaux joué par `pw-play`). **Premier essai : échec**, le canal n du flux était posé sur la position 7.1 correspondante et PipeWire le déplaçait (canal 3 → canal physique 5, 5 → 3…). **Corrigé** (le flux prend les positions du périphérique, `streamChannelPositions`, `tst_channelpositions`). Après correction, pour k = 1 à 8 : signal sur le seul canal physique k (−30,0 dBFS), **−∞ sur les 7 autres** (séparation bien au-delà des 40 dB demandés). « Retours » (2 canaux) reliée à partir du canal 3 avec un fichier stéréo (gauche −30 dB, droite −36 dB) : gauche sur le canal 3, droite sur le 4, rien ailleurs.
@@ -440,7 +440,7 @@ Parties silencieuses, faites par Claude (2026-11-26, Linux Mint 22, PipeWire 1.0
 - **Étape 4 réussie (2026-11-27)** : « Retours » déliée : témoin rouge ; passage en Spectacle : « 1 sortie(s) audio ne sont pas utilisables sur cette machine ; leurs cues échoueront, sans son ailleurs : • « Retours » : non reliée sur cette machine. Passer quand même en Mode Spectacle ? » ; « Non » reste en Édition. Reliée de nouveau : plus de question ; en Spectacle, fenêtre Périphériques et inspecteur non modifiables ; GO et niveau général actifs.
 
 ### P3-6 — Regrouper pour l'export (phase 3, étape 7b)
-À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Maj+Échap ou F12 pour tout arrêter. Point de départ : la copie `~/Documents/MonSpectacle-copie` de P3-5 (deux sons dans `medias/`, et la cue 3, reliée pendant P3-5 à `~/Musique/essai-cueba/Forêt d'été 01.mp3`, homonyme de la cue 2 pris hors du dossier).
+À exécuter une étape à la fois, en suivant les messages de Claude. Avant chaque étape qui joue du son : **volume du système vers 20 %**, **casque posé sur le bureau**, et Échap (PANIC) ou F12 (Tout arrêter). Point de départ : la copie `~/Documents/MonSpectacle-copie` de P3-5 (deux sons dans `medias/`, et la cue 3, reliée pendant P3-5 à `~/Musique/essai-cueba/Forêt d'été 01.mp3`, homonyme de la cue 2 pris hors du dossier).
 1. Regrouper `MonSpectacle-copie` vers `~/Documents` (dossier non vide : le paquet est créé dedans, au nom du projet). Résumé : 3 fichiers, taille, espace libre, 1 renommé (l'homonyme de la cue 3 devient « Forêt d'été 01 (2).mp3 »), rien d'introuvable. Ensuite : arborescence `medias/Sons/` avec les trois sons, rapport lisible, `grep -rl "/home" <paquet>` ne trouve rien ; « Ouvrir le projet regroupé » : les trois sons jouent.
 2. Homonymes et introuvable : ajouter une cue dont le fichier porte le même nom qu'un autre, venu d'un autre dossier, et une cue dont le fichier a été supprimé. Résumé : 1 renommé, 1 introuvable ; paquet : « nom (2).mp3 » ; le rapport les cite avec leur nom d'origine ; la cue introuvable est signalée dans le paquet ouvert.
 3. Annulation : avec un long fichier WAV fabriqué pour l'essai (environ 2 Go), lancer le regroupement puis « Annuler » pendant la copie. Rien ne reste dans le dossier de destination (aucun « …regroupement-inacheve-… »).

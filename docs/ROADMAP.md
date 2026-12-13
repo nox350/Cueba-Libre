@@ -92,7 +92,7 @@ Vérifiés le 2026-11-22 (Linux Mint 22, X11). Un critère n'est coché que s'il
 - [x] H5. *(P2-1 réussie)* Le Mode Spectacle est visuellement distinct : bandeau, cadre, titre.
 
 **Interface**
-- [x] I1. *(`tst_mainwindow::globalStopAndPanicWorkEverywhere`, `spaceGoesOnlyOutsideTextFields`, `listShortcutsDoNothingInTextFields` ; P1-2, P2-6)* Maj+Échap et F12 agissent même dans un champ de saisie ; Espace et Échap n'y agissent pas.
+- [x] I1. *(`tst_mainwindow::globalStopAndPanicWorkEverywhere`, `spaceGoesOnlyOutsideTextFields`, `listShortcutsDoNothingInTextFields` ; P1-2, P2-6)* Maj+Échap et F12 (depuis le 2026-12-13 : Maj+Échap = PANIC, Maj+F12 = Tout arrêter) agissent même dans un champ de saisie ; Espace et Échap n'y agissent pas.
 - [x] I2. *(`tst_mainwindow::everyMenuActionHasARealAction`, `controlPanelButtonsCarryRealActions` ; P2-2, P2-3)* Chaque bouton et chaque élément de menu, y compris le menu contextuel, a une action réelle.
 - [x] I3. *(`tst_mainwindow::outcomesAndPlayheadAreShown`, `preAndPostWaitStatesAreShown` ; P2-2)* Les états prochaine, en cours, pré-attente, post-attente, terminée et échec sont distingués. La pré-attente et la post-attente ont été ajoutées au test à l'étape 11.
 - [x] I4. *(`tst_mainwindow`, `tst_listcommands` ; P2-3)* Recherche, filtre par type, couleurs, regrouper/dissocier, renuméroter, copier/coller/dupliquer fonctionnent, et les modifications s'annulent. La recherche et le filtre ne modifient pas le projet : ils n'ont rien à annuler.

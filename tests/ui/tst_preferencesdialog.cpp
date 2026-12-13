@@ -56,7 +56,7 @@ private slots:
         QCOMPARE(field<QSpinBox>(d, "prefNumberIncrement")->value(), 10);
         QCOMPARE(field<QDoubleSpinBox>(d, "prefPanicFade")->value(), 1.0); // 0.3.1 : 1 s par défaut
         QCOMPARE(field<QKeySequenceEdit>(d, "shortcut_go")->keySequence(), QKeySequence(Qt::Key_Return));
-        QCOMPARE(field<QKeySequenceEdit>(d, "shortcut_panic")->keySequence(), QKeySequence(Qt::Key_F12));
+        QCOMPARE(field<QKeySequenceEdit>(d, "shortcut_panic")->keySequence(), QKeySequence(Qt::SHIFT | Qt::Key_Escape));
         QVERIFY(d.okButton()->isEnabled());
         // Sans mot de passe : ni « actuel », ni « retirer ».
         QVERIFY(!d.findChild<QLineEdit*>(QStringLiteral("currentPassword")));
