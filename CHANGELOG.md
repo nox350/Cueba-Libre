@@ -6,6 +6,7 @@
 - TSan : `tst_enginehost` passe sans aucun rapport (203 auparavant, K29).
 - Le fondu de sortie d'une cue Audio s'entend aussi à sa fin naturelle : fin du fichier ou de la zone raccourcie, à la dernière passe (K46, trouvé lors de l'essai sur un vrai Mac). Jusqu'ici, il ne servait qu'au STOP.
 - Les toutes dernières trames d'un fichier pouvaient être perdues quand le décodage finissait avant qu'elles soient rendues (`SourceReader::finished()`).
+- macOS : double-clic sur un projet `.cueba`, l'application s'ouvrait sans le projet (K43, essai sur un vrai Mac). L'événement d'ouverture est capté dès le démarrage et gardé jusqu'à ce que la fenêtre soit prête ; chaque demande est notée au journal.
 - Préversion d'essai `essai-0.3.1-1` publiée (correction K36 seulement), pour un essai E3/E4 sous Windows.
 
 ## [0.3.0] — 2026-12-13 — Étape de portabilité (Linux, Windows, macOS)

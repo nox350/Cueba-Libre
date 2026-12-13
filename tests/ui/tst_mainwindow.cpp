@@ -3,6 +3,7 @@
 #include "CueTreeModel.h"
 #include "Inspector.h"
 #include "LevelMeter.h"
+#include "FileOpenFilter.h"
 #include "MainWindow.h"
 #include "TimeText.h"
 #include "media_library/MediaProbeService.h"
@@ -251,6 +252,24 @@ private slots:
         QVERIFY(!w.isWindowModified());
         QVERIFY(w.createCue(cuetype::Memo).ok());
         QVERIFY(w.isWindowModified());
+    }
+
+    void fileOpenEventsAreKeptUntilTheWindowIsReady()
+    {
+        // K43 (essai Mac) : macOS remet le fichier d'un double-clic par un événement, qui peut
+        // arriver avant que la fenêtre existe. Le filtre, posé dès le début, le garde jusque-là.
+        FileOpenFilter filter;
+        qApp->installEventFilter(&filter);
+        QStringList opened;
+        QFileOpenEvent early(QStringLiteral("/tmp/avant.cueba"));
+        QVERIFY(QCoreApplication::sendEvent(qApp, &early)); // pris par le filtre
+        QVERIFY(opened.isEmpty());
+        filter.setHandler([&](const QString& f) { opened << f; });
+        QCOMPARE(opened, QStringList{QStringLiteral("/tmp/avant.cueba")});
+        QFileOpenEvent late(QUrl::fromLocalFile(QStringLiteral("/tmp/après.cueba")));
+        QVERIFY(QCoreApplication::sendEvent(qApp, &late));
+        QCOMPARE(opened, (QStringList{QStringLiteral("/tmp/avant.cueba"), QStringLiteral("/tmp/après.cueba")}));
+        qApp->removeEventFilter(&filter);
     }
 
     void minimizingAndRestoringAreLogged()
