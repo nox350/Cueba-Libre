@@ -76,6 +76,8 @@ Conséquences :
 
 **[DÉCIDÉ] Moteur maison FFmpeg (LGPL) + OpenGL, validé par un prototype limité dans le temps, avec libmpv en repli.**
 
+**[DÉCIDÉ le 2026-12-13 par l'auteur] Dessin par Qt RHI, et non par OpenGL direct.** RHI est la couche graphique de Qt : un seul code de dessin, utilisé par Direct3D 11 ou 12 sous Windows, Metal sous macOS, OpenGL ou Vulkan sous Linux. OpenGL reste donc disponible sur les trois systèmes, comme une des méthodes de RHI. Les shaders sont écrits une fois et traduits par l'outil `qsb` de Qt. Une préférence « Moteur graphique » (automatique, ou une méthode imposée parmi celles du système) permet de contourner un pilote défaillant. Seules les combinaisons réellement essayées seront annoncées. Raisons : OpenGL est déprécié sous macOS (R6) et inégal selon les pilotes sous Windows ; écrire un second moteur OpenGL à côté serait une duplication. Limite connue : l'API RHI n'a qu'une compatibilité restreinte d'une version mineure de Qt à l'autre, ce qui peut demander des retouches au changement de version de Qt (on reste sur Qt 6.12 LTS). Les seuils du prototype ci-dessous restent valables.
+
 Prototype (début de la phase 4) : **budget de 6 sessions de travail** (une session = une séance de développement conclue par un point d'étape). Seuils validés le 2026-11-21. **Échec** si, à la fin du budget, l'un d'eux n'est pas atteint sur la machine de référence (§1) :
 - 3 sorties plein écran simultanées (DP-2, DP-4, HDMI-0), **toutes réglées à 60 Hz** (DP-4 ramené de 240 à 60 Hz pour ce test), chacune lisant un fichier H.264 1080p60 différent : **≤ 1 image perdue par sortie en 10 min** (compteur d'images incrusté et vérifié) ;
 - décalage A/V d'une cue audiovisuelle (sortie audio réelle) : **|Δ| ≤ 20 ms**, et **dérive ≤ 5 ms sur 30 min** ;
@@ -151,7 +153,7 @@ Fourni avec Qt, aucune dépendance de plus, intégration ctest, gestion de la bo
 | `cueba-libre` (racine de composition) | Crée l'horloge partagée, `PipeWireBackend`, `AudioEngine`, puis `MainWindow` avec ces services. Sans PipeWire : démarrage normal, les cues Audio échouent avec un message (K22) | tout |
 | `cueba_audio` | Décodage audio (FFmpeg + swresample), mixage, routage, sortie (miniaudio/RtAudio) | core, media_api |
 | `cueba_video` | Décodage vidéo (FFmpeg), horloge vidéo, file d'images | core, media_api |
-| `cueba_render` | Rendu OpenGL des surfaces, fenêtres de sortie | video, media_api, Qt Gui |
+| `cueba_render` | Rendu des surfaces par Qt RHI (décision du 2026-12-13), fenêtres de sortie | video, media_api, Qt Gui |
 | `cueba_display` | Gestionnaire d'écrans et de surfaces, mapping, prévisualisation | media_api, Qt Gui |
 | `cueba_medialib` | Bibliothèque de médias, sondage (durée réelle), miniatures | core, (FFmpeg) |
 | `cueba_timeline` | Modèle et logique de timeline (phase 7) | model, scheduler |
@@ -642,7 +644,7 @@ Tests associés (phase 1-2) : chaque commande `Edit` est rejetée en Spectacle, 
 | R3 | **Élevé** | Plusieurs cartes son = horloges indépendantes ; dérive inévitable sans horloge commune | Compensation par rééchantillonnage adaptatif à évaluer, mesure réelle, documentation des limites ; jamais de promesse « à l'échantillon près » |
 | R4 | Moyen | Wayland : placement des fenêtres de sortie | Développer et tester sous X11, signaler la limite, évaluer en phase 9 |
 | R5 | Moyen | Aucune bibliothèque audio retenue n'a de backend PipeWire natif | JACK via `pipewire-jack` ; prototype de la phase 3 |
-| R6 | Moyen | OpenGL déprécié sur macOS | Rendu isolé derrière `cueba_render` ; RHI de Qt ou autre API à réévaluer si besoin |
+| R6 | Moyen | OpenGL déprécié sur macOS | Rendu isolé derrière `cueba_render` ; **réglé le 2026-12-13** : dessin par Qt RHI (Metal sous macOS) |
 | R7 | Moyen | Brevets des codecs (H.264, HEVC, AAC…) | Avis juridique avant distribution publique |
 | R8 | Faible | Qt installé hors apt (installateur), donc chemin propre à chaque machine | `CMAKE_PREFIX_PATH` documenté ; aucun chemin codé en dur |
 | R10 | Moyen | Repli libmpv : l'audio des cues audiovisuelles contournerait notre routage | N'arrive qu'en cas d'échec du prototype vidéo ; à traiter à ce moment-là |

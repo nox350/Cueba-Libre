@@ -210,7 +210,7 @@ Critères :
 - [x] V4. Trois paquets installables publiés pour la 0.3, avec ce qui a été testé où. *2026-12-13 : version [0.3.0](https://github.com/nox350/Cueba-Libre/releases/tag/v0.3.0) publiée (cinq paquets, sept archives source et leurs empreintes).*
 
 ## Phase 4 — Moteur vidéo, sorties multiples, transport déporté
-Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu OpenGL, gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.
+Décodage vidéo FFmpeg, images fixes, horloge A/V, rendu par Qt RHI (décision de l'auteur, 2026-12-13 : Direct3D, Metal, OpenGL ou Vulkan selon le système, et une préférence « Moteur graphique »), gestionnaire d'écrans et de surfaces, plein écran par écran, duplication, transformations, prévisualisation séparée, panneau de transport déporté branché sur `IPlaybackRegistry`.
 
 Exigence de l'auteur (2026-12-13) : **les vidéos à 24 images par seconde ou moins doivent être lues correctement** (23,976, 24, 25, 30, 15, 12…, et cadence variable). Chaque image est montrée selon son horodatage (PTS) face à l'horloge de lecture, jamais selon une cadence supposée ni selon le rafraîchissement de l'écran. Une image reste à l'écran le temps qu'il faut, sur plusieurs rafraîchissements s'il le faut. La durée et la cadence viennent du fichier, rien n'est inventé. Essais prévus : fichiers à 24, 23,976, 25, 15 et à cadence variable sur un écran à 60 Hz, contrôle de la durée totale, de la dérive face au son et des images sautées ou doublées (au journal).
 
