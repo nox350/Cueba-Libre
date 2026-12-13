@@ -203,7 +203,7 @@ public:
         m_fadeIn->setPlaceholderText(QStringLiteral("secondes"));
         m_fadeOut = new QLineEdit(this);
         m_fadeOut->setObjectName(QStringLiteral("inspectorAudioFadeOut"));
-        m_fadeOut->setPlaceholderText(QStringLiteral("secondes (STOP, Tout arrêter)"));
+        m_fadeOut->setPlaceholderText(QStringLiteral("secondes (fin de la cue, STOP, Tout arrêter)"));
         // Sortie logique du projet et matrice (6c.4). Le patch de la machine se règle dans
         // Fenêtre › Périphériques.
         m_output = new QComboBox(this);

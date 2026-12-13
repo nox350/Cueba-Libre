@@ -2252,6 +2252,21 @@ void MainWindow::closeEvent(QCloseEvent* event)
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    // Fichiers glissés sur un widget de la fenêtre hors de la liste (champ de l'inspecteur, qui
+    // prendrait le chemin pour du texte ; panneau du haut…) : dépôt de la fenêtre, à la fin de la
+    // liste courante (essai Windows, 2026-12-13). La liste garde son propre dépôt.
+    if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop) {
+        auto* target = qobject_cast<QWidget*>(watched);
+        auto* drop = static_cast<QDropEvent*>(event);
+        const bool inList = target && (target == m_view || m_view->isAncestorOf(target));
+        if (target && target != this && target->window() == this && !inList && drop->mimeData()->hasUrls()) {
+            if (event->type() == QEvent::Drop)
+                dropEvent(drop);
+            else
+                drop->acceptProposedAction();
+            return true;
+        }
+    }
     // Raccourcis globaux : traités ici, avant tout widget, même dans un champ de saisie ou une
     // boîte de dialogue modale (où les raccourcis d'action Qt sont bloqués). ShortcutOverride est
     // accepté pour que le raccourci d'action ne se déclenche pas une seconde fois.

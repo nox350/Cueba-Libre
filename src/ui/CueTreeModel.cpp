@@ -634,10 +634,21 @@ std::vector<CueId> CueTreeModel::draggedCues(const QMimeData* data) const
     return out;
 }
 
-std::optional<ContainerRef> CueTreeModel::dropTarget(const QModelIndex& parent, int row, CueId* before) const
+std::optional<ContainerRef> CueTreeModel::dropTarget(const QMimeData* data, const QModelIndex& parent, int row, CueId* before) const
 {
-    if (!parent.isValid())
-        return std::nullopt; // entre deux listes : aucun conteneur
+    if (!parent.isValid()) {
+        // Fichiers dans la zone vide sous les cues, ou entre deux listes (essai Windows,
+        // 2026-12-13 : « déposer n'importe où ») : à la fin de la liste juste au-dessus. Des
+        // cues glissées n'y vont pas (aucun conteneur visé, comme avant).
+        const bool files = data && data->hasUrls() && !data->hasFormat(QString::fromLatin1(kFragmentMimeType));
+        if (!files || m_root.children.empty())
+            return std::nullopt;
+        const size_t above = row < 0 || static_cast<size_t>(row) > m_root.children.size()
+                                 ? m_root.children.size() - 1
+                                 : static_cast<size_t>(std::max(row - 1, 0));
+        *before = CueId();
+        return ContainerRef::list(m_root.children[above]->list->id);
+    }
     const Node* node = nodeAt(parent);
     const ContainerRef container = node->cue ? ContainerRef::group(node->cue->id()) : ContainerRef::list(node->list->id);
     if (!m_project->canContainChildren(container))
@@ -655,7 +666,7 @@ bool CueTreeModel::canDropMimeData(const QMimeData* data, Qt::DropAction action,
     if (!data->hasFormat(QString::fromLatin1(kFragmentMimeType)) && !data->hasUrls())
         return false;
     CueId before;
-    const auto target = dropTarget(parent, row, &before);
+    const auto target = dropTarget(data, parent, row, &before);
     if (!target)
         return false;
     // Un groupe ne se déplace ni dans lui-même ni dans l'un de ses descendants (curseur interdit).
@@ -672,7 +683,7 @@ bool CueTreeModel::dropMimeData(const QMimeData* data, Qt::DropAction action, in
     if (action == Qt::IgnoreAction)
         return true;
     CueId before;
-    const auto target = dropTarget(parent, row, &before);
+    const auto target = dropTarget(data, parent, row, &before);
     if (!data || !target)
         return false;
     (void)column;
