@@ -3342,7 +3342,7 @@ private slots:
         const std::vector<CueId> ids = rootCues(w);
         const CueId group = ids[0], m2 = ids[1], m3 = ids[2], wait = ids[3], start = ids[4];
         QVERIFY(w.cueModel()->setData(w.cueModel()->indexOf(start, CueTreeModel::Action), QStringLiteral("4")));
-        setWaitDuration(w, wait, QStringLiteral("0.05"));
+        setWaitDuration(w, wait, QStringLiteral("1")); // assez long pour être vue « en cours » sur une machine lente
 
         // Réordonner : 3 devant 2.
         QByteArray before = projectJson(w);
