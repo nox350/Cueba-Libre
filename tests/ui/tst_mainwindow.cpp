@@ -2151,7 +2151,7 @@ private slots:
         const CueId first = w.dispatcher().project().cueLists().front().children.front();
         QWidget* viewport = w.cueView()->viewport();
         const QRect row = w.cueView()->visualRect(w.viewIndex(first, CueTreeModel::Name));
-        const auto drag = [&](QPoint pos, const QString& name) {
+        const auto drag = [&](QPointF pos, const QString& name) {
             QMimeData mime;
             mime.setUrls({wav(name)});
             const Qt::DropActions offered = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction; // comme Nemo, le Finder
@@ -2172,9 +2172,9 @@ private slots:
                 out << p.findCue(id)->name;
             return out;
         };
-        QVERIFY(drag(row.center(), QStringLiteral("sur.wav"))); // sur une cue : juste après elle
+        QVERIFY(drag(QPointF(row.center()), QStringLiteral("sur.wav"))); // sur une cue : juste après elle
         QCOMPARE(names(), (QStringList{QStringLiteral("a"), QStringLiteral("sur"), QStringLiteral("b")}));
-        QVERIFY(drag(QPoint(row.center().x(), row.bottom() + 300), QStringLiteral("vide.wav"))); // zone vide : à la fin
+        QVERIFY(drag(QPointF(row.center().x(), row.bottom() + 300), QStringLiteral("vide.wav"))); // zone vide : à la fin
         QCOMPARE(names(), (QStringList{QStringLiteral("a"), QStringLiteral("sur"), QStringLiteral("b"), QStringLiteral("vide")}));
     }
 
